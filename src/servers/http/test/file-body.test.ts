@@ -129,3 +129,28 @@ Deno.test('HTTP read failures and early EOF close the handle', async () => {
     assertEquals(f.stats().closes, 1);
   }
 });
+
+Deno.test('HTTP body reads the next chunk while the last goes out, and a cancel waits for it', async () => {
+  const f = fixture();
+  const reads: { size: number; done: ReturnType<typeof deferred<Uint8Array>> }[] = [];
+  f.handle.read = (size: number) => {
+    const done = deferred<Uint8Array>();
+    reads.push({ size, done });
+    return done;
+  };
+  const length = 3 * 1024 * 1024;
+  const reader = fileBody(f.handle, length, new AbortController().signal).getReader();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const first = reader.read();
+  await settle();
+  reads[0].done.resolve(new Uint8Array(reads[0].size));
+  assertEquals((await first).value?.length, 1024 * 1024);
+  // The second read is under way before the reader asks for it.
+  assertEquals(reads.length, 2);
+  const cancellation = reader.cancel();
+  await settle();
+  assertEquals(f.stats().closes, 0);
+  reads[1].done.resolve(new Uint8Array(reads[1].size));
+  await cancellation;
+  assertEquals(f.stats().closes, 1);
+});

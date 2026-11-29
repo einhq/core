@@ -7,7 +7,7 @@ import { type LinkExpiry, useShare, useShareHolder } from '../../hooks/useShare.
 import { countOf } from '../../lib/count-of.ts';
 import { buildShareCommand, defaultDraft, draftVisibility, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { nounOf, patternOf, shareLinkOf } from '../../signals/module-ui.ts';
-import { noteSharingChanged } from '../../signals/share.ts';
+import { noteSharingChanged, type ShareLinkOptions } from '../../signals/share.ts';
 import { isHatPattern } from '../EntityDetail/HatField.tsx';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
@@ -52,6 +52,8 @@ const saveReport = (result: ShareSetResult): { text: string; warn: boolean } => 
 type ShareModalProps = {
   /** The node being shared. */
   path: string;
+  /** How a link made here opens it, when its page says (a game's: at its page, with its servers). */
+  link?: ShareLinkOptions;
   opened: boolean;
   onClose: () => void;
 };
@@ -61,7 +63,7 @@ type ShareModalProps = {
  * because the question is the same for all of them and the answer is stored the same way — mode
  * bits plus an access list on the node, which a save gives everything below it.
  */
-export function ShareModal({ path, opened, onClose }: ShareModalProps) {
+export function ShareModal({ path, link, opened, onClose }: ShareModalProps) {
   const [shown, setShown] = useState<{ title: string; type: string } | null>(null);
   const pattern = shown ? patternOf(shown.type) : undefined;
   return (
@@ -73,13 +75,15 @@ export function ShareModal({ path, opened, onClose }: ShareModalProps) {
       pattern={isHatPattern(pattern) ? pattern : 'mixed'}
       size='lg'
     >
-      <SharePanel path={path} enabled={opened} onClose={onClose} onInfo={setShown} />
+      <SharePanel path={path} link={link} enabled={opened} onClose={onClose} onInfo={setShown} />
     </Dialog>
   );
 }
 
 type SharePanelProps = {
   path: string;
+  /** How a link made here opens the node, in place of what its module says of its type or folder. */
+  link?: ShareLinkOptions;
   /** Fetch and show; `false` while the panel is parked somewhere hidden. */
   enabled: boolean;
   /** Given, a Cancel/Close button is shown that calls it; absent, the host owns closing. */
@@ -97,7 +101,7 @@ type SharePanelProps = {
  * public, restricted, private — is what the rows and links add up to, shown as they change; two
  * presets set the rows to the configured default sharing, or to the owner alone.
  */
-export function SharePanel({ path, enabled, onClose, onInfo }: SharePanelProps) {
+export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelProps) {
   const share = useShare(path, enabled);
   const { info, revision, loading, error } = share;
   const access = useAccessIds();
@@ -141,8 +145,8 @@ export function SharePanel({ path, enabled, onClose, onInfo }: SharePanelProps) 
   if (!info || !draft) return null;
 
   const editable = info.canEdit;
-  // Whether a link may open it, and how, is the module's whose node it is to say.
-  const linkKind = shareLinkOf(info.type, info.path);
+  // Whether a link may open it, and how, is the module's whose node it is to say, or the page's that opened the dialog.
+  const linkKind = link ? { shows: 'node' as const, ...(link.noun ? { noun: link.noun } : {}) } : shareLinkOf(info.type, info.path);
   const noun = linkKind?.noun ?? nounOf(info.type);
   const ownerName = info.owner.title ?? info.owner.username ?? `user ${info.owner.uid}`;
   // The owner a save leaves it with: the configured one, when the draft gives it that.
@@ -188,7 +192,7 @@ export function SharePanel({ path, enabled, onClose, onInfo }: SharePanelProps) 
 
   const createLink = (expiry?: LinkExpiry, as?: string) =>
     write(async () => {
-      const created = await share.createLink(expiry, as);
+      const created = await share.createLink(expiry, as, link);
       return created.failed > 0 ? { text: `The link does not open ${countOf(created.failed, 'item', 'items')} inside that you may not change.`, warn: true } : null;
     });
 

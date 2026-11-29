@@ -5114,7 +5114,11 @@ export class LocalNodeVFS implements NodeVFS {
           return await reg.open(id, this.tierOpts(node) as any, 'r');
         }
         assertAccess(access, node, 'r');
-        const peer = { uid: access.uid, gid: access.gid, ...(access.invitation ? { invitation: access.invitation } : {}) };
+        const peer = {
+          uid: access.uid,
+          gid: access.gid,
+          ...(access.viaLink ? { link: access.viaLink } : {}),
+        };
         return await reg.open(id, { ...this.tierOpts(node), peer } as any, 'r+');
       }
 

@@ -7,7 +7,7 @@ is kept once it ends.
 
 - The listener opens the socket to read (`r`), while nobody else listens, and accepts connections
   (`accept`), each with the `peer` who opened it: the uid and group of its access, and the
-  invitation it came through. The VFS lets only the node's owner, or an administrator, listen.
+  share link it came through. The VFS lets only the node's owner, or an administrator, listen.
 - A client opens it in a mode that writes and is given its end of a new connection. It is refused
   while nobody listens, or while `SOCKET_BACKLOG` (128) connections wait to be accepted. What it
   writes before it is accepted waits in its connection. The VFS lets whoever may read and write the

@@ -14,6 +14,17 @@ export type ShareLinkAttrs = NodeAttrs & {
   as?: UserId;
   /** Id of the node the link opens, with everything below it. */
   target: string;
+  /**
+   * The page the link opens (`share-link create --page`), in place of the one the node's type or
+   * folder has: a game's folder opens at the game's page. Its visitor is held to it as to any link's.
+   */
+  page?: string;
+  /**
+   * Whether whoever holds the link may also connect to the socket nodes under what it opens
+   * (`share-link create --sockets`), as its creator, to take part in something live there: a game's
+   * servers. Nothing else of theirs writes.
+   */
+  sockets?: true;
   createdBy: UserId;
   createdAt: number;
   /** Epoch ms after which the link opens nothing; absent for one that does not expire. */

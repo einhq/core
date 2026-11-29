@@ -12,7 +12,6 @@ import { handleFileSocket, isWebSocketUpgrade } from './handlers/file-socket.ts'
 import { handleGetArchive } from './handlers/get-archive.ts';
 import { handleGetDefault } from './handlers/get-default.ts';
 import { handleGetFile, ticketPreflight } from './handlers/get-file.ts';
-import { handleGetInvite } from './handlers/get-invite.ts';
 import { handleGetSession, handlePostSession } from './handlers/get-session.ts';
 import { handleGetShell } from './handlers/get-shell.ts';
 import { handleLive } from './handlers/live.ts';
@@ -75,9 +74,9 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
 
       // The shell and a socket act as the session, and a write changes what it may reach: none is
       // open to a page of another origin that the browser hands the cookie to. A socket on a node
-      // that carries a ticket or an invitation acts as that and ignores the cookie.
+      // that carries a ticket acts as that and ignores the cookie.
       const socket = isWebSocketUpgrade(req);
-      const bearer = url.pathname.startsWith('/file/') && (url.searchParams.has('ticket') || url.searchParams.has('invite'));
+      const bearer = url.pathname.startsWith('/file/') && url.searchParams.has('ticket');
       const actsAsSession = url.pathname.startsWith('/__shell') || (socket && !bearer) || !READ_METHODS.has(req.method);
       if (actsAsSession && carriesSessionCookie(config, req.headers) && isCrossOrigin(req.headers)) {
         logger.warn('refused a request from a page of another origin', {
@@ -95,8 +94,6 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
         return await handleGetSession(config, req);
       } else if (url.pathname === '/__session' && req.method === 'POST') {
         return await handlePostSession(config, req);
-      } else if (url.pathname.startsWith('/__invite/') && READ_METHODS.has(req.method)) {
-        return await handleGetInvite(config, req, url);
       } else if (url.pathname.startsWith('/__page/') && req.method === 'GET') {
         return await handlePageSignIn(config, req, url);
       } else if (url.pathname === '/__app/pair' && req.method === 'POST') {

@@ -18,13 +18,13 @@ export const NODE_SOCKET_CLOSE = {
   badRequest: 4400,
   /** The guest may not browse here: sign in first. */
   signIn: 4401,
-  /** The access does not reach the node in that mode, or the ticket or invitation does not. */
+  /** The access does not reach the node in that mode, or the ticket does not. */
   forbidden: 4403,
   /** No node at the path. */
   notFound: 4404,
   /** The stream has a writer already. */
   conflict: 4409,
-  /** The stream's node was removed while the socket wrote it, or the invitation it opened with expired or was turned off. */
+  /** The stream's node was removed while the socket wrote it, or the share link it connected through expired or was turned off. */
   gone: 4410,
   /** Nobody listens on the socket, or too many connections wait for its listener. */
   unavailable: 4503,

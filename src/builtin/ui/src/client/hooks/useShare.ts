@@ -25,7 +25,8 @@ type UseShareResult = {
   save: (draft: ShareDraft, opts?: ShareSaveOptions) => Promise<ShareSetResult>;
   /** Make a link; without an expiry it works for the server's default time. */
   /** `as`: the account a display link shows the node as (`share-link create --as`). */
-  createLink: (expiry?: LinkExpiry, as?: string) => Promise<ShareLinkCreated>;
+  /** `opens`: the page the link opens and whether its sockets are joined (`--page`, `--sockets`). */
+  createLink: (expiry?: LinkExpiry, as?: string, opens?: { page: string; sockets?: boolean }) => Promise<ShareLinkCreated>;
   setLinkExpiry: (id: string, expiry: LinkExpiry) => Promise<void>;
   removeLink: (id: string) => Promise<void>;
   /** Share nodes below this one as this one is, and let its changes reach them again. */
@@ -82,9 +83,10 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
     return result;
   }, [path, fetchInfo]);
 
-  const createLink = useCallback(async (expiry?: LinkExpiry, as?: string) => {
+  const createLink = useCallback(async (expiry?: LinkExpiry, as?: string, opens?: { page: string; sockets?: boolean }) => {
     if (!path) throw new Error('no node to share');
-    const created = await execCommand<ShareLinkCreated>(`share-link create ${shq(path)}${expiryFlag(expiry)}${as ? ` --as ${shq(as)}` : ''}`);
+    const opening = opens ? ` --page ${shq(opens.page)}${opens.sockets ? ' --sockets' : ''}` : '';
+    const created = await execCommand<ShareLinkCreated>(`share-link create ${shq(path)}${expiryFlag(expiry)}${as ? ` --as ${shq(as)}` : ''}${opening}`);
     await refreshParts();
     return created;
   }, [path, refreshParts]);

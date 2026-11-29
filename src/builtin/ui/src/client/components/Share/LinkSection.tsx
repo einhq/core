@@ -3,9 +3,10 @@ import { IconAlertTriangle, IconCheck, IconChevronDown, IconCopy, IconDeviceTv, 
 import { useRef, useState } from 'react';
 import type { ShareInfo, ShareLink } from '@ein/api';
 import { copyText } from '../../lib/clipboard.ts';
-import { expiryText, LINK_EXPIRIES, openedText, shareLinkUrl } from '../../lib/share-link.ts';
+import { expiryText, LINK_EXPIRIES, openedText } from '../../lib/share-link.ts';
 import type { LinkExpiry } from '../../hooks/useShare.ts';
 import { notify } from '../../signals/notify.ts';
+import { shareLinkAddress } from '../../signals/user.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -24,7 +25,7 @@ function LinkRow({ link, editable, busy, pending, onExpiry, onRemove }: {
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
-  const url = link.token ? shareLinkUrl(globalThis.location.origin, link.token) : undefined;
+  const url = link.token ? shareLinkAddress(link.token) : undefined;
 
   const copy = async () => {
     if (!url) return;

@@ -280,6 +280,17 @@ export const CORE_OPTIONS: ConfigOption[] = [
       "Whether someone who has not signed in may browse the archive as the guest, seeing what is shared with visitors, rather than being asked to sign in. Off, the guest can only sign in or open a share link, in the Web UI and through the API alike. Only on does the assistant's language model answer them. Off for a family's own archive; on for a public demo.",
     group: 'Users and sharing',
   },
+  {
+    key: 'CFG_PUBLIC_URL',
+    scope: 'system',
+    type: 'string',
+    default: '',
+    label: 'Public address',
+    description:
+      'The address people outside reach EiN at, such as https://ein.example.org: a share link is made with it, so one copied on the home network still opens elsewhere.',
+    group: 'Users and sharing',
+    emptyMeans: 'the address EiN is opened at',
+  },
 
   /* Search — which command does a job only one may do. A module names itself in its own
      `etc/config` (linked as /etc/config.d/<module>); a value set here wins over it. */

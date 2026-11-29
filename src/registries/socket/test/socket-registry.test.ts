@@ -12,7 +12,7 @@ import type { SocketConnection, SocketListener } from '../mod.ts';
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
 const anna = { uid: 1001, gid: 100 };
-const bo = { uid: 1002, gid: 100, invitation: '0123456789abcdef' };
+const bo = { uid: 1002, gid: 100, link: '0123456789abcdef' };
 
 Deno.test('SocketRegistry', async (t) => {
   await t.step('a client and the listener exchange whole messages, each connection its own', async () => {

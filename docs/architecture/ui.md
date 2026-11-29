@@ -435,7 +435,7 @@ there, the selected tab alone keeping its label, and share one line; a `theme.cs
 
 `Layout.tsx` asks `user-whoami` who reads before it draws anything (`checkAuth`). Someone signed in
 gets the app. Anyone else is the guest, sent to `/login` with the page they asked for as `next` —
-except on a page that lands a link (a share link's, an invitation's) or whose route's `handle` says
+except on a page that lands a link (a share link's, a sign-in link's) or whose route's `handle` says
 `open: true` (a browser display's), drawn outside the frame for anyone — unless the administrator opens the archive to the guest with `CFG_GUEST_BROWSING`, which
 `user-whoami` tells every caller as `guestBrowsing` (read from `/etc` alone, never from the caller's
 environment). Then the guest browses what is shared with everyone:

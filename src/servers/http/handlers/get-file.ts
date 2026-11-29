@@ -62,13 +62,12 @@ const FILE_POLICY = "sandbox; default-src 'none'; img-src 'self' data:; media-sr
  * markup runs nothing, and only EiN's own pages may frame it. `'wasm-unsafe-eval'` lets a module's
  * page or worker compile WebAssembly without letting any script `eval` text. Pictures may come
  * from anywhere, since a map's tiles come from whatever server its layer names; styles may be
- * inline, as Mantine writes them. A page may connect to another server, such as another EiN whose
- * invitation it was handed (`/__invite/`).
+ * inline, as Mantine writes them. A page connects to EiN alone.
  */
 const PAGE_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com",
-  "connect-src 'self' https: wss: http: ws:",
+  "connect-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   'img-src * data: blob:',
   "media-src 'self' blob:",

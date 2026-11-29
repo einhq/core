@@ -24,9 +24,8 @@ const ALLOWED_FILES: Record<string, string> = {
  */
 const GAMES_KIT = 'the games kit that game modules outside EiN build on (doom, quake, duke3d, retro)';
 const ALLOWED_EXPORTS: Record<string, string> = {
-  'modules/games/lib/net.ts: FRAME_HEADER': `${GAMES_KIT}: a hosted game's service drops a frame shorter than it`,
-  'modules/games/lib/net.ts: Ring': `${GAMES_KIT}: a hosted game's service and its server's worker share it`,
   'modules/games/lib/png.ts: pngDataUrl': `${GAMES_KIT}: a module's list command answers each game's cover with it`,
+  'modules/games/ui/adapter.ts: GameDialog': `${GAMES_KIT}: a module's dialog of its own for a game, an entry of its page's menu`,
   'modules/games/ui/card.tsx: DemoCard': `${GAMES_KIT}: a module's dashboard card`,
   'modules/games/ui/page.tsx: GamePage': `${GAMES_KIT}: a module's play route`,
   'modules/games/ui/page.tsx: gamePageHandle': `${GAMES_KIT}: a module's play route's handle`,
@@ -34,8 +33,11 @@ const ALLOWED_EXPORTS: Record<string, string> = {
   'modules/games/ui/worker.ts: startWorkerGame': `${GAMES_KIT}: starts an engine in a worker`,
 };
 
-/** Files whose exports are a published interface, so every one counts as used: the module contract. */
-const CONTRACT = new Set([...CONTRACT_ENTRIES, 'src/client/testing.ts'].map((path) => join(REPO_ROOT, path)));
+/** Files of the games kit that are its interface alone, so every export of theirs is for the game modules outside EiN. */
+const GAMES_KIT_FILES = ['modules/games/lib/offers.ts', 'modules/games/lib/wasm-server.ts', 'modules/games/ui/keyboard.tsx', 'modules/games/ui/key-names.ts'];
+
+/** Files whose exports are a published interface, so every one counts as used: the module contract, and the games kit's own files. */
+const CONTRACT = new Set([...CONTRACT_ENTRIES, 'src/client/testing.ts', ...GAMES_KIT_FILES].map((path) => join(REPO_ROOT, path)));
 
 const graph = await sourceGraph();
 

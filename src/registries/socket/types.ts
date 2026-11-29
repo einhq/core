@@ -6,8 +6,12 @@ export const SOCKET_BUFFER = 8 * 1024 * 1024;
 /** How many connections may wait for the listener to accept them; one more is refused. */
 export const SOCKET_BACKLOG = 128;
 
-/** Who opened a connection: the uid and group of the access that connected, and the invitation it came through. */
-export type SocketPeer = { uid: number; gid: number; invitation?: string };
+/**
+ * Who opened a connection: the uid and group of the access that connected, and the share link it
+ * came through. A link's visitor connects as the link's creator, so `link` is what tells them from
+ * the creator.
+ */
+export type SocketPeer = { uid: number; gid: number; link?: string };
 
 /** How the VFS opens a socket: the node's attrs, and for a connection, who connects. */
 export type SocketResourceOptions = ResourceOptions & { peer?: SocketPeer };

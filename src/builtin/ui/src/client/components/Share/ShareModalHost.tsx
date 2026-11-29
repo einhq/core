@@ -1,10 +1,10 @@
 import { useSignals } from '@preact/signals-react/runtime';
-import { closeShareModal, shareModalPath } from '@ein/ui/signals';
+import { closeShareModal, type ShareLinkOptions, shareModalLink, shareModalPath } from '@ein/ui/signals';
 import { useEffect, useState } from 'react';
 import { ShareModal } from './ShareModal.tsx';
 
-/** The node the dialog is drawing, and which opening of it this is. */
-type Session = { path: string; opening: number };
+/** The node the dialog is drawing, how its links open it, and which opening of it this is. */
+type Session = { path: string; link: ShareLinkOptions | null; opening: number };
 
 /**
  * The one sharing dialog, mounted at the app root.
@@ -24,10 +24,10 @@ export function ShareModalHost() {
   const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
-    if (path !== null) setSession((current) => ({ path, opening: (current?.opening ?? 0) + 1 }));
+    if (path !== null) setSession((current) => ({ path, link: shareModalLink.value, opening: (current?.opening ?? 0) + 1 }));
   }, [path]);
 
   if (!session) return null;
 
-  return <ShareModal key={session.opening} path={session.path} opened={path !== null} onClose={closeShareModal} />;
+  return <ShareModal key={session.opening} path={session.path} link={session.link ?? undefined} opened={path !== null} onClose={closeShareModal} />;
 }

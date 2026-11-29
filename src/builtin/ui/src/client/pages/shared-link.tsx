@@ -10,7 +10,7 @@ import { openShareLink } from '../signals/user.ts';
 
 /**
  * `/s/<token>`: where a share link lands. It opens the link for this browser and loads the page of
- * what it opens afresh, so that page is read with the link held; a link that no longer opens
+ * what it opens (the link's own `route`, else its node's) afresh, so that page is read with the link held; a link that no longer opens
  * anything says so, and so does one whose node no installed page shows (a plain folder), rather
  * than leaving the visitor on a page that is not theirs. Both offer signing in to whoever has an
  * account.
@@ -29,9 +29,9 @@ export default function SharedLinkPage() {
     (async () => {
       try {
         const opened = await openShareLink(token);
-        // Which page shows a node is the modules' to say, in the manifest.
+        // Which page shows a node is the link's when it names one, else the modules', in the manifest.
         await loadUiManifest();
-        const route = openRoute(opened.type, opened.path);
+        const route = opened.route ?? openRoute(opened.type, opened.path);
         if (!route) {
           forgetShareLink();
           if (!cancelled) setUnshown(opened.title || opened.path.split('/').at(-1) || opened.path);

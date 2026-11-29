@@ -44,10 +44,11 @@ export type Access = {
    */
   link?: HeldLink;
   /**
-   * Set when the access acts through an invitation (`?invite=` on a node's socket): its id. The
-   * access is the invitation's creator's, as it is then.
+   * Set when a share link's visitor connects to a socket node through it (`share-link create
+   * --sockets`): the link's id. The access is the link's creator's, as it is then; the socket's
+   * listener is told the link (`SocketPeer.link`).
    */
-  invitation?: string;
+  viaLink?: string;
 };
 
 /** What a run's writes are recorded as coming from besides its account: the run, its cause, and in whose name it creates. */

@@ -244,6 +244,8 @@ export type Whoami = {
   mayElevate: boolean;
   /** Whether the administrator opens the archive to the guest (`CFG_GUEST_BROWSING`); given to every caller. */
   guestBrowsing?: boolean;
+  /** The address people outside reach EiN at (`CFG_PUBLIC_URL`), where links handed to others are made; absent when not set. */
+  publicUrl?: string;
   /** The share link this session opened last, while it still opens something: one at most; absent when none. */
   links?: HeldShareLink[];
   [attr: string]: unknown;

@@ -95,6 +95,10 @@ export type ShareLink = {
    * group whose members a link never shows things as.
    */
   as?: { uid: UserId; name?: string; refusal?: string };
+  /** The page it opens (`--page`), in place of the one its node's type or folder has. */
+  page?: string;
+  /** Whether its visitors may also connect to the socket nodes under what it opens (`--sockets`). */
+  sockets?: true;
 };
 
 /** What `share-link create` answers: the new link, and how far through the node it reached. */
@@ -115,6 +119,8 @@ export type ShareLinkOpened = {
   type: string;
   title: string;
   expiresAt?: number;
+  /** The page it opens (`--page`), in place of the one its node's type or folder has. */
+  route?: string;
 };
 
 /** A link the session holds, as `user-whoami` lists it: what it opens. */
@@ -124,7 +130,10 @@ export type HeldShareLink = {
   type: string;
   title: string;
   expiresAt?: number;
-  /** The page it opens, for a page ticket's session, which opens a page rather than a node (`path` is then the page's too). */
+  /**
+   * The page it opens: a page ticket's session's, which opens a page rather than a node (`path` is
+   * then the page's too), or a share link's made with `--page`.
+   */
   route?: string;
 };
 

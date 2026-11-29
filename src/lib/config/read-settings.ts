@@ -89,6 +89,21 @@ const readSystemSettingsFiles = async (vfs: ModuleVFS): Promise<Record<string, s
 export const guestMayBrowse = async (vfs: ModuleVFS): Promise<boolean> => (await readSystemSettings(vfs)).CFG_GUEST_BROWSING === 'true';
 
 /**
+ * The address people outside reach EiN at (`CFG_PUBLIC_URL`), without a trailing `/`; undefined when
+ * it is not set, or is not an http or https address.
+ */
+export const publicUrl = async (vfs: ModuleVFS): Promise<string | undefined> => {
+  const value = (await readSystemSettings(vfs)).CFG_PUBLIC_URL?.trim();
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? `${url.origin}${url.pathname.replace(/\/+$/, '')}` : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * Whether the SSH and SFTP server accepts passwords as well as keys: `CFG_SSH_PASSWORD_AUTH`, on
  * unless set to `false`.
  */

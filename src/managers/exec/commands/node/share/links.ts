@@ -4,6 +4,7 @@ import { type Access, ADMIN_ACCESS, ADMIN_UID, GUEST_ACCESS, type HeldLink, LINK
 import type { HeldShareLink, ShareLink } from '../../../../../lib/api/share.ts';
 import { accountOfUid, displayAccess, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { lastIssuedId, raiseLastIssuedId } from '../../../../../lib/auth/issued-ids.ts';
+import { endLinkSockets } from '../../../../../lib/links/mod.ts';
 import type { Node, NodeChildEntry, NodeVFS } from '../../../../../vfs/mod.ts';
 import { NODE_TYPE_SESSION, type SessionAttrs } from '../../../../../vfs/types/session.ts';
 import { isShareLinkNode, type ShareLinkAttrs } from '../../../../../vfs/types/share-link.ts';
@@ -85,6 +86,7 @@ export const heldShareLinks = async (cmd: Command): Promise<HeldShareLink[]> => 
     type: node.type,
     title: titleOf(node, path),
     ...(record.attrs.expiresAt !== undefined ? { expiresAt: record.attrs.expiresAt } : {}),
+    ...(record.attrs.page ? { route: record.attrs.page } : {}),
   }];
 };
 
@@ -122,6 +124,8 @@ export const describeLink = async (
   opened: link.opened,
   ...(link.lastOpenedAt !== undefined ? { lastOpenedAt: link.lastOpenedAt } : {}),
   ...(link.as !== undefined ? { as: await shownAs(vfs, link.as, names) } : {}),
+  ...(link.page ? { page: link.page } : {}),
+  ...(link.sockets ? { sockets: true } : {}),
 });
 
 /** The account a link shows things as, by name, and why it no longer may when it may not. */
@@ -153,14 +157,16 @@ export const updateHeld = async (cmd: Command, id: string, replacement?: HeldLin
 };
 
 /**
- * Turn a link off: its uid off every node and never given out again, its record gone, and every
- * session and shell acting as it the guest again. Answers how many access-list entries it took away.
+ * Turn a link off: its uid off every node and never given out again, its record gone, every
+ * session and shell acting as it the guest again, and every socket its visitors connected closed.
+ * Answers how many access-list entries it took away.
  */
 export const removeLink = async (cmd: Command, id: string, uid: number): Promise<number> => {
   await raiseLastIssuedId(cmd.sys.vfs, ADMIN_ACCESS, cmd.env.LINKS_PATH, uid);
   const released = await cmd.sys.vfs.releaseOwner(ADMIN_ACCESS, { kind: 'uid', id: uid, to: ADMIN_UID });
   await cmd.sys.vfs.unlink(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, id), cmd.env.LINKS_PATH);
   await updateHeld(cmd, id);
+  endLinkSockets(id);
   return released.acl;
 };
 

@@ -10,7 +10,18 @@ import { signal } from '@preact/signals-react';
  */
 export const shareModalPath = signal<string | null>(null);
 
-export function openShareModal(path: string) {
+/**
+ * How a link made in the dialog opens the node, when the page that opened it says: at its own page,
+ * with the sockets under it to connect to (`share-link create --page --sockets`), and what the
+ * dialog calls it. A game's page shares its folder so.
+ */
+export type ShareLinkOptions = { page: string; sockets?: boolean; noun?: string };
+
+/** The link options the open dialog makes links with, when its page gave any. */
+export const shareModalLink = signal<ShareLinkOptions | null>(null);
+
+export function openShareModal(path: string, link?: ShareLinkOptions) {
+  shareModalLink.value = link ?? null;
   shareModalPath.value = path;
 }
 

@@ -1,6 +1,13 @@
 import type { ResourceHandleIf } from '../../../registries/types.ts';
 
-/** The HTTP response owns its handle, including EOF, ranges and disconnects. */
+/** The most one read of the handle takes. */
+const CHUNK = 1024 * 1024;
+
+/**
+ * The HTTP response owns its handle, including EOF, ranges and disconnects. Nothing is read until
+ * the response is; from then on the next chunk is read while the last one goes out, so a disk read and
+ * a turn of a busy event loop overlap rather than add up (ein/core#1685).
+ */
 export function fileBody(handle: ResourceHandleIf, length: number, signal: AbortSignal): ReadableStream<Uint8Array> {
   let remaining = length;
   let stopped = false;
@@ -41,7 +48,7 @@ export function fileBody(handle: ResourceHandleIf, length: number, signal: Abort
         }
         // Do not use handle.readable: some backends eagerly read the entire
         // file there, even for a small range or a cancelled response.
-        pending = handle.read(Math.min(remaining, 64 * 1024), signal);
+        pending ??= handle.read(Math.min(remaining, CHUNK), signal);
         const chunk = await pending;
         pending = undefined;
         if (stopped) return;
@@ -50,7 +57,11 @@ export function fileBody(handle: ResourceHandleIf, length: number, signal: Abort
         if (chunk.length === 0 || remaining <= 0) {
           await release();
           controller.close();
+          return;
         }
+        // Its failure is the next pull's, and `release` waits for it.
+        pending = handle.read(Math.min(remaining, CHUNK), signal);
+        pending.catch(() => {});
       } catch (error) {
         pending = undefined;
         await release();

@@ -4,6 +4,7 @@ import { forgetReader, keepFor, readerOf } from './offline.ts';
 import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
+import { shareLinkUrl } from '../lib/share-link.ts';
 import type { HeldShareLink, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, UserElevated, Whoami } from '@ein/api';
 
 /**
@@ -19,6 +20,15 @@ export const isAuthenticated = computed(() => currentUser.value !== null);
  * has not signed in then browses what is shared with everyone, rather than being sent to sign in.
  */
 export const guestBrowsing = signal(false);
+
+/** The address people outside reach EiN at (`CFG_PUBLIC_URL`), when the administrator gave one. */
+export const publicUrl = signal<string | undefined>(undefined);
+
+/** Where a link handed to someone else is made: the public address, else the one this page is on. */
+export const linkOrigin = computed(() => publicUrl.value ?? globalThis.location.origin);
+
+/** The whole address of the share link `token`, made at `linkOrigin`, for handing on. */
+export const shareLinkAddress = (token: string): string => shareLinkUrl(linkOrigin.value, token);
 
 /**
  * The share link this browser opened last, while it still opens something — a session holds one at
@@ -66,11 +76,13 @@ export async function checkAuth(): Promise<void> {
       currentUser.value = null;
     }
     guestBrowsing.value = result.guestBrowsing === true;
+    publicUrl.value = result.publicUrl;
     heldLinks.value = result.links ?? [];
     void keepFor(readerOf(result));
   } catch (error) {
     currentUser.value = null;
     guestBrowsing.value = false;
+    publicUrl.value = undefined;
     heldLinks.value = [];
     authOutOfReach.value = error instanceof OfflineError;
   }

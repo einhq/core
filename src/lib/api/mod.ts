@@ -45,4 +45,3 @@ export type { SubjectEntry, SubjectListing, SubjectMatch, SubjectsOf } from '../
 export type { EnvVarDoc, EnvVarKind, NodeTypeCategory, NodeTypeDoc, Owned } from '../reference/types.ts';
 export * from './devices.ts';
 export * from './node-socket.ts';
-export * from './invitation.ts';

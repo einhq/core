@@ -1,7 +1,8 @@
 /**
  * share-link — links that open a node, and everything below it, without signing in.
  *
- *   share-link create <path> [--expires <date>|--never] [--as <user>]   make one; it expires in 30 days unless told
+ *   share-link create <path> [--expires <date>|--never] [--as <user>] [--page <route>] [--sockets]
+ *                                                         make one; it expires in 30 days unless told
  *   share-link list [<path>]                              a node's links, or every link you made
  *   share-link set <id> --expires <date>|--never          change when one expires
  *   share-link remove <id>                                turn one off
@@ -9,7 +10,8 @@
  *   share-link reap                                       turn off every expired link
  *
  * A link is a principal of its own: a uid from `LINK_UID_BASE` up, with no account, granted
- * `u:<uid>:r-x` on the node and on everything below it that its creator may change, and a record
+ * `u:<uid>:r-x` on the node and on everything below it that its creator may change, `u:<uid>:--x` on
+ * each folder above it it could not pass through otherwise (a group's folder), and a record
  * under `/var/links` saying who it is, what it opens, until when, and how often it was opened.
  * Someone who has not signed in and opens one acts as its uid — with `--session`, their whole
  * session — in place of any link opened before, so they read what this one opens and nothing
@@ -20,11 +22,16 @@
  * signs in: whoever opens it reads what the link opens and what the account reads, and like any
  * visitor writes nothing. Only the account itself, or an administrator, makes one, and never as
  * an account a link may not show things as (`displayRefusal`); one that may no longer opens nothing.
+ *
+ * A link opens at the page the node's type or folder has, or at `--page`, a page of the Web UI that
+ * shows it (a game's folder, at the game's page); its visitor is held to that page. With `--sockets`
+ * its visitors may also connect to the socket nodes under what it opens, as its creator, to take part
+ * in something live there, a game's server; nothing else of theirs writes.
  */
 
-import { join, resolve } from '@std/path';
+import { dirname, join, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { ADMIN_ACCESS, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { type Access, ADMIN_ACCESS, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { readSettings, secondsSetting } from '../../../../../lib/config/mod.ts';
 import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../lib/api/share.ts';
@@ -51,7 +58,10 @@ import {
 } from './links.ts';
 import { applySubtree } from './walk.ts';
 
-const USAGE = 'Usage: share-link <create|list|set|remove|open|reap> [<path>|<id>|<token>] [--expires <date>|--never] [--as <user>] [--session]';
+const USAGE = 'Usage: share-link <create|list|set|remove|open|reap> [<path>|<id>|<token>] [--expires <date>|--never] [--as <user>] [--page <route>] [--sockets] [--session]';
+
+/** Whether `page` is a page of the Web UI's own: a path from its root, without `..` or a second `/` to start another host. */
+const isPage = (page: string): boolean => /^\/(?!\/)\S*$/.test(page) && page.length <= 512 && !page.split(/[/?#]/).includes('..');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -65,6 +75,28 @@ const parseExpiry = (flags: { expires?: string; never?: boolean }): number | nul
   return at;
 };
 
+/** What a link's entry on a folder above what it opens grants: passing through, not listing. */
+const PASS_MODE = 0o1;
+
+/** The folders above `path` that `access`, a link's, cannot pass through, from the root down. */
+const closedAbove = async (
+  cmd: Command,
+  path: string,
+  access: Access,
+): Promise<{ path: string; props: { acl?: { uid?: number; gid?: number; mode: number }[] } & Parameters<typeof verifyAccess>[1] }[]> => {
+  const above: string[] = [];
+  for (let at = dirname(path);; at = dirname(at)) {
+    above.unshift(at);
+    if (at === '/') break;
+  }
+  const closed = [];
+  for (const folder of above) {
+    const node = await cmd.sys.vfs.get(ADMIN_ACCESS, folder);
+    if (!verifyAccess(access, node.props, 'x')) closed.push({ path: folder, props: node.props });
+  }
+  return closed;
+};
+
 /** Whether the caller may change the link `link` opens: whoever may change the node, or, once it is gone, whoever made the link. */
 const mayManage = async (cmd: Command, link: ShareLinkAttrs): Promise<boolean> => {
   if (isAdmin(cmd.access)) return true;
@@ -75,7 +107,7 @@ const mayManage = async (cmd: Command, link: ShareLinkAttrs): Promise<boolean> =
 };
 
 export const shareLink = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, { string: ['expires', 'as'], boolean: ['never', 'session'] });
+  const flags = parseArgs(cmd.args, { string: ['expires', 'as', 'page'], boolean: ['never', 'session', 'sockets'] });
   const [sub, arg] = flags._;
   const fail = async (message: string): Promise<number> => {
     await cmd.writeError(`share-link: ${message}\n`);
@@ -101,6 +133,8 @@ export const shareLink = async (cmd: Command): CmdReturn => {
         if (refusal) return await fail(`--as ${flags.as}: ${refusal}`);
       }
 
+      if (flags.page !== undefined && !isPage(flags.page)) return await fail(`--page ${flags.page}: a page of the Web UI, from its root, such as /games/<module>/<game>`);
+
       const expiry = parseExpiry(flags);
       const now = Date.now();
       const expiresAt = expiry === undefined ? now + DEFAULT_LINK_DAYS * DAY_MS : expiry ?? undefined;
@@ -108,11 +142,19 @@ export const shareLink = async (cmd: Command): CmdReturn => {
       const id = await linkId(token);
       const uid = await newLinkUid(cmd);
 
+      // Whoever opens it passes through the folders above what it opens, which a group's keep shut to
+      // anyone outside it: the link is given passing through each, by someone who may change it.
+      const closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id, uid } });
+      const shut = closed.find((folder) => !verifyAccess(cmd.access, folder.props, 'w'));
+      if (shut) return await fail(`${path}: whoever opens the link could not pass through ${shut.path}, and only someone who may change it can let them`);
+
       const attrs: ShareLinkAttrs = {
         token,
         uid,
         target: node.id,
         ...(account ? { as: account.node.attrs.uid } : {}),
+        ...(flags.page !== undefined ? { page: flags.page } : {}),
+        ...(flags.sockets ? { sockets: true as const } : {}),
         createdBy: cmd.access.uid,
         createdAt: now,
         ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -125,6 +167,9 @@ export const shareLink = async (cmd: Command): CmdReturn => {
 
       let result;
       try {
+        for (const folder of closed) {
+          await cmd.sys.vfs.update(cmd.access, folder.path, { props: { acl: [...(folder.props.acl ?? []), { uid, mode: PASS_MODE }] } });
+        }
         // Beside whatever each node lists already; a node that keeps its own sharing is left out
         // with everything below it, and so is one the caller may not change.
         result = await applySubtree(cmd.sys.vfs, cmd.access, path, {
@@ -142,7 +187,10 @@ export const shareLink = async (cmd: Command): CmdReturn => {
         failed: result.failed,
       };
       if (cmd.json) await cmd.writeJSON(created satisfies ShareLinkCreated);
-      else await cmd.writeLn(`/s/${token}  opens ${path}${account ? ` as ${account.username}` : ''}${expiresAt ? ` until ${new Date(expiresAt).toISOString()}` : ''}`);
+      else {
+        const shows = `${account ? ` as ${account.username}` : ''}${flags.page !== undefined ? ` at ${flags.page}` : ''}${flags.sockets ? ', its sockets to connect to' : ''}`;
+        await cmd.writeLn(`/s/${token}  opens ${path}${shows}${expiresAt ? ` until ${new Date(expiresAt).toISOString()}` : ''}`);
+      }
       return 0;
     }
 
@@ -164,7 +212,8 @@ export const shareLink = async (cmd: Command): CmdReturn => {
       else {
         for (const link of links) {
           const until = link.expiresAt ? new Date(link.expiresAt).toISOString() : 'never';
-          const shows = link.as ? `  as ${link.as.name ?? link.as.uid}${link.as.refusal ? ` (opens nothing: ${link.as.refusal})` : ''}` : '';
+          const shows = (link.as ? `  as ${link.as.name ?? link.as.uid}${link.as.refusal ? ` (opens nothing: ${link.as.refusal})` : ''}` : '') +
+            (link.page ? `  at ${link.page}` : '') + (link.sockets ? '  sockets' : '');
           await cmd.writeLn(`${link.id}  ${link.path}${shows}  expires ${until}  opened ${link.opened}${link.token ? `  /s/${link.token}` : ''}`);
         }
       }
@@ -230,6 +279,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
         type: node.type,
         title: titleOf(node, path),
         ...(record.attrs.expiresAt !== undefined ? { expiresAt: record.attrs.expiresAt } : {}),
+        ...(record.attrs.page ? { route: record.attrs.page } : {}),
       };
       if (cmd.json) await cmd.writeJSON(opened satisfies ShareLinkOpened);
       else await cmd.writeLn(`Opened ${path}`);
@@ -274,11 +324,22 @@ shareLink.spec = {
       description:
         "create: the link shows things as this account sees them, read-only, for a screen that never signs in (yours, or for an administrator one that is not an administrator's)",
     },
+    {
+      name: 'page',
+      type: 'string' as const,
+      description: "create: the page of the Web UI the link opens, in place of the one the node's type or folder has (/games/<module>/<game>)",
+    },
+    {
+      name: 'sockets',
+      type: 'bool' as const,
+      description: "create: whoever holds the link may also connect to the socket nodes under what it opens, as you, to take part in something live there (a game's servers)",
+    },
     { name: 'session', type: 'bool' as const, description: 'open: act as the link in the whole session, not just this shell' },
   ],
   examples: [
     'share-link create /archive/albums/Exempelalbum',
     'share-link create /archive/dashboards/Kitchen.yaml --as display --never',
+    'share-link create /groups/family/game --page /games --sockets',
     'share-link list /archive/albums/Exempelalbum',
     'share-link remove 0123456789abcdef',
   ],

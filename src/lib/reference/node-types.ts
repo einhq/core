@@ -113,13 +113,6 @@ export const CORE_NODE_TYPES: NodeTypeDoc[] = [
       'A link that opens an album, and what it holds, to whoever has it, without signing in; under /var/links, with when it expires and how often it was opened. `share-link` makes, lists and turns them off.',
   },
   {
-    type: 'invitation',
-    label: 'Invitation',
-    category: 'system',
-    description:
-      "A token that opens stream nodes over a WebSocket, each to read or to write, and socket nodes to connect to, to someone with no account here, from a page of any address, as the account that made it; under /var/invitations, keeping only the token's hash, with when it expires and how often it was used. `invitation` makes, lists and turns them off.",
-  },
-  {
     type: 'device',
     label: 'Device',
     category: 'system',

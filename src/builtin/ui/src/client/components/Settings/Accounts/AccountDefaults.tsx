@@ -1,4 +1,4 @@
-import { Alert, Badge, Box, Group, Paper, SimpleGrid, Stack, Switch, Text, Title } from '@mantine/core';
+import { Alert, Badge, Box, Group, Paper, SimpleGrid, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
 import { IconAlertTriangle, IconDoorEnter, IconShare, IconUserPlus } from '@tabler/icons-react';
 import { type ReactNode, useId, useMemo } from 'react';
 import type { ConfigEntry } from '@ein/api';
@@ -76,6 +76,15 @@ export function AccountDefaults({ config }: DefaultsProps) {
         checked={draft.value === 'true'}
         disabled={draft.busy}
         onChange={(event) => draft.setValue(event.currentTarget.checked ? 'true' : 'false')}
+      />
+    )),
+    row('CFG_PUBLIC_URL', 'Public address', 'Where people outside reach EiN: share links are made with it. Empty: the address EiN is opened at.', (draft) => (
+      <TextInput
+        id={draft.controlId}
+        value={draft.value}
+        onChange={(event) => draft.setValue(event.currentTarget.value)}
+        disabled={draft.busy}
+        placeholder='https://ein.example.org'
       />
     )),
   );

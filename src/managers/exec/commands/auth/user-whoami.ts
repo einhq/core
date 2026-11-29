@@ -1,7 +1,7 @@
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import { ADMIN_ACCESS, ADMIN_UID, GUEST_UID, isAdmin, isVisitor, SUDO_GROUPNAME } from '../../../../lib/access/mod.ts';
 import { isMemberOf } from '../../../../lib/auth/member-gids.ts';
-import { guestMayBrowse } from '../../../../lib/config/mod.ts';
+import { guestMayBrowse, publicUrl } from '../../../../lib/config/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 import type { Whoami } from '../../../../lib/api/mod.ts';
@@ -34,6 +34,7 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
     const mayElevate = !isVisitor(cmd.access) && uid !== ADMIN_UID && !cmd.access.admin &&
       await isMemberOf(cmd.sys.vfs, ADMIN_ACCESS, SUDO_GROUPNAME, userEntry.name, userEntry.node);
 
+    const shownAt = await publicUrl(cmd.sys.vfs);
     if (cmd.json) {
       await cmd.write(
         JSON.stringify(
@@ -52,6 +53,8 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
             // Whether visitors who have not signed in browse: the Web UI lets the guest in on it, and
             // tells a signed-in reader whether what visitors are granted is public.
             guestBrowsing: await guestMayBrowse(cmd.sys.vfs),
+            // Where links handed to others are made, when the administrator says.
+            ...(shownAt ? { publicUrl: shownAt } : {}),
             ...(links.length > 0 ? { links } : {}),
           } satisfies Whoami,
         ),
