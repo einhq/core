@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.15.80
+MODULE_API_VERSION 0.15.81
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccountFace a95dc46998fb @signature=59ed6a161071,account=715046550be0,eager=f5689222adad,size=422f3ae77ed1
 src/builtin/ui/src/client/components/mod.ts ActiveInstances 3255d36470ec @signature=4816e57e7841,active=e543fd612d0d,quiet=a01ee7d07d71,quietMs=4505dcf45964
@@ -1349,7 +1349,7 @@ src/lib/api/mod.ts ScreenKey 4d049754ca4f icon=eb7e26df3843,key=fdb05a1ff54c,lab
 src/lib/api/mod.ts ScreenMessage 7942fb849989 seek=85b587341894
 src/lib/api/mod.ts ScreenState 80aab77bedb9 keys=9bae7a1c625a,kind=f4f29121bc5f,media=279a44f05807,path=c29ab32b39f5,position=9a2e8ebf4266,title=22df3e6ba489
 src/lib/api/mod.ts SearchAppliedFilters bf006dcea6eb creator=47956d2275eb,dateFromQuery=0333b930c1a2,from=53663ea434d3,has=4c0d2ef92a27,kinds=47ee7f719d18,like=1e1dcee6bb58,missing=dd2ed7888329,occasion=3aa4c7328b79,region=055c8c38a1a0,sort=f05d841982c8,subjectNames=14204a7360ad,subjects=ce3983d48a9e,tags=b1b2b0ee4fa5,to=0c314d304b17,under=1b55ebce20ec,within=589817095bad
-src/lib/api/mod.ts SearchChannel d4f221ff6839
+src/lib/api/mod.ts SearchChannel 22cbcb8afd75
 src/lib/api/mod.ts SearchFacetsResponse 5bfe9e866f5d days=7778bb379c1a,kinds=e84a0e44e45e,labels=2f7739fad6be,months=5576981f5691,range=593b85884ea6,total=08c7a0b849b7,truncated=ee81b8046300,years=d281e1971a11
 src/lib/api/mod.ts SearchGroupsResponse 3736e9f13a20 groups=46f0d5c7f01a,total=08c7a0b849b7,truncated=ee81b8046300,unnamed=216882d06403
 src/lib/api/mod.ts SearchHit faac6cda4a0e angle=52c82d269c12,atSeconds=bf3de232cfcd,channels=7c803929435f,description=644be3c4d4da,duration=b84d0f7db628,height=64579e3c11b3,kind=9e5483e11be8,lat=ab4c5d50f8b6,lng=0a6aadc0f5f5,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=cb5f1a01588a,sar=abb483ae5649,score=cdcc05f75100,stackCount=a48b3d338e26,takenAt=b8695a78b354,takenAtUtc=3fe822674626,type=e22be5ee8605,width=a3309c29fc2e

@@ -275,10 +275,12 @@ export const listSource = (name: string, items: Candidate[], start = 0): Candida
  * top 10 (nDCG@10 0.66 → 0.36); an album is found by what it shows under `--kind album`.
  * `subject` is the media of a person, place or camera whose name matched; however much another
  * channel adds to one of them, the subject itself leads it (`fuseChannels`).
+ * What a document's text is about (`document`) weighs by how well it matches (`DOCUMENT_FULL`).
  */
 const CHANNEL_WEIGHTS: Record<SearchRankChannel, number> = {
   picture: 1,
   content: 0.3,
+  document: 1.5,
   authored: 0.9,
   name: 1.6,
   description: 0.3,
@@ -305,11 +307,23 @@ const PARTIAL_NAME_WEIGHT = 0.3;
  */
 const CONFIDENT_HIT_WEIGHT = 1.5;
 
+/**
+ * Where a `document` hit reaches its channel's weight, on its scale (0 at the text space's floor, 1
+ * at its strict level); below, its weight falls in step with its score, to nothing at the floor. A
+ * document's rank says little on its own: an archive holds few, and the best of them for a query
+ * about a picture is often a stray text file just above the floor. At the full weight from the
+ * floor, such files led 5 of 47 judged picture queries (ein/core#1729, nDCG@10 −0.016); at
+ * 0.3, as `content`, none of 20 questions about invented household paperwork had its document in the
+ * top 10. Rising to 1.5 by half way to the strict level, the paperwork's document came first for 13
+ * of the 20 and in the top 10 for 16, and two picture queries had a document in theirs (−0.004).
+ */
+const DOCUMENT_FULL = 0.5;
+
 /** The constant from the original RRF paper, which every engine that ships RRF defaults to. */
 const RRF_K = 60;
 
 const PROVIDER_CHANNELS = new Set<string>(
-  ['name', 'description', 'authored', 'content', 'transcript', 'picture', 'members'] satisfies SearchChannel[],
+  ['name', 'description', 'authored', 'content', 'document', 'transcript', 'picture', 'members'] satisfies SearchChannel[],
 );
 
 /** One channel's hits, best score per path. */
@@ -336,10 +350,15 @@ const carriesWord = (name: string, word: string): boolean => {
   return false;
 };
 
-/** A hit's weight in the fusion: its channel's, but a partial name's less and a confident hit's more. */
+/**
+ * A hit's weight in the fusion: its channel's, but a partial name's less, a confident hit's more, and
+ * a document's by how well it matches (`DOCUMENT_FULL`).
+ */
 const hitWeight = (channel: SearchRankChannel, hit: { score: number; confident?: boolean } | undefined): number => {
   if (channel === 'name' && hit && hit.score < CONFIDENT_NAME) return PARTIAL_NAME_WEIGHT;
-  return hit?.confident ? CONFIDENT_HIT_WEIGHT : CHANNEL_WEIGHTS[channel];
+  if (hit?.confident) return CONFIDENT_HIT_WEIGHT;
+  if (channel === 'document' && hit) return CHANNEL_WEIGHTS.document * Math.min(1, Math.max(0, hit.score / DOCUMENT_FULL));
+  return CHANNEL_WEIGHTS[channel];
 };
 
 /** The `subject` channel: each medium's rank, and each subject's media by path. */

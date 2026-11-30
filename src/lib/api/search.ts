@@ -139,12 +139,15 @@ export type SearchHit = {
  * - `name`: what a thing is called — a file name, a person's, an album's (exact, prefix, substring).
  * - `description`: words in a node's own written description, matched as text.
  * - `authored`: a hand-written description, by meaning.
- * - `content`: text inside a file — a document's, or what is written in a picture.
+ * - `content`: text inside a file — what is written in a picture, by meaning; and a file's text,
+ *   a document's too, by its exact words.
+ * - `document`: what a document's text is about, by meaning, scored on the text space's levels: 0 at
+ *   its floor, 1 at its strict level (`embedQuery`).
  * - `transcript`: what is said in a recording.
  * - `picture`: what a picture or a video's frames show.
  * - `members`: what the pictures a node holds show — an album's, pooled from their `picture` scores.
  */
-export type SearchChannel = 'name' | 'description' | 'authored' | 'content' | 'transcript' | 'picture' | 'members';
+export type SearchChannel = 'name' | 'description' | 'authored' | 'content' | 'document' | 'transcript' | 'picture' | 'members';
 
 /** The channels a hit's rank is reported in: a provider's, and `subject`, the media of a subject whose name matched. */
 export type SearchRankChannel = SearchChannel | 'subject';

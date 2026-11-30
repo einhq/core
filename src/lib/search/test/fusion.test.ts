@@ -152,3 +152,16 @@ Deno.test('a person named alone leads a picture with their name written in it th
   const partial = new Map<'name' | 'content', ChannelHits>([['name', hits([['/people/anna andersson', 0.5], ['/people/anna berg', 0.5]])], ['content', said.get('content')!]]);
   assertEquals(fuseChannels(candidates(...paths), ranks, partial)[0].path, '/albums/sign.jpg');
 });
+
+Deno.test('a document weighs by how well its text matches: a close one leads the pictures, one just above the floor does not', () => {
+  const ranks = new Map<SearchRankChannel, Map<string, number>>([
+    ['document', new Map([['/manual.pdf', 1]])],
+    ['picture', new Map([['/a.jpg', 1], ['/b.jpg', 2]])],
+    ['content', new Map([['/a.jpg', 1]])],
+  ]);
+  const order = (score: number) =>
+    fuseChannels(candidates('/manual.pdf', '/a.jpg', '/b.jpg'), ranks, new Map([['document', hits([['/manual.pdf', score]])]] as const)).map((candidate) => candidate.path);
+  assertEquals(order(0.5), ['/manual.pdf', '/a.jpg', '/b.jpg']);
+  assertEquals(order(2), ['/manual.pdf', '/a.jpg', '/b.jpg']);
+  assertEquals(order(0.05), ['/a.jpg', '/b.jpg', '/manual.pdf']);
+});
