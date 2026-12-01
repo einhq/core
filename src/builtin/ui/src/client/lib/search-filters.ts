@@ -8,8 +8,14 @@
  * The vocabularies are the `search` command's own.
  */
 
-export const SEARCH_KINDS = ['photo', 'video', 'audio', 'document', 'person', 'location', 'album', 'camera', 'device', 'track'] as const;
-export type SearchKind = typeof SEARCH_KINDS[number];
+/**
+ * A kind the `search` command takes: one of the file kinds (`FILE_KINDS`) or a node type, such as
+ * an installed module's (`album`, `person`, `recipe`).
+ */
+export type SearchKind = string;
+
+/** Whether `value` is spelled as a kind is, as the `search` command reads one. */
+export const isSearchKind = (value: string): boolean => /^[a-z][a-z0-9-]*$/.test(value);
 
 export const SEARCH_SORTS = ['score', 'time', '-time', 'name'] as const;
 export type SearchSort = typeof SEARCH_SORTS[number];

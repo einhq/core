@@ -84,9 +84,10 @@ const wordsMatchAt = (queryWords: string[], words: string[]): number => {
  * Strand-Berg", the way people write a name without its middle one, and
  * `k strand` a word prefix of it.
  *
- * The VFS child name and `attrs.name` are both searched. The latter is the
- * label shown in the UI, while the former remains a useful way to find an
- * entity whose human-friendly name was changed after it was created.
+ * The VFS child name and `attrs.name` (else `attrs.title`, which a recipe
+ * keeps its title in) are both searched. The latter is the label shown in the
+ * UI, while the former remains a useful way to find an entity whose
+ * human-friendly name was changed after it was created.
  */
 const score = (query: string, label: string): number => {
   const value = label.toLowerCase();
@@ -142,8 +143,8 @@ const listKind = async (cmd: Command, kind: EntityKind): Promise<Entry[]> => {
   try {
     for (const child of await cmd.sys.vfs.children(cmd.access, root)) {
       if (child.node.type !== type) continue;
-      const attrs = child.node.attrs as { name?: string };
-      const name = attrs.name?.trim() || child.name;
+      const attrs = child.node.attrs as { name?: string; title?: string };
+      const name = attrs.name?.trim() || attrs.title?.trim() || child.name;
       // Avoid giving a name that is both the stored and displayed identity two
       // chances to affect ranking.
       entries.push({ name, names: [...new Set([name, child.name])], path: `${root}/${child.name}`, ownership: nodeOwnership(child.node) });

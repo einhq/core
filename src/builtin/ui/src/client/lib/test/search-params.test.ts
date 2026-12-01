@@ -66,13 +66,14 @@ Deno.test('extra parameters ride along without becoming filters', () => {
 Deno.test('a hand-mangled URL still searches on the parts that parse', () => {
   const params = new URLSearchParams({
     q: 'boat',
-    kind: 'photo,unicorn',
+    // A module's kind is one too; what is not spelled as a kind is not.
+    kind: 'photo,recipe,Not a kind!',
     sort: 'sideways',
     from: 'nonsense',
     circle: '57.7,11.97', // a radius short
   });
 
-  assertEquals(filtersFromParams(params), { query: 'boat', kinds: ['photo'] });
+  assertEquals(filtersFromParams(params), { query: 'boat', kinds: ['photo', 'recipe'] });
 });
 
 Deno.test('a polygon with fewer than three points is not a region', () => {

@@ -1,10 +1,11 @@
 /**
  * Cover images.
  *
- * A cover is a `coverPhoto` softlink child on the owner node — an album, a
- * person, a location — pointing at a media file elsewhere. It is not an attr,
- * so reading one is a listing, and turning it into a URL takes a second listing
- * of the target: only that tells us whether derivatives exist yet.
+ * A cover is a `coverPhoto` child on the owner node: a softlink to a media file
+ * elsewhere for an album, a person, a location, or the picture itself, a file,
+ * for a game. It is not an attr, so reading one is a listing, and turning it
+ * into a URL takes a second listing of the picture: only that tells us whether
+ * derivatives exist yet.
  *
  * Both are bounded and cached here, because the callers are grids — a page of
  * person cards asks this question once per card.
@@ -16,7 +17,7 @@ import type { NodeChildEntry } from './node-entry.ts';
 import { renditionName } from './derivatives.ts';
 import { fileUrl } from './file-url.ts';
 
-/** The softlink child naming a node's cover image. */
+/** The child naming a node's cover image: a softlink to it, or the file itself. */
 export const COVER_LINK_NAME = 'coverPhoto';
 
 // Cards fetch only when scrolled into view, but a fast scroll can enqueue many
@@ -106,7 +107,7 @@ export async function coverLinkImage(ownerPath: string, role = 'thumb', fallback
   try {
     const children = await execCommand<NodeChildEntry[]>(`ls -l ${shq(ownerPath)}`);
     const link = children.find((child) => child.name === COVER_LINK_NAME);
-    const target = link?.node.props.softlink;
+    const target = link?.node.type === 'file' ? `${ownerPath.replace(/\/$/, '')}/${COVER_LINK_NAME}` : link?.node.props.softlink;
     if (!target) return undefined;
     const photo = sourcePhoto ? FACE_CROP_PATH.exec(target)?.[1] : undefined;
     return await mediaCoverImage(photo ?? target, role, fallbackRole);

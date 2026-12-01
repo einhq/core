@@ -13,7 +13,7 @@
  * can be tested directly.
  */
 
-import { SEARCH_KINDS, SEARCH_SORTS, type SearchFilters, type SearchKind, type SearchRegion, type SearchSort } from './search-filters.ts';
+import { isSearchKind, SEARCH_SORTS, type SearchFilters, type SearchRegion, type SearchSort } from './search-filters.ts';
 
 const csv = (value: string | null): string[] => (value?.split(',').map((entry) => entry.trim()).filter(Boolean) ?? []);
 
@@ -65,7 +65,7 @@ const regionToParams = (params: URLSearchParams, region: SearchRegion): void => 
  * hand-mangled often enough that a half-valid one should still search.
  */
 export const filtersFromParams = (params: URLSearchParams): SearchFilters => {
-  const kinds = csv(params.get('kind')).filter((kind): kind is SearchKind => (SEARCH_KINDS as readonly string[]).includes(kind));
+  const kinds = csv(params.get('kind')).filter(isSearchKind);
   const sortRaw = params.get('sort') as SearchSort | null;
   const sort = sortRaw && SEARCH_SORTS.includes(sortRaw) ? sortRaw : undefined;
 

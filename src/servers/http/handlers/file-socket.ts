@@ -13,13 +13,15 @@
  * two-way traffic. The socket acts as the session its cookie names, or as a file ticket's access
  * (`?ticket=`, which only reads), when the cookie is not read. Whether the access may is the node's
  * ordinary read or write check, but for a share link's visitor connecting to a socket node under a link made with `--sockets`:
- * that connects as the link's creator, and closes when the link expires or is turned off.
+ * that connects as the link's creator, and closes when the link expires or is turned off. A softlink
+ * below what the link opens is followed when its creator or an administrator made it, so a socket
+ * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens.
  *
  * What is refused before the socket opens is said in its close frame, which a page can read, as
  * 4000 + the HTTP status the same refusal would get (`NODE_SOCKET_CLOSE`).
  */
 
-import { isVisitor, linkLive } from '../../../lib/access/mod.ts';
+import { ADMIN_UID, isVisitor, linkLive } from '../../../lib/access/mod.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import type { Access } from '../../../lib/access/types.ts';
 import { holdLinkSocket, isLinkExpired, linkSocketAccess, readLinkRecord } from '../../../lib/links/mod.ts';
@@ -98,23 +100,37 @@ async function openNode(config: SocketConfig, access: Access, path: string, mode
 }
 
 /**
+ * Whether a share link's visitor (`access`) reaches `path`, below `root`, which the link opens: every
+ * node on the way, up to the first softlink below `root` when there is one, which counts only when
+ * the link's creator (`creator`) or an administrator made it. A softlink someone else put in what
+ * the link opens never leads its visitor to the creator's sockets elsewhere.
+ */
+async function reachesThroughLink(vfs: SocketConfig['vfs'], access: Access, creator: number, root: string, path: string): Promise<boolean> {
+  const below = path.slice(root === '/' ? 1 : root.length + 1).split('/');
+  for (let at = 1; at <= below.length; at++) {
+    const step = `${root === '/' ? '' : root}/${below.slice(0, at).join('/')}`;
+    const node = await vfs.get(access, await vfs.resolvePath(access, step, { readlink: true }));
+    if (node.props.softlink) return node.props.uid === creator || node.props.uid === ADMIN_UID;
+  }
+  return true;
+}
+
+/**
  * Connect a share link's visitor to the socket node at `path` as the link's creator, when the link
- * was made with `--sockets`, the node is under what it opens, made before the link or since, and the
- * visitor reaches it. Undefined for anything else, which is then opened as the visitor, and refused
- * like any write of theirs.
+ * was made with `--sockets`, the path is under what it opens, the node made before the link or
+ * since, and the visitor reaches it there (`reachesThroughLink`). Undefined for anything else, which
+ * is then opened as the visitor, and refused like any write of theirs.
  */
 async function openThroughLink(config: SocketConfig, access: Access, path: string): Promise<{ handle: ResourceHandleIf; link: ViaLink } | Refusal | undefined> {
   const link = access.link;
   if (!link?.uid || !linkLive(access)) return undefined;
   try {
-    const entry = await config.vfs.resolvePath(access, path);
-    const node = await config.vfs.get(access, entry);
-    if (node.type !== NODE_TYPE_SOCKET) return undefined;
     const creator = await linkSocketAccess(config.vfs, link.id);
-    if (!creator || !creator.opens.some((opened) => path.startsWith(opened === '/' ? '/' : `${opened}/`))) return undefined;
+    const root = creator?.opens.find((opened) => path.startsWith(opened === '/' ? '/' : `${opened}/`));
+    if (!creator || root === undefined) return undefined;
+    if (!await reachesThroughLink(config.vfs, access, creator.access.uid, root, path)) return undefined;
     const opened = await config.vfs.resolvePath(creator.access, path);
-    // Another node put at the path since it was looked up as the visitor.
-    if ((await config.vfs.get(creator.access, opened)).id !== node.id) return refusal(NODE_SOCKET_CLOSE.forbidden, `no access to ${path}`);
+    if ((await config.vfs.get(creator.access, opened)).type !== NODE_TYPE_SOCKET) return undefined;
     const handle = await config.vfs.open(creator.access, opened, { mode: 'r+' });
     return { handle, link: { id: link.id, ...(creator.expiresAt !== undefined ? { expiresAt: creator.expiresAt } : {}) } };
   } catch (error) {

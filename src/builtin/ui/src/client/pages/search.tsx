@@ -25,7 +25,7 @@ import { execCommand, panelRoute, panelsOf, searchableKinds } from '@ein/ui/sign
 import { TAGS_ROOT } from '@ein/paths';
 import { useSearchParams } from 'react-router-dom';
 import { buildSearchCommand, hasAnyFilter, type SearchFilters, useLoadMoreSentinel, useNodeNames, useSearch, useSearchBox } from '@ein/ui/hooks';
-import { filtersFromParams, MENTION_KINDS, naturalSearchDetails, paramsFromFilters, SEARCH_KINDS, type SearchKind, splitSubject, textFromFilters } from '@ein/ui/lib';
+import { filtersFromParams, MENTION_KINDS, naturalSearchDetails, paramsFromFilters, type SearchKind, splitSubject, textFromFilters } from '@ein/ui/lib';
 import { SearchLanding } from '../components/Search/SearchLanding.tsx';
 import { forgetSearch, type RecentSearch, recentSearchesFrom, rememberSearch } from '../lib/recent-searches.ts';
 
@@ -83,12 +83,8 @@ export default function SearchPage() {
   // Nothing asked yet: the landing instead of a search for everything.
   const landing = !hasAnyFilter(filters);
 
-  // What the installed modules have the page find, as far as the `search` command knows the kind.
-  const installed = searchableKinds.value;
-  const findable = useMemo(
-    () => installed.filter((entry): entry is { kind: SearchKind; label: string } => (SEARCH_KINDS as readonly string[]).includes(entry.kind)),
-    [installed],
-  );
+  // What the installed modules have the page find: their searchable node types.
+  const findable = searchableKinds.value;
   const allKinds = useMemo(() => findable.map((entry) => entry.kind), [findable]);
   const kindChoices = useMemo((): KindFilter[] => [
     { value: 'all', label: 'All', kinds: allKinds },

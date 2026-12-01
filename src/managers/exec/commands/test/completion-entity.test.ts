@@ -90,6 +90,12 @@ Deno.test({
       assertEquals(names(out), ['bosse_karlsson']);
     });
 
+    await t.step('a node with a title and no name is labelled by its title', async () => {
+      await vfs.create(ADMIN_ACCESS, 'album', '/archive/albums', 'appelkaka-med-kanel', { attrs: { title: 'Äppelkaka med kanel' } });
+      assertEquals(names(await client.execJson<Result>('completion-entity äppelkaka --kind album')), ['Äppelkaka med kanel']);
+      assertEquals(names(await client.execJson<Result>('completion-entity appelkaka --kind album')), ['Äppelkaka med kanel']);
+    });
+
     await t.step('both the stored name and attrs.name find the displayed entity', async () => {
       await vfs.create(ADMIN_ACCESS, 'album', '/archive/albums', 'M', { attrs: { name: 'Realskolan' } });
       assertEquals(names(await client.execJson<Result>('completion-entity m --kind album')).includes('Realskolan'), true);

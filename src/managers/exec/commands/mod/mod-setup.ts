@@ -1,4 +1,4 @@
-import { PIPELINES_PATH, SERVICES_PATH, WWW_PATH } from '../../../../lib/paths.ts';
+import { ETC_PATH, PIPELINES_PATH, SERVICES_PATH, WWW_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
@@ -102,6 +102,12 @@ export const modSetup = async (cmd: Command): CmdReturn => {
   if (code === 0 && cmd.json) await cmd.writeJSON({ ok: true });
   return code;
 };
+
+/**
+ * How long a module's `setup.sh` may take: a download of what the module needs, Wine for a game
+ * module's 97 MB say, and no more, since boot sets up every module and waits for each.
+ */
+const SETUP_SCRIPT_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * Set up one module, without rebuilding the modules' pages, which the caller does once for all it
@@ -403,6 +409,20 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
 
   // 6. Link its navigation entries into /etc/ui/nav.d (or its groups' homes), its settings into /etc/config.d and its drop-ins into /etc/<x>.d
   for (const problem of await linkModuleFiles(cmd, manifest.name, modulePath, groups)) await fail(problem);
+
+  // 7. Run its setup.sh, as the administrator: what the module does once more at each setup, as it is
+  // installed, updated and at every boot, such as fetching what it needs that is not there yet. It
+  // sources /etc/bashrc first, as a new shell does, which this setup has just put the module's bins
+  // in, beside those of the modules set up before it, its dependencies. One that fails or runs out
+  // of time is said, not a failed setup: the module works, and the next setup runs it again.
+  const setupScript = `${modulePath}/setup.sh`;
+  if (await cmd.sys.vfs.exists(cmd.access, setupScript)) {
+    const bashrc = `${cmd.env.ETC_PATH || ETC_PATH}/bashrc`;
+    const ran = await cmd.execute(`source ${shq(bashrc)}; source ${shq(setupScript)}`, { timeoutMs: SETUP_SCRIPT_TIMEOUT_MS });
+    if (!cmd.json && ran.stdout.trim()) await cmd.write(`  setup.sh: ${ran.stdout.trim().replaceAll('\n', '\n    ')}\n`);
+    if (ran.timedOut) await cmd.writeError(`  setup.sh: gave up after ${SETUP_SCRIPT_TIMEOUT_MS / 60_000} minutes; the next setup runs it again\n`);
+    else if (ran.code !== 0) await cmd.writeError(`  setup.sh: exited with ${ran.code}${ran.stderr.trim() ? `: ${ran.stderr.trim()}` : ''}; the next setup runs it again\n`);
+  }
 
   // The `{ ok: true }` JSON belongs to the caller, not here — `--all` sets up many modules and
   // must emit one object, not one per module.

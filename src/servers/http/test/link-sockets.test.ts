@@ -1,7 +1,8 @@
 /**
  * A share link made with `--sockets`: its visitor, who writes nothing else, connects to a socket node
  * under what it opens, one made after the link too, as the link's creator, and the listener is told
- * the link. Nothing outside what it opens, no stream, and nothing through a link without `--sockets`;
+ * the link, and to one elsewhere through a softlink under it that the creator or an administrator
+ * made, never through one someone else put there. Nothing else outside what it opens, no stream, and nothing through a link without `--sockets`;
  * turning the link off or its expiry closes the connections. `--page` names the page it opens. A
  * link into a group's folder, which nobody outside the group passes through, is given passing
  * through it, and loses that with the rest.
@@ -157,6 +158,43 @@ Deno.test({
         await player.closed;
       } finally {
         await listener.close();
+      }
+    });
+
+    await t.step("a socket elsewhere, through a softlink under it the creator or an administrator made, but not someone else's", async () => {
+      for (
+        const line of [
+          'user-create bob && user-passwd bob --new-password secret2 && group-add-member club bob',
+          'mknode -p -t directory -m 0770 -g club /groups/club/elsewhere/three',
+          'chown anna:club /groups/club/elsewhere/three',
+          'mknode -t socket -m 0666 -o anna -g club /groups/club/elsewhere/three/socket',
+          'ln -s /groups/club/elsewhere /groups/club/game/by-admin',
+          'chmod 0777 /groups/club/game',
+        ]
+      ) {
+        const result = await admin.exec(line, { json: false });
+        assert(result.success, `${line}: ${result.error}`);
+      }
+      const bob = await testCtx.server.createShellClient({ username: 'bob', password: 'secret2' });
+      assert((await bob.exec('ln -s /groups/club/elsewhere /groups/club/game/by-bob', { json: false })).success);
+      assert((await (await anna()).exec('ln -s /groups/club/elsewhere /groups/club/game/by-anna', { json: false })).success);
+      const listener = await listen('/groups/club/elsewhere/three/socket');
+      try {
+        for (const via of ['by-admin', 'by-anna']) {
+          const player = open(`/groups/club/game/${via}/three/socket`, 'mode=rw', cookie);
+          await player.opened;
+          player.ws.send(new Uint8Array([4]));
+          const connection = (await listener.accept())!;
+          assertEquals(connection.peer, { uid: annaAccess!.uid, gid: annaAccess!.gid, link: game!.link.id });
+          assertEquals(await connection.read(1024), new Uint8Array([4]));
+          player.ws.close();
+          await player.closed;
+        }
+        assertEquals(await refused('/groups/club/game/by-bob/three/socket', 'mode=rw', cookie), NODE_SOCKET_CLOSE.forbidden);
+        assertEquals(await refused('/groups/club/elsewhere/three/socket', 'mode=rw', cookie), NODE_SOCKET_CLOSE.forbidden);
+      } finally {
+        await listener.close();
+        assert((await admin.exec('chmod 0770 /groups/club/game', { json: false })).success);
       }
     });
 

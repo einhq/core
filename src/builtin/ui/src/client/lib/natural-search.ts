@@ -1,6 +1,6 @@
 /** The validated, resolved response from `parse-search`: the installed parser's reading of a search's words. */
 
-import { SEARCH_KINDS, type SearchFilters, type SearchKind, type SearchRegion, splitSubject, subjectArg } from './search-filters.ts';
+import { isSearchKind, type SearchFilters, type SearchKind, type SearchRegion, splitSubject, subjectArg } from './search-filters.ts';
 import type { SearchParse, SearchSubjectMatch as NaturalSubjectMatch, SearchSubjectRef as NaturalSubjectRef } from '@ein/api';
 export type { NaturalSubjectMatch, NaturalSubjectRef };
 
@@ -35,9 +35,9 @@ const yearOf = (bound: string | undefined): number | undefined => {
 export const filtersFromNaturalQuery = (
   current: SearchFilters,
   parsed: NaturalQueryParse,
-  allowedKinds: readonly SearchKind[] = SEARCH_KINDS,
+  allowedKinds?: readonly SearchKind[],
 ): SearchFilters => {
-  const kinds = parsed.kinds.filter((kind): kind is SearchKind => (SEARCH_KINDS as readonly string[]).includes(kind) && allowedKinds.includes(kind as SearchKind));
+  const kinds = parsed.kinds.filter((kind) => isSearchKind(kind) && (!allowedKinds || allowedKinds.includes(kind)));
   const subjects = add(current.subjects, parsed.subjects.flatMap((subject) => subject.ref ? [subjectArg(subject.kind, subject.ref)] : []));
   const subjectNames = add(current.subjectNames, parsed.subjects.flatMap((subject) => subject.ref ? [] : [subjectArg(subject.kind, subject.name)]));
   const fromYear = yearOf(parsed.from);

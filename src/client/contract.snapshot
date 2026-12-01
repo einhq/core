@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.15.81
+MODULE_API_VERSION 0.15.82
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccountFace a95dc46998fb @signature=59ed6a161071,account=715046550be0,eager=f5689222adad,size=422f3ae77ed1
 src/builtin/ui/src/client/components/mod.ts ActiveInstances 3255d36470ec @signature=4816e57e7841,active=e543fd612d0d,quiet=a01ee7d07d71,quietMs=4505dcf45964
@@ -322,14 +322,13 @@ src/builtin/ui/src/client/hooks/mod.ts PipelineRow 9760c7bbb86c
 src/builtin/ui/src/client/hooks/mod.ts PipelineStatus f1bbcd4becf1 completedAt=5b21d7233912,id=752fa5797ebe,pipelineName=a178ad0085c1,startedAt=4e4642f81a31,status=606b7556b079,steps=844f05dbe7af,triggerEvent=97388ac502b9,triggerPath=4bae9b3a4715,vars=99f4e1f4f001
 src/builtin/ui/src/client/hooks/mod.ts PipelineStep 021861ac34e7 attempts=d87fea524631,command=bc11a5f7f30a,completedAt=5b21d7233912,condition=6e88d4fd776f,dependsOn=c7f0f19cf081,error=03c9a5b2b69b,exitCode=fd0fe53ed9a4,kind=f4f29121bc5f,maxAttempts=b1104ef39a7e,output=9bcbec104dfd,outputAt=85d708bac557,pool=73e621e6703c,progress=e24bc97d8b72,progressAt=4ed28844b24a,startedAt=2e6346888312,status=606b7556b079,stepName=4fad8845b846,waitingSince=0f099334bb80
 src/builtin/ui/src/client/hooks/mod.ts PrependHold 2e280b8e539d capture=2e13acb2c8d3
-src/builtin/ui/src/client/hooks/mod.ts SEARCH_KINDS e0a377c02e93
 src/builtin/ui/src/client/hooks/mod.ts SEARCH_SORTS ed3229e1334f
 src/builtin/ui/src/client/hooks/mod.ts SaveResult 395143686f4a failed=df406be6f2f4,key=fdb05a1ff54c,ok=23e6985ecee8,restartNote=46e09839c546,restarted=bebbc753c3b7,scope=314abf3ea88f,value=5647ee15e4bf
 src/builtin/ui/src/client/hooks/mod.ts ScrollRoot 5bda1b761b61
 src/builtin/ui/src/client/hooks/mod.ts SearchBox 95c28823cc85 commit=414630d40055,dismissUnresolved=f9adb6df0e18,interpretation=584a40c4366f,mentions=d6f494331a28,parsing=0cf6434ac5d0,patch=40be22d64453,setMentions=fa14af8e21be,setText=b8e7687ac111,text=d5eca4c0c5b1,unresolved=72f07d08e616
 src/builtin/ui/src/client/hooks/mod.ts SearchBoxOptions 80b767888c7b apply=caecc79189f5,filters=10cb41c88697,natural=6825f3183f4d
 src/builtin/ui/src/client/hooks/mod.ts SearchFilters e7b25a830364 creator=cfb929ba573e,fromYear=7067dd2062ca,has=56607079c22d,includeUnlisted=6f907743c482,kinds=7a3280e1c516,like=514e389ffdb6,missing=53d7407758ee,query=23f371a19ad9,region=5c2642d2c499,sort=3733cb94e7a5,subjectNames=2e4322551195,subjects=1ed8f44cc897,tags=fab45b4451f8,toYear=791f9a1159b3,under=c404cf6f02e7,within=39e6d6dcaf93
-src/builtin/ui/src/client/hooks/mod.ts SearchKind dbf58acbb31b
+src/builtin/ui/src/client/hooks/mod.ts SearchKind 86e54873a4c8
 src/builtin/ui/src/client/hooks/mod.ts SearchOutcome be885f20def1 clientMs=f4282ea30d07,serverMs=d14032bd4c40,subjects=370bb1c7eddb,warnings=9e8d69c3a0d6
 src/builtin/ui/src/client/hooks/mod.ts SearchRegion 3d56097530ea
 src/builtin/ui/src/client/hooks/mod.ts SearchResult c8a0a08b64bc
@@ -363,6 +362,7 @@ src/builtin/ui/src/client/hooks/mod.ts forgetAlbumCover 3dda68d4cf97 0|336e2b46a
 src/builtin/ui/src/client/hooks/mod.ts forgetCover 447d5d805193 0|336e2b46aff6=336e2b46aff6,@signature=b02f8d96aa81
 src/builtin/ui/src/client/hooks/mod.ts hasAnyFilter 6565685233be 0|c63d7b2b0545=c63d7b2b0545,@signature=dc261f0993e6
 src/builtin/ui/src/client/hooks/mod.ts holdElement 96a6f6a98071 0|4004e3b1108e=4004e3b1108e,1|6586740ed67c=6586740ed67c,@signature=3723f5c1a97c
+src/builtin/ui/src/client/hooks/mod.ts isSearchKind 09d89603cb5a 0|336e2b46aff6=336e2b46aff6,@signature=4bfc1674af74
 src/builtin/ui/src/client/hooks/mod.ts loadAccessIds 86c5e8b91f6e
 src/builtin/ui/src/client/hooks/mod.ts localDay e393858c47d1
 src/builtin/ui/src/client/hooks/mod.ts reloadIdentities d371a1f4c626
@@ -509,12 +509,11 @@ src/builtin/ui/src/client/lib/mod.ts ParsedAttrs 3bd81d5e462c
 src/builtin/ui/src/client/lib/mod.ts ParsedInput 19e900d3a778 mentions=531988522674,query=23960897b0e5,unresolved=72f07d08e616
 src/builtin/ui/src/client/lib/mod.ts PositionPoint 93bc43f0ea4d lat=ab04728f0de4,lng=7ef8fe750a12
 src/builtin/ui/src/client/lib/mod.ts PositionShape 1c1c80bec501
-src/builtin/ui/src/client/lib/mod.ts SEARCH_KINDS e0a377c02e93
 src/builtin/ui/src/client/lib/mod.ts SEARCH_SORTS ed3229e1334f
 src/builtin/ui/src/client/lib/mod.ts SORT_KEYS 38349d469bd5
 src/builtin/ui/src/client/lib/mod.ts SearchDetail 567c12e6208f label=af04505f402e,value=5647ee15e4bf
 src/builtin/ui/src/client/lib/mod.ts SearchFilters e7b25a830364 creator=cfb929ba573e,fromYear=7067dd2062ca,has=56607079c22d,includeUnlisted=6f907743c482,kinds=7a3280e1c516,like=514e389ffdb6,missing=53d7407758ee,query=23f371a19ad9,region=5c2642d2c499,sort=3733cb94e7a5,subjectNames=2e4322551195,subjects=1ed8f44cc897,tags=fab45b4451f8,toYear=791f9a1159b3,under=c404cf6f02e7,within=39e6d6dcaf93
-src/builtin/ui/src/client/lib/mod.ts SearchKind dbf58acbb31b
+src/builtin/ui/src/client/lib/mod.ts SearchKind 86e54873a4c8
 src/builtin/ui/src/client/lib/mod.ts SearchRegion 3d56097530ea
 src/builtin/ui/src/client/lib/mod.ts SearchSort 28616296884e
 src/builtin/ui/src/client/lib/mod.ts SectionPoint f3413216c118 path=c29ab32b39f5,section=ede3e1b4dbdf
@@ -586,7 +585,7 @@ src/builtin/ui/src/client/lib/mod.ts entityKindOf 09002a788a8c 0|336e2b46aff6=33
 src/builtin/ui/src/client/lib/mod.ts entriesToTreeNodes de090e4132d7
 src/builtin/ui/src/client/lib/mod.ts fileUrl a90ef74a89ee 0|336e2b46aff6=336e2b46aff6,@signature=54e821d71f57
 src/builtin/ui/src/client/lib/mod.ts filtersFromMentions 5ec2718fd543 0|e4d28e70980d=e4d28e70980d,1|472db73a7ae1=472db73a7ae1,@signature=36d3ce49303e
-src/builtin/ui/src/client/lib/mod.ts filtersFromNaturalQuery 9ae712c591d2
+src/builtin/ui/src/client/lib/mod.ts filtersFromNaturalQuery 1be518305778 0|e4d28e70980d=e4d28e70980d,1|12e74ce29eb6=12e74ce29eb6,2|13add3f260f3=13add3f260f3,@signature=8e5ea0361039
 src/builtin/ui/src/client/lib/mod.ts filtersFromParams fd7340356186 0|c5cdf14498b4=c5cdf14498b4,@signature=d19a96564b08
 src/builtin/ui/src/client/lib/mod.ts fitScale eaf2578452d4
 src/builtin/ui/src/client/lib/mod.ts fitView 11ac13960f9f
@@ -619,6 +618,7 @@ src/builtin/ui/src/client/lib/mod.ts isInside d112990a48a6 0|336e2b46aff6=336e2b
 src/builtin/ui/src/client/lib/mod.ts isMediaDrag 35d0d26bc6e0 0|d3fcb32cf6c5=d3fcb32cf6c5,0|dfa2c59f3b81=dfa2c59f3b81,@signature=511c8d9c909a
 src/builtin/ui/src/client/lib/mod.ts isMediaFile eccb2bd550e0 0|2eb159b578e0=2eb159b578e0,@signature=74bf9d86dcc7
 src/builtin/ui/src/client/lib/mod.ts isNotFound bcbfc0454e45 0|e2e9e83e047a=e2e9e83e047a,@signature=5d5a78f01854
+src/builtin/ui/src/client/lib/mod.ts isSearchKind 09d89603cb5a 0|336e2b46aff6=336e2b46aff6,@signature=4bfc1674af74
 src/builtin/ui/src/client/lib/mod.ts isTablerName ad1834245c08 0|336e2b46aff6=336e2b46aff6,@signature=05c23847954e
 src/builtin/ui/src/client/lib/mod.ts isTextLike 71aa6c10ac66 0|336e2b46aff6=336e2b46aff6,1|336e2b46aff6=336e2b46aff6,@signature=a0b99351ad9d
 src/builtin/ui/src/client/lib/mod.ts joinPath ac95a57d87d2 0|336e2b46aff6=336e2b46aff6,1|336e2b46aff6=336e2b46aff6,@signature=6c9856e57327

@@ -123,8 +123,14 @@ export const sortKeyOf = (node: Node): string | null => (typeof node.attrs.taken
 /** The wall clock a node displays and buckets under. */
 export const wallClockOf = (node: Node): string | null => (typeof node.attrs.takenAt === 'string' ? node.attrs.takenAt : null);
 
-/** The name a hit is shown and name-sorted under: its `name` attr, else the last path segment. */
-export const nameOf = (node: Node | undefined, path: string): string => (typeof node?.attrs.name === 'string' ? node.attrs.name : basename(path));
+/**
+ * The name a hit is shown and name-sorted under: its `name` attr, else its `title` attr (a recipe
+ * keeps its title there, its path being a slug of it), else the last path segment.
+ */
+export const nameOf = (node: Node | undefined, path: string): string => {
+  const label = [node?.attrs.name, node?.attrs.title].find((value) => typeof value === 'string' && value.trim());
+  return typeof label === 'string' ? label : basename(path);
+};
 
 /**
  * Fill in `node` and `sortValue` for candidates that arrived without them.

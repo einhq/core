@@ -75,6 +75,22 @@ Deno.test({
       await cmd.shouldSucceed('mod setup mod-fixture');
     });
 
+    await t.step("mod setup runs setup.sh at each setup, with the module's bins on PATH", async () => {
+      assertEquals(await readVfsFile('/tmp/fixture-set-up'), 'hello from fixture\n');
+      await cmd.shouldSucceed('mod setup mod-fixture');
+      assertEquals(await readVfsFile('/tmp/fixture-set-up'), 'hello from fixture\nhello from fixture\n');
+    });
+
+    await t.step('a setup.sh that fails is said, and the setup still goes through', async () => {
+      await miniModule('mod-fetcher', { name: 'mod-fetcher', version: '0.1.0' });
+      await client.exec(`echo 'echo could not fetch >&2; exit 3' > ${MOD_PATH}/mod-fetcher/setup.sh`);
+      const ran = await client.execString('mod setup mod-fetcher 2>&1; echo "code=$?"');
+      assertStringIncludes(ran, 'setup.sh: exited with 3: could not fetch');
+      assertStringIncludes(ran, 'code=0');
+      assertStringIncludes(await client.execString('mod-fetcher-hi'), 'hi');
+      await cmd.shouldSucceed('mod remove mod-fetcher --force');
+    });
+
     await t.step('mod list and mod info know the module', async () => {
       const list = await client.execString('mod list');
       assertStringIncludes(list, 'mod-fixture');
