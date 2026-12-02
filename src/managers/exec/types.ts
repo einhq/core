@@ -125,6 +125,13 @@ export interface TtyIf extends ShellIf {
 
   getIO(): TtyIO;
 
+  /**
+   * Whether what is written to the buffer reaches this tty's own output — its stdout or stderr, or
+   * an attached job's buffer forwarded there — rather than a pipe, a file or a capture: isatty, for a
+   * tty that is a terminal.
+   */
+  isTerminalOutput(bufferId: NodePath): boolean;
+
   /** Sign this tty in and, with `session`, its session, returning the token that hands the session's new secret to the browser. */
   login(username: string, password: string, session?: boolean): Promise<string | undefined>;
 

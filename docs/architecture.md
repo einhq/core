@@ -848,8 +848,9 @@ lists them, which `Readline` lays out in columns. `complete`, `compgen` and
 `compopt` are its builtins. The interactive shell defines its defaults before
 `.bashrc` runs, so a `.bashrc` can add its own per command or replace them:
 `complete -D -F _ein_complete`, a function that passes `COMP_WORDS` to
-`completion-arg`, which completes from the command's spec (paths it answers
-are file names to readline); and `complete -I -o bashdefault -F
+`completion-arg`, which takes the words as typed (`a\ b`) and completes the
+text they mean from the command's spec (paths it answers, with a `/` or naming
+a file here, are file names to readline, which quotes them); and `complete -I -o bashdefault -F
 _ein_commands` for a command's name — aliases, builtins, functions, keywords
 and `completion-commands`'s names on PATH, which leave out group
 subcommands. A command node carries its spec; a script on PATH is asked for

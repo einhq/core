@@ -73,7 +73,7 @@ function sftpConnection(cmd: Command, options: MountOptions, lazy: boolean): Sft
   const access = cmd.access;
   const user = cmd.env.USER;
   const home = cmd.env.HOME;
-  let interactive = !lazy && cmd.tty;
+  let interactive = !lazy && cmd.hasTerminal;
 
   return new SftpConnection({
     label,

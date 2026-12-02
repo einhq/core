@@ -159,7 +159,7 @@ export function sshUserFromCommand(cmd: Command): SshUser {
     access: cmd.access,
     user: cmd.env.USER,
     home: cmd.env.HOME,
-    ask: cmd.tty ? (prompt, secret) => cmd.prompt(prompt, secret ? 'secret' : 'default') : undefined,
+    ask: cmd.hasTerminal ? (prompt, secret) => cmd.prompt(prompt, secret ? 'secret' : 'default') : undefined,
     warn: (text) => cmd.writeError(text),
   };
 }

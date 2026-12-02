@@ -39,6 +39,7 @@ export function useXtermMedia(
       overlayRef.current = overlay;
     }
 
+    // `__<IMG|VID|AUD>:<path>:<id>:<lines>:<row>`, as `cat` writes them; the path is percent-encoded a segment at a time.
     const MEDIA_REGEX = /__([^:\s]+):([^:\s]+):([^:\s]+):(\d+):(\d+)/;
 
     // --- scan for new markers ---

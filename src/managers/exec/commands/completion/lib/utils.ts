@@ -17,6 +17,41 @@ export const printWords = async (cmd: Command, words: string[]): Promise<void> =
   if (words.length > 0) await cmd.write(`${words.join('\n')}\n`);
 };
 
+/** A word as one argument in a command line: single-quoted. */
+export const shellQuote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`;
+
+/**
+ * A word as the shell typed it (`$2` and COMP_WORDS of a completion function) as the text it
+ * means: backslashes and quotes gone, a quote left open running to the end, as bash's
+ * bash_dequote_filename does. Nothing is expanded.
+ */
+export const dequoteWord = (text: string): string => {
+  let out = '';
+  let quote = '';
+
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+
+    if (quote === "'") {
+      if (c === "'") quote = '';
+      else out += c;
+    } else if (c === '\\') {
+      // Inside double quotes a backslash only escapes what is special there
+      if (quote === '"' && !'"$`\\\n'.includes(text[i + 1] ?? '')) out += c;
+      if (i + 1 < text.length) out += text[++i];
+    } else if (quote === '"') {
+      if (c === '"') quote = '';
+      else out += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else {
+      out += c;
+    }
+  }
+
+  return out;
+};
+
 /** A command found on PATH, with the directory it was found in. */
 type PathCommand = { name: string; node: Node; dir: string };
 

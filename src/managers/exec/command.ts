@@ -27,7 +27,10 @@ export interface Command {
   readonly parentId?: string;
   readonly access: Access;
   readonly name: string;
-  /** Whether this command writes to the terminal: a stage writing into a pipe does not. */
+  /**
+   * Whether this command's stdout is the terminal, as isatty says: a stage writing into a pipe, or
+   * output redirected to a file or captured by `$(…)`, is not.
+   */
   readonly tty: boolean;
   /** Whether the shell has a terminal to read from, wherever this command's output goes. */
   readonly hasTerminal: boolean;
@@ -63,7 +66,7 @@ export interface Command {
   setForground(forground: boolean): Promise<void>;
 
   /**
-   * Ask on the terminal and read the answer. A command with no terminal (no `tty`) is not asked: it
+   * Ask on the terminal and read the answer. A command whose session has no terminal is not asked: it
    * fails at once with `<name>: no terminal to answer on; <instead>`, `instead` saying how to give
    * the answer without one (`add --force`).
    *
@@ -94,7 +97,7 @@ export interface Command {
   execute(script: string, opts?: { timeoutMs?: number; stdin?: string }): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>;
   /**
    * Run a script in this command's context, its output the command's. Its stdin is the command's,
-   * or with `terminalStdin` the terminal's input; without a terminal (no `tty`) that is refused.
+   * or with `terminalStdin` the terminal's input; without a terminal (no `hasTerminal`) that is refused.
    */
   executeInline(script: string, opts?: { terminalStdin?: boolean }): Promise<number>;
   /** Sign this shell in and, with `session`, its session, returning the token that hands the session's new secret to the browser. */

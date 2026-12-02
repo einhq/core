@@ -123,6 +123,23 @@ Deno.test({
       // Paths are listed by their last part
       assertEquals(await list('ls /opt/tree/a'), ['alpha/', 'apple']);
 
+      // A file name goes in quoted, here as in another directory, and is completed again as typed
+      await shell.run(
+        "mkdir -p '/opt/shots/sub dir' && cd /opt/shots && for f in '2026-12-01 10-12.png' '2026-12-01 10-37.png' '2026-12-01 10-37 (2).png'; do echo x > \"$f\"; done",
+      );
+      assertEquals(await tab('cat 2026'), 'cat 2026-12-01\\ 10-');
+      assertEquals(await tab('cat 2026-12-01\\ 10-1'), 'cat 2026-12-01\\ 10-12.png ');
+      assertEquals(await tab('cat 2026-12-01\\ 10-37\\ '), 'cat 2026-12-01\\ 10-37\\ \\(2\\).png ');
+      assertEquals(await tab('cat "2026-12-01 10-1'), 'cat "2026-12-01 10-12.png" ');
+      assertEquals(await tab('cat /opt/shots/2026-12-01\\ 10-1'), 'cat /opt/shots/2026-12-01\\ 10-12.png ');
+      assertEquals(await tab('cat su'), 'cat sub\\ dir/');
+      assertEquals(await list('cat 2026-12-01\\ 10-3'), ['2026-12-01 10-37 (2).png', '2026-12-01 10-37.png']);
+      // The word is never run
+      assertEquals(await tab('cat $(mkdir ran)'), 'cat $(mkdir ran)');
+      assertEquals(await tab('cat "$(mkdir ran)'), 'cat "$(mkdir ran)');
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/opt/shots/ran'), false);
+      await shell.run('cd /opt/tree');
+
       // Builtins that take names complete the names
       await shell.run('ein_completion_var=1');
       assertEquals(await tab('unset ein_completion_v'), 'unset ein_completion_var ');

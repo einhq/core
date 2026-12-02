@@ -414,6 +414,8 @@ export class Shell implements TtyIf {
   private closed = false;
   /** The running jobs by pid; the job table itself is the executor's */
   private hostJobs = new Map<string, ShellJob>();
+  /** An attached job's private output buffer, by id, to the buffer it is forwarded to. */
+  private forwards = new Map<string, string>();
   /** Finished jobs waiting for a prompt to be announced before — see `reportJob`. */
   private jobReports: { table: JobTable; job: Job }[] = [];
   /** Hangs up the line typed at the prompt that is running, if one is — see `onInterrupt`. */
@@ -552,6 +554,13 @@ export class Shell implements TtyIf {
 
   getIO(): TtyIO {
     return this.io;
+  }
+
+  isTerminalOutput(bufferId: string): boolean {
+    for (let id: string | undefined = bufferId; id !== undefined; id = this.forwards.get(id)) {
+      if (id === this.io.stdout || id === this.io.stderr) return true;
+    }
+    return false;
   }
 
   getEnv() {
@@ -1696,8 +1705,20 @@ export class Shell implements TtyIf {
     }
   }
 
+  /**
+   * `test -t fd`: whether descriptor `fd` is the terminal, in a session that has one (`TERM`,
+   * as `cmd.tty` asks): the terminal's input, or its output or an attached job's forwarded there.
+   */
+  private isTerminalFd(ctx: ExecContextIf, fd: string): boolean {
+    if (ctx.getEnv().TERM !== '1') return false;
+    const target = ctx.getFd(String(Number(fd)));
+    const id = target === undefined ? undefined : this.fdMap.get(target)?.id;
+    return id !== undefined && (id === this.io.stdin || this.isTerminalOutput(id));
+  }
+
   /** Test a path against one of `test`'s conditions. */
   async testPath(ctx: ExecContextIf, path: string, op: PathTestOperation, path2?: string): Promise<boolean> {
+    if (op === 'FD_IS_TERMINAL') return this.isTerminalFd(ctx, path);
     // The guest who must sign in sees no path, so a redirection fails before its command runs.
     if (await this.refusesGuest()) return false;
     const abspath = resolve(ctx.getCwd(), path);
@@ -1808,7 +1829,6 @@ export class Shell implements TtyIf {
         case 'SETUID':
         case 'STICKY':
         case 'MODIFIED_SINCE_LAST_READ':
-        case 'FD_IS_TERMINAL':
           return false;
 
         default:
@@ -2226,6 +2246,8 @@ export class Shell implements TtyIf {
 
     // Forward the private buffers to the terminal while the job is attached.
     const forwarder = new AbortController();
+    this.forwards.set(outId, this.pipeToId(ctx.getStdout()));
+    this.forwards.set(errId, this.pipeToId(ctx.getStderr()));
     const outPump = this.forwardFd(outFd, ctx.getStdout(), forwarder.signal);
     const errPump = this.forwardFd(errFd, ctx.getStderr(), forwarder.signal);
 
@@ -2326,6 +2348,8 @@ export class Shell implements TtyIf {
     await this.detachFd(job.errFd);
     await this.config.bufferManager.delete(job.outId).catch(() => {});
     await this.config.bufferManager.delete(job.errId).catch(() => {});
+    this.forwards.delete(job.outId);
+    this.forwards.delete(job.errId);
     this.hostJobs.delete(job.pid);
     if (this.closed && !this.hasLiveDetachedJob()) {
       liveShells.delete(this);
@@ -2489,6 +2513,8 @@ export class Shell implements TtyIf {
     // teardown. Note that they are not closed here: the job goes on writing to
     // them, and `reapJob` is what ends them.
     job.forwarder.abort();
+    this.forwards.delete(job.outId);
+    this.forwards.delete(job.errId);
     this.detachedFds.add(job.outFd);
     this.detachedFds.add(job.errFd);
 

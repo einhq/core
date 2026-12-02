@@ -85,11 +85,6 @@ Deno.test({
       assertEquals(lines.trim(), '0');
     });
 
-    await t.step('-1 lists a name per line, also on a terminal', async () => {
-      const out = await client.execString('export JSON_OUTPUT=0 TERM=1\nls -1 /test');
-      assertEquals(out.trim().split('\n').toSorted(), ['dir1', 'dir2', 'file1.txt', 'file2.txt']);
-    });
-
     await t.step('-h prints file sizes in units of 1024', async () => {
       // 128 * 16 = 2048 bytes, so the size differs visibly between the two formats.
       await client.execString(`export JSON_OUTPUT=0

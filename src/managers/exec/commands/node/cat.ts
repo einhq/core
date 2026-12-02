@@ -216,24 +216,27 @@ const catNode = async (cmd: Command, path: string, flags: CatFlags): CmdReturn =
           return cmd.interrupted ? 130 : 0;
         }
 
-        // On a terminal, media is written as markers, one per line of the preview, which the terminal renders.
+        // On a terminal, media is written as markers, one per line of the preview, which the terminal renders. The
+        // path in a marker is percent-encoded a segment at a time, so a name with a space, a colon or a `#` keeps the
+        // marker one word and is already the path of its `/file` URL.
+        const markerPath = path.split('/').map(encodeURIComponent).join('/');
         if (mimetype.startsWith('image/')) {
           for (let i = 0; i < mediaLines; i++) {
-            await cmd.write(`__IMG:${path}:${outputId}:${mediaLines}:${i}\n`);
+            await cmd.write(`__IMG:${markerPath}:${outputId}:${mediaLines}:${i}\n`);
           }
           return 0;
         }
 
         if (mimetype.startsWith('video/')) {
           for (let i = 0; i < mediaLines; i++) {
-            await cmd.write(`__VID:${path}:${outputId}:${mediaLines}:${i}\n`);
+            await cmd.write(`__VID:${markerPath}:${outputId}:${mediaLines}:${i}\n`);
           }
           return 0;
         }
 
         if (mimetype.startsWith('audio/')) {
           for (let i = 0; i < 2; i++) {
-            await cmd.write(`__AUD:${path}:${outputId}:${2}:${i}\n`);
+            await cmd.write(`__AUD:${markerPath}:${outputId}:${2}:${i}\n`);
           }
           return 0;
         }

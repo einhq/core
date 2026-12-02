@@ -14,9 +14,11 @@
  * bash's `-D` default, with a function that asks `completion-arg` — which
  * reads the command's spec — for the words. `=` and `:` do not break words
  * here (they do in bash's COMP_WORDBREAKS), so `--flag=value` is one word to
- * the spec, as `completion-arg` expects. Paths are file names to readline —
- * quoted, listed by their last part — and a flag waiting for its value, or a
- * directory to go into, takes no space after it.
+ * the spec, as `completion-arg` expects, which takes the words as typed, as
+ * `$2` and COMP_WORDS hold them (`a\ b`), and completes the text they mean.
+ * Paths — words with a `/`, or the name of a file here — are file names to
+ * readline: quoted (`a\ b`), listed by their last part. A flag waiting for its
+ * value, or a directory to go into, takes no space after it.
  *
  * A command's name comes from `-I`: the shell's aliases, builtins, functions
  * and keywords, and `completion-commands`'s names on PATH, which leave out a
@@ -33,7 +35,7 @@ _ein_complete() {
   local - IFS=\$'\\n'
   set -f
   COMPREPLY=(\$(completion-arg "\${COMP_WORDS[@]:0:COMP_CWORD}" --word="\$2"))
-  [[ \${COMPREPLY[*]} == */* ]] && compopt -o filenames
+  [[ \${COMPREPLY[*]} == */* ]] || { [[ \$COMPREPLY ]] && [ -e "\$COMPREPLY" ]; } && compopt -o filenames
   [[ \${#COMPREPLY[@]} == 1 && \$COMPREPLY == *[=/] ]] && compopt -o nospace
   return 0
 }

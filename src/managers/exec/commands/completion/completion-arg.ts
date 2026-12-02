@@ -4,15 +4,20 @@ import { CommandAttrs, NODE_TYPE_COMMAND } from '../../../../vfs/types/command.t
 import { Command } from '../../command.ts';
 import { CmdReturn, CmdSpec } from '../../types.ts';
 import { commandSpec } from '../../../../lib/commands/catalogue.ts';
-import { findCommand, printWords } from './lib/utils.ts';
+import { dequoteWord, findCommand, printWords, shellQuote } from './lib/utils.ts';
 
 export const completeArg = async (cmd: Command): CmdReturn => {
   try {
     const flags = parseArgs(cmd.args, {
       string: ['word'],
     });
-    const positionalArgs = flags._;
-    const word = flags.word || '';
+    // The words as typed, backslashes and quotes in them, and as the text they mean
+    const typedArgs = flags._.map(String);
+    const typedWord = flags.word || '';
+    const positionalArgs = typedArgs.map(dequoteWord);
+    const word = dequoteWord(typedWord);
+    // A generator, given the words as text
+    const generate = (type: string, value: string) => `completion-${type} ${positionalArgs.map(shellQuote).join(' ')} --word=${shellQuote(value)}`;
 
     const command = positionalArgs[0];
 
@@ -25,12 +30,11 @@ export const completeArg = async (cmd: Command): CmdReturn => {
       return 0;
     }
 
-    const cmdNode = await findCommand(cmd, String(command));
+    const cmdNode = await findCommand(cmd, command);
 
     if (!cmdNode) {
-      const strArgs = positionalArgs.map((a) => `"${a}"`).join(' ');
       // Not a command on PATH (a shell builtin, say): paths, as bash does for an unknown.
-      return cmd.executeInline(`completion-path ${strArgs} --word="${word}"`);
+      return cmd.executeInline(generate('path', word));
     }
 
     // A command node carries its spec; a script is asked for the one it declares.
@@ -39,8 +43,7 @@ export const completeArg = async (cmd: Command): CmdReturn => {
 
     if (!spec) {
       // A script that declares no spec: paths, as for an unknown.
-      const strArgs = positionalArgs.map((a) => `"${a}"`).join(' ');
-      return cmd.executeInline(`completion-path ${strArgs} --word="${word}"`);
+      return cmd.executeInline(generate('path', word));
     }
 
     const specArgs = spec.args || [];
@@ -49,12 +52,12 @@ export const completeArg = async (cmd: Command): CmdReturn => {
     // A group's subcommand completes as the routed command. A script says it is a group
     // (`arg --group`) rather than typing its first argument.
     if ((spec.group || specArgs[0]?.type === 'subcommand') && positionalArgs.length > 1) {
-      const subcommand = positionalArgs[1];
+      // Asked again with the words as typed, as completion-arg takes them
       const strArgs = [
-        `${command}-${subcommand}`,
-        ...positionalArgs.slice(2),
-      ].map((a) => `"${a}"`).join(' ');
-      return cmd.executeInline(`completion-arg ${strArgs} --word="${word}"`);
+        `${command}-${positionalArgs[1]}`,
+        ...typedArgs.slice(2),
+      ].map(shellQuote).join(' ');
+      return cmd.executeInline(`completion-arg ${strArgs} --word=${shellQuote(typedWord)}`);
     }
 
     if (word.startsWith('-')) {
@@ -75,8 +78,7 @@ export const completeArg = async (cmd: Command): CmdReturn => {
           return 0;
         }
 
-        const strArgs = positionalArgs.map((a) => `"${a}"`).join(' ');
-        const res = await cmd.execute(`completion-${flagSpec.type} ${strArgs} --word="${value}"`);
+        const res = await cmd.execute(generate(flagSpec.type, value));
 
         if (res.code !== 0) {
           await cmd.writeError(res.stderr);
@@ -114,8 +116,7 @@ export const completeArg = async (cmd: Command): CmdReturn => {
 
     if (!argSpec && script && !word.startsWith('-')) {
       // A script's spec leaves out what it hands on (`arg --rest`): paths, as for an unknown.
-      const strArgs = positionalArgs.map((a) => `"${a}"`).join(' ');
-      return cmd.executeInline(`completion-path ${strArgs} --word="${word}"`);
+      return cmd.executeInline(generate('path', word));
     }
 
     if (!argSpec) {
@@ -129,8 +130,7 @@ export const completeArg = async (cmd: Command): CmdReturn => {
       return 0;
     }
 
-    const strArgs = positionalArgs.map((a) => `"${a}"`).join(' ');
-    return cmd.executeInline(`completion-${type} ${strArgs} --word="${word}"`);
+    return cmd.executeInline(generate(type, word));
   } catch (error) {
     console.error(error);
     throw error;

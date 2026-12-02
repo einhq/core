@@ -115,7 +115,7 @@ export const sshKeygen = async (cmd: Command): CmdReturn => {
     const text = await readText(vfs, access, path);
     let parsed = text !== undefined ? parseKey(text) : new Error('No such file or directory');
     if (parsed instanceof Error && text !== undefined && /passphrase/i.test(parsed.message)) {
-      const passphrase = flags.N ?? (cmd.tty ? await cmd.prompt('Enter passphrase: ', 'secret') : '');
+      const passphrase = flags.N ?? (cmd.hasTerminal ? await cmd.prompt('Enter passphrase: ', 'secret') : '');
       parsed = await parseKey(text, passphrase);
     }
     if (parsed instanceof Error) {
@@ -149,16 +149,16 @@ export const sshKeygen = async (cmd: Command): CmdReturn => {
   if (!flags.q) await cmd.write(`Generating public/private ${typeName} key pair.\n`);
 
   if (await vfs.exists(access, path)) {
-    const answer = cmd.tty ? await cmd.prompt(`${path} already exists.\nOverwrite (y/n)? `) : 'n';
+    const answer = cmd.hasTerminal ? await cmd.prompt(`${path} already exists.\nOverwrite (y/n)? `) : 'n';
     if (!/^y(es)?$/i.test(answer.trim())) {
-      if (!cmd.tty) await cmd.writeError(`ssh-keygen: ${path} already exists\n`);
+      if (!cmd.hasTerminal) await cmd.writeError(`ssh-keygen: ${path} already exists\n`);
       return 1;
     }
   }
 
   let passphrase = flags.N;
   if (passphrase === undefined) {
-    if (cmd.tty) {
+    if (cmd.hasTerminal) {
       passphrase = await cmd.prompt('Enter passphrase (empty for no passphrase): ', 'secret');
       const again = await cmd.prompt('Enter same passphrase again: ', 'secret');
       if (again !== passphrase) {

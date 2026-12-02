@@ -34,6 +34,7 @@ const NOTICE = /^(licen[cs]e|copying|notice)([.-].*)?$/i;
 const FONTS = [
   { name: 'Inter', licence: 'OFL-1.1', source: 'https://github.com/rsms/inter', files: ['OFL-inter.txt'] },
   { name: 'Mochiy Pop One', licence: 'OFL-1.1', source: 'https://github.com/fontdasu/Mochiypop', files: ['OFL-mochiy-pop-one.txt'] },
+  { name: 'Source Serif 4', licence: 'OFL-1.1', source: 'https://github.com/adobe-fonts/source-serif', files: ['OFL-source-serif-4.txt'] },
   { name: 'Special Elite', licence: 'Apache-2.0', source: 'https://fonts.google.com/specimen/Special+Elite', files: ['LICENSE-special-elite.txt'] },
 ];
 

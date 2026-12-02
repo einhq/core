@@ -169,8 +169,8 @@ export const ssh = async (cmd: Command): CmdReturn => {
   }
 
   const remoteCommand = args.command.join(' ');
-  const wantPty = args.forceTty >= 2 || (!args.noTty && cmd.tty && (remoteCommand === '' || args.forceTty > 0));
-  if (!remoteCommand && !cmd.tty && !args.noTty && !args.quiet) {
+  const wantPty = args.forceTty >= 2 || (!args.noTty && cmd.hasTerminal && (remoteCommand === '' || args.forceTty > 0));
+  if (!remoteCommand && !cmd.hasTerminal && !args.noTty && !args.quiet) {
     await cmd.writeError('Pseudo-terminal will not be allocated because stdin is not a terminal.\n');
   }
 
@@ -211,7 +211,7 @@ export const ssh = async (cmd: Command): CmdReturn => {
     client.end();
   };
 
-  const raw = wantPty && cmd.tty;
+  const raw = wantPty && cmd.hasTerminal;
   if (raw) {
     cmd.setRawMode(true);
     cmd.onResize((rows, cols) => channel.setWindow(rows, cols, 0, 0));
