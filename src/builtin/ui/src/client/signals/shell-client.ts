@@ -44,6 +44,17 @@ let closedByUs = false;
 const RECONNECT_DELAY_MS = 2000;
 /** How long a socket may take to open before EiN counts as out of reach. */
 const UNREACHABLE_AFTER_MS = 5000;
+/**
+ * How long after the page is shown again a socket that fails to open is tried again soon, after
+ * `RETRY_SOON_MS`, rather than EiN counted out of reach at once: a phone's network may not be up yet
+ * as its browser brings a tab back. `UNREACHABLE_AFTER_MS` still counts it out of reach.
+ */
+const SHOWN_GRACE_MS = UNREACHABLE_AFTER_MS;
+const RETRY_SOON_MS = 500;
+/** How long an open socket of a page shown again has to answer before it is taken for dead. */
+const PROBE_TIMEOUT_MS = 3000;
+/** When the page was last shown again. */
+let shownAt = -Infinity;
 /** The server closed the socket because its session was ended (the account was disabled or deleted). */
 const SESSION_ENDED_CLOSE_CODE = 4003;
 
@@ -67,10 +78,7 @@ export function initShellClient(): void {
   // Host only (host:port) — never the path, so deep-link reloads connect the same.
   ws = new WebSocket(`${protocol}//${globalThis.location.host}/__shell`);
   let opened = false;
-  unreachableTimer ??= globalThis.setTimeout(() => {
-    unreachableTimer = null;
-    shellUnreachable.value = true;
-  }, UNREACHABLE_AFTER_MS);
+  startUnreachableTimer();
 
   ws.onopen = () => {
     console.log('[ShellClient] Connected');
@@ -84,7 +92,8 @@ export function initShellClient(): void {
 
   ws.onclose = (event) => {
     console.log('[ShellClient] Disconnected');
-    if (!opened) {
+    const retrySoon = !opened && Date.now() - shownAt < SHOWN_GRACE_MS && navigator.onLine !== false;
+    if (!opened && !retrySoon) {
       stopUnreachableTimer();
       shellUnreachable.value = true;
     }
@@ -94,7 +103,7 @@ export function initShellClient(): void {
     resolveConnect = null;
 
     for (const [id, pending] of pendingRequests) {
-      pending.reject(new ShellUnreachableError('connection closed'));
+      pending.reject(new ClosedUnderRequest('connection closed'));
       pendingRequests.delete(id);
     }
 
@@ -116,7 +125,7 @@ export function initShellClient(): void {
       reconnectTimer = globalThis.setTimeout(() => {
         reconnectTimer = null;
         initShellClient();
-      }, RECONNECT_DELAY_MS);
+      }, retrySoon ? RETRY_SOON_MS : RECONNECT_DELAY_MS);
     }
   };
 
@@ -157,6 +166,14 @@ export function initShellClient(): void {
   };
 }
 
+/** Count EiN out of reach unless a socket opens within `UNREACHABLE_AFTER_MS`, if that is not already being timed. */
+const startUnreachableTimer = (): void => {
+  unreachableTimer ??= globalThis.setTimeout(() => {
+    unreachableTimer = null;
+    shellUnreachable.value = true;
+  }, UNREACHABLE_AFTER_MS);
+};
+
 const stopUnreachableTimer = (): void => {
   if (unreachableTimer === null) return;
   globalThis.clearTimeout(unreachableTimer);
@@ -167,7 +184,8 @@ let watchingNetwork = false;
 
 /**
  * Try the socket again as soon as the browser says the network is back, rather than at the next
- * retry; and take its word that the network is gone.
+ * retry; and take its word that the network is gone. A page shown again checks its socket
+ * (`checkSocketOnShow`).
  */
 function watchNetwork(): void {
   if (watchingNetwork) return;
@@ -176,6 +194,56 @@ function watchNetwork(): void {
   globalThis.addEventListener('offline', () => {
     if (!shellClientConnected.peek()) shellUnreachable.value = true;
   });
+  globalThis.document?.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkSocketOnShow();
+  });
+}
+
+/**
+ * A page shown again, as a phone's browser brings back a tab it had in the background, may hold a
+ * socket that died there without a word, or none, its tries to open having failed while the network
+ * slept. The reads the page makes as it is shown would be answered from what this device kept, and
+ * the page offer a reload once the socket is back (`watchReconnect`). So an open socket is asked for
+ * an answer and dropped at once without one within `PROBE_TIMEOUT_MS`; a closed one opens now, and
+ * EiN is given `UNREACHABLE_AFTER_MS` to answer before it counts as out of reach again.
+ */
+function checkSocketOnShow(): void {
+  shownAt = Date.now();
+  if (closedByUs) return;
+  const socket = ws;
+  if (socket?.readyState === WebSocket.OPEN) {
+    const probe = requestId + 1;
+    const timer = globalThis.setTimeout(() => {
+      if (ws === socket) dropSocket(socket, probe);
+    }, PROBE_TIMEOUT_MS);
+    // An exec.cancel of no exec: the cheapest answer the server gives, the guest's too.
+    request({ type: 'exec.cancel', params: ['probe'] }).catch(() => {}).finally(() => globalThis.clearTimeout(timer));
+    return;
+  }
+  if (navigator.onLine === false) return;
+  shellUnreachable.value = false;
+  startUnreachableTimer();
+  reconnectNow();
+}
+
+/**
+ * Take a socket that does not answer for closed, as if it had closed, and open another now. The
+ * requests sent on it from the unanswered `probe` on never reached EiN, the probe before them not
+ * having reached it, and fail as never sent: `execCommand` asks them again, writes too.
+ */
+function dropSocket(socket: WebSocket, probe: number): void {
+  console.log('[ShellClient] Socket does not answer, reconnecting');
+  for (const [id, pending] of pendingRequests) {
+    if (Number(id.slice('req-'.length)) < probe) continue;
+    pendingRequests.delete(id);
+    pending.reject(new ShellUnreachableError('socket does not answer'));
+  }
+  const onclose = socket.onclose;
+  socket.onclose = null;
+  socket.onmessage = null;
+  socket.close();
+  onclose?.call(socket, new CloseEvent('close', { code: 1006 }));
+  reconnectNow();
 }
 
 /** Open the socket now if it is down and waiting to retry. */
@@ -195,6 +263,9 @@ export class ShellUnreachableError extends Error {
     this.name = 'ShellUnreachableError';
   }
 }
+
+/** The socket closed under a request that had gone out on it, and may have been carried out. */
+class ClosedUnderRequest extends ShellUnreachableError {}
 
 /** EiN is out of reach and this device kept no answer to the command. */
 export class OfflineError extends Error {
@@ -298,9 +369,10 @@ const sendRequest = async <T>(payload: Record<string, unknown>): Promise<T> => (
  * Execute a shell command and return the result
  *
  * An answer the server marks a read is kept on this device (`lib/saved-answers.ts`). While EiN is
- * out of reach (`shellUnreachable`), or when the socket fails under the request, the kept answer is
- * given instead, and `savedAnswerShown` says how old it is; a command with none, which every write
- * is, fails with an `OfflineError`.
+ * out of reach (`shellUnreachable`), or when the socket fails under the request twice, the kept
+ * answer is given instead, and `savedAnswerShown` says how old it is; a command with none, which
+ * every write is, fails with an `OfflineError`. A request the socket closed under is asked again on
+ * the next socket only when it is a read, one with a kept answer: a write may have been carried out.
  *
  * @param command The command to execute
  * @param opts.signal Aborting it hangs the command up on the server and rejects with an `AbortError`
@@ -320,7 +392,7 @@ export async function execFrameCommand<T>(command: string, opts: { signal?: Abor
 }
 
 const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: string }, aged: boolean): Promise<T> => {
-  if (!shellUnreachable.peek()) {
+  for (let tries = 0; tries < 2 && !shellUnreachable.peek(); tries++) {
     try {
       await ensureConnected();
       const answer = await request(
@@ -331,6 +403,7 @@ const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: st
       return answer.data as T;
     } catch (error) {
       if (!(error instanceof ShellUnreachableError)) throw error;
+      if (error instanceof ClosedUnderRequest && (opts.stdin !== undefined || !(await savedAnswer(command)))) break;
     }
   }
   const saved = opts.stdin === undefined ? await savedAnswer(command) : undefined;

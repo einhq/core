@@ -4,6 +4,7 @@ import type { ModuleRoute, ModuleUi, NodeTypeLook, SearchableKind, UiManifest } 
 import { UI_MANIFEST_PATH } from '@ui/ui-cache';
 import { loadAccessIds } from '../hooks/useAccessIds.ts';
 import { ModuleLoadError } from '../lib/module-load-error.ts';
+import { loadStylesheet, routeComponent, takeBundle } from './module-swap.ts';
 import { notePageManifest } from './ui-update.ts';
 import { DEV_PATH } from '@ein/paths';
 import { type DataRouter, type Location, matchPath, matchRoutes, type NavigationType, type RouteObject, type To } from 'react-router-dom';
@@ -15,6 +16,9 @@ import { type DataRouter, type Location, matchPath, matchRoutes, type Navigation
  * stylesheet, first — loads when one of its routes is first matched, on the page, in the
  * dialog, in the drawer or full screen. The bundles read React, Mantine and the kit from the shell
  * (`globalThis.__EIN_UI__`, set by `lend.ts` before anything here runs).
+ *
+ * A route draws its page through `routeComponent` (module-swap.ts), which takes the page from its
+ * module's bundle as last loaded, so that an updated module's pages take its new bundle in place.
  */
 
 /** What a module bundle exports: each route's parts by route id. */
@@ -212,18 +216,6 @@ export const reloadUiManifest = (): Promise<UiManifest | null> => {
   return loadUiManifest();
 };
 
-/** Resolves once the stylesheet has loaded (or failed to): a page is never drawn unstyled. */
-const loadStylesheet = (href: string): Promise<void> =>
-  new Promise((resolve) => {
-    if (document.querySelector(`link[rel="stylesheet"][href="${CSS.escape(href)}"]`)) return resolve();
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = href;
-    link.onload = () => resolve();
-    link.onerror = () => resolve();
-    document.head.appendChild(link);
-  });
-
 /** A module's bundle, loaded once. */
 export const loadModuleBundle = (module: string): Promise<ModuleBundle> => {
   let bundle = bundles.get(module);
@@ -232,7 +224,9 @@ export const loadModuleBundle = (module: string): Promise<ModuleBundle> => {
       const entry = (await loadUiManifest())?.modules[module];
       if (!entry) throw new Error(`module ${module} has no UI`);
       if (entry.css) await loadStylesheet(entry.css);
-      return await import(entry.url) as ModuleBundle;
+      const loaded = await import(entry.url) as ModuleBundle;
+      takeBundle(module, loaded, entry.url, entry.css);
+      return loaded;
     })();
     // A failed load (a deploy replaced the bundle under an open page) is tried again next time.
     bundle.catch(() => bundles.delete(module));
@@ -254,7 +248,8 @@ const toRoute = (module: string, route: ModuleRoute): RouteObject => ({
   path: route.path.slice(1),
   lazy: async () => {
     try {
-      return (await loadModuleBundle(module)).routes[route.id] ?? {};
+      const parts = (await loadModuleBundle(module)).routes[route.id] ?? {};
+      return parts.Component ? { ...parts, Component: routeComponent(module, route.id) } : parts;
     } catch (error) {
       throw new ModuleLoadError(module, error);
     }
