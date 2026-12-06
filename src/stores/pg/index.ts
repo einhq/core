@@ -1186,12 +1186,15 @@ export class PgStore implements NodeStore {
   async getNodes<T extends NodeAttrs = NodeAttrs>(
     ids: NodeId[],
     tx?: Transaction,
+    opts: { lock?: boolean } = {},
   ): Promise<Map<NodeId, Node<T>>> {
     const result = new Map<NodeId, Node<T>>();
     if (ids.length === 0) return result;
 
-    // Inside a transaction the rows are locked, as `getNode` locks its row: a batched write reads
-    // what it is about to write this way.
+    // Inside a transaction the rows are locked, as `getNode` locks its row, unless the caller only
+    // reads them: a batched write reads what it is about to write this way. They are locked in
+    // the order of their ids, which every such batch shares.
+    const lock = tx !== undefined && opts.lock !== false;
     const sql: SqlQuery = {
       text: `
         SELECT
@@ -1204,7 +1207,7 @@ export class PgStore implements NodeStore {
         FROM ${this.nodesTable} n
         LEFT JOIN ${this.attrsTable} a ON a.node_id = n.id
         WHERE n.id = ANY($1)
-        ${tx ? 'FOR UPDATE OF n' : ''}
+        ${lock ? 'ORDER BY n.id FOR UPDATE OF n' : ''}
       `,
       values: [[...new Set(ids)]],
     };

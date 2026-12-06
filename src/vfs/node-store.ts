@@ -713,12 +713,15 @@ export interface NodeStore {
    * (`count` 0), like query rows — callers that need it should `getNode` the
    * few they actually care about.
    *
-   * Inside a transaction the rows are locked until it ends, as `getNode`'s are:
-   * a batched write reads its nodes this way before deciding to write them.
+   * Inside a transaction the rows are locked until it ends, as `getNode`'s are, and in the order
+   * of their ids, so two batches over the same nodes cannot each hold what the other waits for: a
+   * batched write reads its nodes this way before deciding to write them. `lock: false` reads them
+   * in the transaction without locking, for what only looks at nodes it does not write.
    */
   getNodes?<T extends NodeAttrs = NodeAttrs>(
     ids: NodeId[],
     tx?: Transaction,
+    opts?: { lock?: boolean },
   ): Promise<Map<NodeId, Node<T>>>;
 
   /**

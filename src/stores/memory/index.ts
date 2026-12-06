@@ -722,6 +722,7 @@ export class InMemoryStore implements NodeStore {
   async getNodes<T extends NodeAttrs = NodeAttrs>(
     ids: NodeId[],
     _tx?: Transaction,
+    _opts?: { lock?: boolean },
   ): Promise<Map<NodeId, Node<T>>> {
     const result = new Map<NodeId, Node<T>>();
     for (const id of new Set(ids)) {

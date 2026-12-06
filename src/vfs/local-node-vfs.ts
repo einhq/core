@@ -2778,9 +2778,11 @@ export class LocalNodeVFS implements NodeVFS {
     if (node.id === this.rootId || this.store.pathAddressed) return undefined;
 
     // Each path lists its ancestors from the root down, so the nearest file is the last one.
+    // They are read, not locked: every node made would otherwise lock the root and each folder
+    // down to its parent, and writers under one folder would wait on each other, and deadlock.
     const nearest = async (ancestors: NodeId[]): Promise<Node | undefined> => {
       const nodes = this.store.getNodes
-        ? await this.store.getNodes(ancestors, tx)
+        ? await this.store.getNodes(ancestors, tx, { lock: false })
         : new Map(await Promise.all(ancestors.map(async (id) => [id, await this.store.getNode(id, tx)] as const)));
       return ancestors.map((id) => nodes.get(id)).findLast((ancestor) => ancestor?.type === NODE_TYPE_FILE);
     };

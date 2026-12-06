@@ -144,6 +144,31 @@ pgTest('PgStore batched updates and listings', async (t) => {
       assertEquals((await store.getNode(id)).props.mode & 0o777, 0o711);
     });
 
+    await t.step('getNodes with lock: false reads in the transaction and holds nothing', async () => {
+      const { id } = await vfs.get(ADMIN_ACCESS, paths[1]);
+
+      const reader = await store.beginTransaction();
+      assertEquals((await store.getNodes([id], reader, { lock: false })).has(id), true);
+      const tx = await store.beginTransaction();
+      await withDeadline('a writer beside the reader', store.updateNodes(ADMIN_ACCESS.uid, [id], { mode: 0o711 }, undefined, tx));
+      await tx.commit();
+      await reader.commit();
+    });
+
+    await t.step('a node made under a folder does not wait on the folders above it', async () => {
+      // Making a node reads its ancestors for the owner of a file it may sit under; locked, every
+      // create locked the root and each folder down, and concurrent imports deadlocked on them.
+      const { id } = await vfs.get(ADMIN_ACCESS, '/album');
+
+      const holder = await store.beginTransaction();
+      await store.getNodes([id], holder);
+      try {
+        await withDeadline('a create below a held folder', vfs.create(ADMIN_ACCESS, 'directory', `${paths[3]}/faces`, 'made', { props: { mode: 0o755 } }));
+      } finally {
+        await holder.commit();
+      }
+    });
+
     await t.step('a tier sent back unchanged is no change, and a new one is refused', async () => {
       await vfs.create(ADMIN_ACCESS, 'file', '/', 'tiered.txt', { props: { tier: 'db' } });
 
