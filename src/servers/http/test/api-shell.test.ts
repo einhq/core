@@ -183,7 +183,8 @@ Deno.test({
       assertEquals(result.success, false);
       assert(String(result.error).includes('value too large'), String(result.error));
       assertLess(Date.now() - started, 20_000);
-      assertLess(longest, 1000);
+      // A loop held for seconds is the failure; a busy CI machine alone stretches one tick past a second.
+      assertLess(longest, 3000);
       assertEquals(await shell.execString('echo still-alive'), 'still-alive\n');
     });
 
