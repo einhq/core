@@ -9,6 +9,7 @@
 
 import { toText } from '@std/streams/to-text';
 import { ADMIN_ACCESS } from '../access/mod.ts';
+import { readFormerUsers } from '../auth/former-users.ts';
 import { NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
 import type { VfsCommand } from '../vfs-command.ts';
@@ -21,8 +22,8 @@ export const COMMENT_MIMETYPE = 'text/markdown';
 type CommentAuthor = { username: string; name?: string; personPath?: string };
 
 /**
- * The accounts of `uids`, by uid: each one's username, full name and the person it is linked to. A uid with
- * no account, or every uid when the users directory cannot be read, is left out. Read as the
+ * The accounts of `uids`, by uid: each one's username, full name and the person it is linked to, as they
+ * were for a deleted account. A uid nothing names, or every uid when the users directory cannot be read, is left out. Read as the
  * administrator, so a visitor who reads the comments sees who wrote them, and only them: the users
  * directory is for those signed in.
  */
@@ -36,7 +37,7 @@ export const commentAuthors = async (cmd: VfsCommand, uids: Iterable<number>): P
   }
   // The `person` link is the account's, read as the administrator; the person itself is read by
   // whoever shows it, with their own access.
-  return new Map(
+  const authors = new Map<number, CommentAuthor>(
     await Promise.all(users.map(async (u) => {
       const personPath = await cmd.sys.vfs.get(ADMIN_ACCESS, `${cmd.env.USERS_PATH}/${u.name}/person`, { follow: false })
         .then((link) => link.props.softlink || undefined, () => undefined);
@@ -44,6 +45,14 @@ export const commentAuthors = async (cmd: VfsCommand, uids: Iterable<number>): P
       return [u.node.attrs.uid, { username: u.name, ...(name ? { name } : {}), ...(personPath ? { personPath } : {}) }] as const;
     })),
   );
+  if (authors.size === wanted.size) return authors;
+  const former = await readFormerUsers(cmd.sys.vfs);
+  for (const uid of wanted) {
+    const user = former.get(uid);
+    if (!user || authors.has(uid)) continue;
+    authors.set(uid, { username: user.username, ...(user.title ? { name: user.title } : {}), ...(user.personPath ? { personPath: user.personPath } : {}) });
+  }
+  return authors;
 };
 
 const toMillis = (ts: number | string | undefined): number => {

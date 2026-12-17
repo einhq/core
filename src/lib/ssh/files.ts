@@ -5,7 +5,7 @@
 import { toText } from '@std/streams';
 import { basename, dirname } from '@std/path';
 import type { Access } from '../access/types.ts';
-import type { NodeVFS } from '../../vfs/node-vfs.ts';
+import type { ModuleVFS, NodeVFS } from '../../vfs/node-vfs.ts';
 import { NODE_TYPE_DIRECTORY } from '../../vfs/types/directory.ts';
 import { type FileAttrs, NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 
@@ -15,7 +15,7 @@ export function sshDir(home: string): string {
 }
 
 /** A file's text, or undefined when it does not exist */
-export async function readText(vfs: NodeVFS, access: Access, path: string): Promise<string | undefined> {
+export async function readText(vfs: ModuleVFS, access: Access, path: string): Promise<string | undefined> {
   if (!await vfs.exists(access, path)) return undefined;
   const handle = await vfs.open(access, path, { mode: 'r' });
   try {
@@ -42,7 +42,7 @@ export async function ensureSshDir(vfs: NodeVFS, access: Access, home: string): 
  * live on the `db` tier (backed up with the database).
  */
 export async function writeText(
-  vfs: NodeVFS,
+  vfs: ModuleVFS,
   access: Access,
   path: string,
   text: string,

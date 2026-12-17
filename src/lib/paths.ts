@@ -90,6 +90,8 @@ export const ETC_PATH = '/etc';
  * to the person it is. Its user's home is `<HOMES_PATH>/<username>`.
  */
 export const USERS_PATH = `${ETC_PATH}/users`;
+/** Who each deleted account was, by uid (`lib/auth/former-users.ts`): names for what they made, not accounts. */
+export const FORMER_USERS_PATH = `${ETC_PATH}/former-users.yaml`;
 export const GROUPS_PATH = `${ETC_PATH}/groups`;
 export const SERVICES_PATH = `${ETC_PATH}/services`;
 /**

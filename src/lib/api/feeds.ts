@@ -20,6 +20,9 @@ export type FeedActor = {
   username: string;
   /** The account's own name, when it has one. */
   name?: string;
+  /** The account is deleted: `username` names no account, or another one, and its person is `personPath`, when it had one. */
+  former?: boolean;
+  personPath?: string;
 };
 
 /** `news`: something added lately. The answer is newest first. */

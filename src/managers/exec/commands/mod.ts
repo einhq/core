@@ -12,6 +12,7 @@ import { groupIsMember } from './auth/group-is-member.ts';
 import { groupList } from './auth/group-list.ts';
 import { groupMembers } from './auth/group-members.ts';
 import { groupRemoveMember } from './auth/group-remove-member.ts';
+import { groupRename } from './auth/group-rename.ts';
 import { groupResolve } from './auth/group-resolve.ts';
 import { groupUpdate } from './auth/group-update.ts';
 import { group } from './auth/group.ts';
@@ -27,6 +28,7 @@ import { userInfo } from './auth/user-info.ts';
 import { userInvite, userInviteAccept } from './auth/user-invite.ts';
 import { userList } from './auth/user-list.ts';
 import { userPasswd } from './auth/user-passwd.ts';
+import { userRename } from './auth/user-rename.ts';
 import { userResolve } from './auth/user-resolve.ts';
 import { userSetPrimaryGroup } from './auth/user-set-primary-group.ts';
 import { userUpdate } from './auth/user-update.ts';
@@ -235,6 +237,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   userInviteAccept,
   userList,
   userPasswd,
+  userRename,
   userResolve,
   userSetPrimaryGroup,
   userUpdate,
@@ -253,6 +256,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   groupList,
   groupMembers,
   groupRemoveMember,
+  groupRename,
   groupResolve,
   groupUpdate,
 

@@ -269,6 +269,127 @@ Deno.test({
       assertEquals((await client.execJson<{ uid: number }>('user-info latecomer')).uid, 9501);
     });
 
+    await t.step("a deleted account's name is kept for what it made, and its username is free", async () => {
+      type Former = { uid: number; username: string; title?: string; personPath?: string };
+      const formerUsers = async () => await client.execJson<Former[]>('user-list --former');
+
+      await cmd.shouldSucceed("user-create greta --uid 3100 --title 'Greta Holm'");
+      await cmd.shouldSucceed('user-passwd greta --new-password hunter2');
+      await cmd.shouldSucceed('ln -s /archive/people/Greta_Holm /etc/users/greta/person');
+      await cmd.shouldSucceed('mkdir -p /shared && chmod 777 /shared');
+      const greta = await testCtx.server.createShellClient({ username: 'greta', password: 'hunter2' });
+      try {
+        assertEquals((await greta.exec('mkdir /shared/trip && comment add /shared/trip --body Hello')).success, true);
+      } finally {
+        greta.close();
+      }
+      await cmd.shouldSucceed('user-delete greta');
+
+      const kept = { uid: 3100, username: 'greta', title: 'Greta Holm', personPath: '/archive/people/Greta_Holm' };
+      assertEquals((await formerUsers()).find((user) => user.uid === 3100), kept);
+      // No account: in no list, and nothing to sign in to or resolve.
+      assertEquals((await client.execJson<{ uid: number }[]>('user-list')).some((user) => user.uid === 3100), false);
+      await cmd.shouldFail('user-exists greta');
+
+      const [comment] = await client.execJson<{ uid: number; author: string; authorName?: string; personPath?: string }[]>('comment list /shared/trip');
+      assertEquals([comment.uid, comment.author, comment.authorName, comment.personPath], [3100, 'greta', kept.title, kept.personPath]);
+      const audited = await client.execJson<{ uid: number; username?: string }[]>('audit /shared/trip --user greta');
+      assertEquals([...new Set(audited.map((entry) => `${entry.uid} ${entry.username}`))], ['3100 greta']);
+
+      // The username taken again is the new account's; the old uid keeps the old name.
+      await cmd.shouldSucceed("user-create greta --title 'Greta Lind'");
+      const [again] = await client.execJson<{ authorName?: string }[]>('comment list /shared/trip');
+      assertEquals(again.authorName, 'Greta Holm');
+
+      // An account that nothing names leaves no entry, and what the administrator writes is kept.
+      const before = (await formerUsers()).length;
+      await cmd.shouldSucceed('user-create unseen');
+      await cmd.shouldSucceed('user-delete unseen --unused');
+      assertEquals((await formerUsers()).length, before);
+      await cmd.shouldSucceed("printf '3999:\\n  username: elsewhere\\n' >> /etc/former-users.yaml");
+      assertEquals((await formerUsers()).find((user) => user.uid === 3999), { uid: 3999, username: 'elsewhere' });
+
+      // A file that cannot be read stops the delete before it starts rather than losing the names in it.
+      await cmd.shouldSucceed('user-create owner');
+      await cmd.shouldSucceed('mkdir /shared/owned && chown owner /shared/owned');
+      await cmd.shouldSucceed('cp /etc/former-users.yaml /shared/kept.yaml');
+      await cmd.shouldSucceed("echo 'not a mapping' > /etc/former-users.yaml");
+      await cmd.shouldFail('user-delete owner');
+      await cmd.shouldSucceed('user-exists owner');
+      await cmd.shouldSucceed('cat /shared/kept.yaml > /etc/former-users.yaml');
+      await cmd.shouldSucceed('user-delete owner');
+    });
+
+    await t.step('user-rename changes the name and keeps everything that is theirs', async () => {
+      await cmd.shouldSucceed('user-create vera --uid 3200');
+      await cmd.shouldSucceed('user-passwd vera --new-password hunter2');
+      await cmd.shouldSucceed('group-create sailors');
+      await cmd.shouldSucceed('group-add-member sailors vera');
+      await cmd.shouldSucceed('echo hi > /home/vera/note.txt && chown vera:vera /home/vera/note.txt');
+      await cmd.shouldSucceed('ln -s /home/vera/note.txt /shared/veras-note');
+      await cmd.shouldSucceed('config-set CFG_DEFAULT_SHARE_OWNER vera');
+
+      const vera = await testCtx.server.createShellClient({ username: 'vera', password: 'hunter2' });
+      try {
+        const renamed = await client.execJson<{ from: string; username: string; uid: number; settings: string[] }>('user-rename vera vera.lind');
+        assertEquals([renamed.from, renamed.username, renamed.uid, renamed.settings], ['vera', 'vera.lind', 3200, ['CFG_DEFAULT_SHARE_OWNER']]);
+        // Their open sessions end: what they hold is the old home.
+        assertEquals((await vera.exec('user-whoami')).success, false);
+      } finally {
+        vera.close();
+      }
+
+      await cmd.shouldFail('user-exists vera');
+      await cmd.shouldFail('group-exists vera');
+      assertEquals((await client.exec('cat /shared/veras-note')).data, 'hi\n');
+      assertEquals((await client.execJson<{ uid: number }>('props /home/vera.lind/note.txt')).uid, 3200);
+      assertEquals((await client.execJson<{ value: string }>('config-get CFG_DEFAULT_SHARE_OWNER')).value, 'vera.lind');
+      await cmd.shouldSucceed('config-unset CFG_DEFAULT_SHARE_OWNER');
+      // Made without a name of its own, it is shown by its username.
+      const entry = (await client.execJson<{ username: string; title?: string }[]>('user-list')).find((user) => user.username === 'vera.lind');
+      assertEquals(entry?.title, 'vera.lind');
+
+      const again = await testCtx.server.createShellClient({ username: 'vera.lind', password: 'hunter2' });
+      try {
+        const groups = await again.execJson<{ groupname: string }[]>('user-groups vera.lind');
+        assertEquals(groups.map((group) => group.groupname).filter((name) => name !== 'users').sort(), ['sailors', 'vera.lind']);
+        assertEquals((await again.exec('echo $HOME')).data, '/home/vera.lind\n');
+      } finally {
+        again.close();
+      }
+    });
+
+    await t.step('user-rename refuses a taken or malformed name and the built-in accounts', async () => {
+      await cmd.shouldFailWith('user-rename vera.lind alice', "user 'alice' already exists");
+      await cmd.shouldFailWith('user-rename vera.lind sailors', "group 'sailors' already exists");
+      await cmd.shouldFailWith('user-rename vera.lind Vera', 'lower case');
+      await cmd.shouldFailWith('user-rename admin root', 'built-in account');
+      await cmd.shouldFail('user-rename nobody-here somebody');
+      await cmd.shouldSucceed('user-exists vera.lind');
+    });
+
+    await t.step('group-rename takes its home, its members, settings and the modules kept to it along', async () => {
+      await cmd.shouldSucceed('mkdir -p /groups && group-home sailors');
+      await cmd.shouldSucceed('echo log > /groups/sailors/log.txt');
+      await cmd.shouldSucceed('ln -s /groups/sailors/log.txt /shared/log');
+      await cmd.shouldSucceed('config-set CFG_DEFAULT_USER_GROUPS users,sailors');
+      await cmd.shouldSucceed('mkdir -p /etc/modules && echo sailors > /etc/modules/charts.groups');
+      const { gid } = await client.execJson<{ gid: number }>('attrs /etc/groups/sailors');
+
+      const renamed = await client.execJson<{ groupname: string; gid: number; settings: string[]; modules: string[] }>('group-rename sailors crew-two');
+      assertEquals([renamed.groupname, renamed.gid, renamed.settings, renamed.modules], ['crew-two', gid, ['CFG_DEFAULT_USER_GROUPS'], ['charts']]);
+
+      await cmd.shouldFail('group-exists sailors');
+      assertEquals((await client.exec('cat /shared/log')).data, 'log\n');
+      assertEquals((await client.exec('cat /etc/modules/charts.groups')).data, 'crew-two\n');
+      assertEquals((await client.execJson<{ value: string }>('config-get CFG_DEFAULT_USER_GROUPS')).value, 'users,crew-two');
+      await cmd.shouldSucceed('config-unset CFG_DEFAULT_USER_GROUPS');
+      assertEquals((await client.execJson<{ username: string }[]>('group-members crew-two')).map((member) => member.username), ['vera.lind']);
+
+      await cmd.shouldFailWith('group-rename vera.lind other', 'rename the user');
+      await cmd.shouldFailWith('group-rename crew-two alice', 'already exists');
+    });
+
     await t.step('0 is an id like any other, not a request to pick one', async () => {
       // The administrator holds 0, so `--uid 0` names that id rather than asking for the next free one.
       await cmd.shouldSucceed('group-create wheel --gid 0');

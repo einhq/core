@@ -1,15 +1,16 @@
 import { isAdmin } from '../../../../lib/access/mod.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { hasAccountPassword } from '../../../../lib/auth/account-password.ts';
+import { readFormerUsers } from '../../../../lib/auth/former-users.ts';
 import { userRole } from '../../../../lib/auth/roles.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import type { UserEntry } from '../../../../lib/api/mod.ts';
+import type { FormerUser, UserEntry } from '../../../../lib/api/mod.ts';
 
 export const userList = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
-    boolean: ['inactive', 'active'],
+    boolean: ['inactive', 'active', 'former'],
   });
   const showInactive = flags.inactive;
   const showActive = flags.active;
@@ -18,6 +19,14 @@ export const userList = async (cmd: Command): CmdReturn => {
     const children = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
     // Only a user node is an account, whatever else the directory holds.
     const users = children.filter((entry) => isUserNode(entry.node));
+
+    if (flags.former) {
+      const uids = new Set(users.map((entry) => entry.node.attrs.uid));
+      const former = [...(await readFormerUsers(cmd.sys.vfs)).values()].filter((user) => !uids.has(user.uid));
+      if (cmd.json) await cmd.writeJSON(former satisfies FormerUser[]);
+      else for (const user of former) await cmd.write(`${user.username}\t${user.uid}\t${user.title ?? ''}\n`);
+      return 0;
+    }
 
     let filteredUsers = users;
     if (showInactive && !showActive) {
@@ -77,5 +86,6 @@ userList.spec = {
   flags: [
     { name: 'inactive', type: 'bool' as const, description: 'show only inactive users' },
     { name: 'active', type: 'bool' as const, description: 'show only active users' },
+    { name: 'former', type: 'bool' as const, description: 'list the deleted accounts whose names are kept for what they made, instead of the accounts' },
   ],
 };

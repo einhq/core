@@ -1,5 +1,6 @@
 import { resolve } from '@std/path';
 import { ACCESS_EVENTS, type AccessEvent, type AccessLogEntry, type AccessLogQuery } from '../../../../lib/api/audit.ts';
+import { readFormerUsers } from '../../../../lib/auth/former-users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { SYSTEM_TIME_ZONE } from '../../../../lib/datetime/timezone.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
@@ -41,7 +42,8 @@ export const accessLog = async (cmd: Command): CmdReturn => {
 
   // Names both ways: `--user` in, and every record's uid out. Accounts are few; one listing serves both.
   const users = await cmd.sys.vfs.children<UserAttrs>(ADMIN_ACCESS, cmd.env.USERS_PATH).catch(() => []);
-  const usernames = new Map(users.map((u) => [u.node.attrs.uid, u.name]));
+  const former = [...(await readFormerUsers(cmd.sys.vfs)).values()];
+  const usernames = new Map([...former.map((u) => [u.uid, u.username] as const), ...users.map((u) => [u.node.attrs.uid, u.name] as const)]);
 
   const query: AccessLogQuery = {};
 
@@ -59,7 +61,9 @@ export const accessLog = async (cmd: Command): CmdReturn => {
   if (events.length > 0) query.events = events as AccessEvent[];
 
   if (flags.user) {
-    const uid = /^\d+$/.test(flags.user) ? Number(flags.user) : users.find((u) => u.name === flags.user)?.node.attrs.uid;
+    const uid = /^\d+$/.test(flags.user)
+      ? Number(flags.user)
+      : (users.find((u) => u.name === flags.user)?.node.attrs.uid ?? former.find((u) => u.username === flags.user)?.uid);
     if (uid === undefined) return await fail(`unknown user '${flags.user}'`);
     query.uid = uid;
   }

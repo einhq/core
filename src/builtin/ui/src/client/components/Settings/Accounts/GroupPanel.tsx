@@ -12,6 +12,7 @@ import { AccountAvatar } from './AccountAvatar.tsx';
 import { GroupAvatar } from '../../Identity/GroupAvatar.tsx';
 import { Checklist, type ChecklistItem } from './Checklist.tsx';
 import { DeleteConfirm, Done, Note, PanelHeader, PanelSection, useInlineConfirm } from './PanelParts.tsx';
+import { RenameSection } from './RenameSection.tsx';
 import type { Accounts } from './useAccounts.ts';
 
 type GroupPanelProps = {
@@ -21,6 +22,8 @@ type GroupPanelProps = {
   run: Accounts['run'];
   /** After the group is deleted. */
   onDeleted: () => void;
+  /** After the group has a new name. */
+  onRenamed: (groupname: string) => void;
   onOpenUser: (username: string) => void;
 };
 
@@ -49,12 +52,12 @@ const listOf = (items: ReactNode[]): ReactNode =>
   ));
 
 /**
- * One group, edited in place: its title and description, who is in it, its shared home, and
- * deleting it. Built-in groups say what they are for and cannot be deleted; `everyone` lists every
+ * One group, edited in place: its title and description, its name, who is in it, its shared home, and
+ * deleting it. Built-in groups say what they are for and cannot be renamed or deleted, and an account's own group is renamed with it; `everyone` lists every
  * account ticked, and unticking one takes it out. Only `everyone` of the built-in
  * groups, and no account's own group, may have a home.
  */
-export function GroupPanel({ group, users, groups, run, onDeleted, onOpenUser }: GroupPanelProps) {
+export function GroupPanel({ group, users, groups, run, onDeleted, onRenamed, onOpenUser }: GroupPanelProps) {
   const name = group.groupname;
   const owner = isPersonalGroup(group, users) ? users.find((user) => user.username === name) : undefined;
 
@@ -76,6 +79,20 @@ export function GroupPanel({ group, users, groups, run, onDeleted, onOpenUser }:
       <Divider />
       <ProfileSection group={group} run={run} />
       <Divider />
+      {!group.role && !owner && (
+        <>
+          <RenameSection
+            kind='group'
+            name={name}
+            lead='What commands and settings call it, and the name of its shared home. What is shared with the group stays shared with it.'
+            users={users}
+            groups={groups}
+            run={run}
+            onRenamed={onRenamed}
+          />
+          <Divider />
+        </>
+      )}
       <MembersSection group={group} users={users} run={run} onOpenUser={onOpenUser} />
       <Divider />
       {(!group.role || group.role === 'everyone') && !owner && (

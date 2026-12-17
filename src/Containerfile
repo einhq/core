@@ -49,7 +49,7 @@ FROM --platform=$BUILDPLATFORM docker.io/denoland/deno:bin-2.9.6 AS build-deno
 # their 2x files, and the diagrams' fonts. It is the same on every platform, so it is cut once, on
 # the builder's.
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-20261027-slim AS guide
-ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/e873962febad3c9006c143ca203d5cb7129b58ad.tar.gz
+ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/60437c308e138d2e93260ce2c06e3c7407b794d8.tar.gz
 ADD ${DOCS_URL} /site.tar.gz
 WORKDIR /site
 RUN tar -xzf /site.tar.gz --strip-components=1 \

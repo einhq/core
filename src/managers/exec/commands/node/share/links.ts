@@ -3,6 +3,7 @@ import { basename, join } from '@std/path';
 import { type Access, ADMIN_ACCESS, ADMIN_UID, GUEST_ACCESS, type HeldLink, LINK_UID_BASE, linkLive } from '../../../../../lib/access/mod.ts';
 import type { HeldShareLink, ShareLink } from '../../../../../lib/api/share.ts';
 import { accountOfUid, displayAccess, displayRefusal } from '../../../../../lib/auth/display-account.ts';
+import { readFormerUsers } from '../../../../../lib/auth/former-users.ts';
 import { lastIssuedId, raiseLastIssuedId } from '../../../../../lib/auth/issued-ids.ts';
 import { endLinkSockets } from '../../../../../lib/links/mod.ts';
 import type { Node, NodeChildEntry, NodeVFS } from '../../../../../vfs/mod.ts';
@@ -100,10 +101,14 @@ export const heldLink = (id: string, link: ShareLinkAttrs): HeldLink => ({
   ...(link.expiresAt !== undefined ? { expiresAt: link.expiresAt } : {}),
 });
 
-/** A creator's name as the dialog shows it, by uid: the user's title, else the user name. */
+/** A creator's name as the dialog shows it, by uid: the user's full name, else the user name, a deleted account's too. */
 export const userNames = async (vfs: NodeVFS, usersPath: string): Promise<Map<number, string>> => {
   const users = await vfs.children<UserAttrs>(ADMIN_ACCESS, usersPath).catch(() => []);
-  return new Map(users.filter((entry) => isUserNode(entry.node)).map((entry) => [entry.node.attrs.uid, entry.node.attrs.title ?? entry.name]));
+  const former = await readFormerUsers(vfs);
+  return new Map([
+    ...[...former.values()].map((user) => [user.uid, user.title ?? user.username] as const),
+    ...users.filter((entry) => isUserNode(entry.node)).map((entry) => [entry.node.attrs.uid, entry.node.attrs.name?.trim() || entry.name] as const),
+  ]);
 };
 
 /** A link as the commands answer about it, at `path`; its token only when `withToken`. */

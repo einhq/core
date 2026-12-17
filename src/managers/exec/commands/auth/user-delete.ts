@@ -2,6 +2,7 @@ import { dirname, join } from '@std/path';
 import { ADMIN_GID, ADMIN_UID, ADMIN_USERNAME } from '../../../../lib/access/mod.ts';
 import type { UserDeleted } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
+import { recordFormerUser } from '../../../../lib/auth/former-users.ts';
 import { raiseLastIssuedId } from '../../../../lib/auth/issued-ids.ts';
 import { memberNames } from '../../../../lib/auth/member-gids.ts';
 import { userRole } from '../../../../lib/auth/roles.ts';
@@ -51,13 +52,14 @@ export const userDelete = async (cmd: Command): CmdReturn => {
 
     const userUid = user.attrs.uid;
 
+    const reasons = await stillNamed(cmd, username, userUid);
+
     // Nothing passes to anyone: the account goes only when nothing outside it names its uid.
     if (flags.unused) {
       if (flags.to !== undefined) {
         await cmd.writeError(`user delete: --unused takes no --to: nothing passes to anyone\n`);
         return 1;
       }
-      const reasons = await stillNamed(cmd, username, userUid);
       if (reasons.length > 0) {
         await cmd.writeError(`user delete: '${username}' is still in use: ${reasons.join('; ')}\n`);
         return 1;
@@ -80,6 +82,12 @@ export const userDelete = async (cmd: Command): CmdReturn => {
     // Before the account goes: its uid is marked as given out, since nodes' birth and change uids,
     // the audit trail and the access log go on naming it, and what it owned goes to the heir, so a
     // failed delete is retried with the nodes already handed over.
+    // Its name is kept for what goes on naming it.
+    if (reasons.length > 0) {
+      const title = user.attrs.name?.trim();
+      const personPath = await cmd.sys.vfs.get(cmd.access, `${userPath}/person`, { follow: false }).then((link) => link.props.softlink, () => undefined);
+      await recordFormerUser(cmd.sys.vfs, { uid: userUid, username, ...(title ? { title } : {}), ...(personPath ? { personPath } : {}) });
+    }
     await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, userUid);
     const released = await cmd.sys.vfs.releaseOwner(cmd.access, { kind: 'uid', id: userUid, to: heir.uid });
 
@@ -167,7 +175,7 @@ userDelete.spec = {
   admin: true,
   effect: 'write' as const,
   description:
-    'Delete a user account, its home, its own group, and its open sessions; what it owned goes to another user, or with --unused it goes only when nothing outside it names it',
+    'Delete a user account, its home, its own group, and its open sessions; what it owned goes to another user and its name is kept for what it made, or with --unused it goes only when nothing outside it names it',
   args: [
     {
       name: 'username',

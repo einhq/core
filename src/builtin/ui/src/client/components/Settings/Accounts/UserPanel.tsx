@@ -15,6 +15,7 @@ import { notify } from '../../../signals/notify.ts';
 import { AccountAvatar } from './AccountAvatar.tsx';
 import { Checklist, type ChecklistItem } from './Checklist.tsx';
 import { asSentence, DeleteConfirm, Done, Note, PanelHeader, PanelSection, useInlineConfirm } from './PanelParts.tsx';
+import { RenameSection } from './RenameSection.tsx';
 import type { Accounts } from './useAccounts.ts';
 import { formatDateTime } from '../../../lib/datetime.ts';
 
@@ -28,6 +29,8 @@ type UserPanelProps = {
   passwordError?: string;
   /** After the account is deleted. */
   onDeleted: () => void;
+  /** After the account has a new username. */
+  onRenamed: (username: string) => void;
   /** Opens the Permissions tab, where visitors are let in. */
   onOpenPermissions: () => void;
 };
@@ -43,11 +46,11 @@ const StatusBadge = ({ color, children }: { color: string; children: string }) =
 const SessionDot = () => <Box component='span' w={6} h={6} bg='var(--mantine-color-teal-filled)' style={{ display: 'inline-block', flex: 'none', borderRadius: '50%' }} />;
 
 /**
- * One account, edited in place: its profile, its groups and primary group, its password and a
- * link to choose one with, where it is signed in now, and disabling or deleting it. The administrator is never disabled or
+ * One account, edited in place: its profile and username, its groups and primary group, its password and a
+ * link to choose one with, where it is signed in now, and disabling or deleting it. The administrator is never disabled, renamed or
  * deleted; the guest is shown only, since it has no password and its groups give it nothing.
  */
-export function UserPanel({ user, users, groups, sessions, run, passwordError, onDeleted, onOpenPermissions }: UserPanelProps) {
+export function UserPanel({ user, users, groups, sessions, run, passwordError, onDeleted, onRenamed, onOpenPermissions }: UserPanelProps) {
   const status = accountStatus(user);
   const open = signedIn(user, sessions);
 
@@ -87,6 +90,20 @@ export function UserPanel({ user, users, groups, sessions, run, passwordError, o
       <Divider />
       <ProfileSection user={user} users={users} run={run} />
       <Divider />
+      {user.role !== 'administrator' && (
+        <>
+          <RenameSection
+            kind='user'
+            name={user.username}
+            lead='What they sign in with, and the name of their home folder. Changing it signs them out everywhere; everything they own and made stays theirs.'
+            users={users}
+            groups={groups}
+            run={run}
+            onRenamed={onRenamed}
+          />
+          <Divider />
+        </>
+      )}
       <GroupsSection user={user} users={users} groups={groups} signedInNow={open.length > 0} run={run} />
       <Divider />
       <PasswordSection user={user} run={run} initialError={passwordError} />
@@ -547,7 +564,7 @@ function SignInSection({ user, users, groups, sessions, run, onDeleted }: SignIn
           onConfirm={remove}
           onCancel={confirm.cancel}
         >
-          Deleting {user.username} removes their home folder and everything in it.{' '}
+          Deleting {user.username} removes their home folder and everything in it. Their name stays on what they made.{' '}
           {own && (othersInOwn ? `Their group ${own.groupname} stays, since others are in it. ` : `Their group ${own.groupname} goes too. `)}
           Everything they own elsewhere passes to:
         </DeleteConfirm>

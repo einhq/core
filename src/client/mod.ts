@@ -131,6 +131,8 @@ export { ADMIN_ACCESS } from '../lib/access/constants.ts';
 export { isAdmin, isVisitor, nodeOwnership, verifyAccess } from '../lib/access/verify-access.ts';
 /** The access an account signs in with, for work done on its behalf: `accessOfUser(vfs, access, username)`. */
 export { accessOfUser } from '../lib/auth/member-gids.ts';
+/** Who the deleted accounts were, by uid: names for what they made, after the accounts there are. */
+export { readFormerUsers } from '../lib/auth/former-users.ts';
 /** The first number past every uid and gid an account or group has had, deleted ones too: `nextAccountId(vfs, access, usersPath, groupsPath)`. */
 export { nextAccountId } from '../lib/auth/issued-ids.ts';
 export { type DefaultOwnership, resolveDefaultOwnership } from '../lib/access/default-ownership.ts';

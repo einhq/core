@@ -1077,6 +1077,24 @@ leaves nothing — and `user-enable` makes it again (`src/managers/exec/commands
 `name` and `description`, written as the administrator, as `user-passwd` lets it change its own
 password; everything else on it is the administrator's to change.
 
+A new name leaves the uid or gid as it is, so ownership, access lists and the records need nothing.
+`user-rename` and `group-rename` (`src/managers/exec/commands/auth/rename.ts`) move what goes by the
+name in `renameMany`, which re-points every softlink to it or into it: the account, its home, its own
+group and its membership links, which count only under its username; the group's node, home and
+`/etc/bashrc.d` file. Then they write the new name in the system settings of type `user` and `group`,
+`CFG_DEFAULT_USER_GROUPS` and `/etc/modules/*.groups`. A renamed account's sessions end, since they
+hold its old home. The accounts and groups boot makes keep their names, an account's own group is
+renamed only with it, and a new name must be free among accounts, groups and both kinds of home.
+
+A deleted account's name outlives it in `/etc/former-users.yaml` (`FORMER_USERS_PATH`, `0640`, the
+group `users`'), a mapping of uids to `username`, `name` and `person`, since nodes' birth, change and
+modification uids, the audit trail and the access log go on naming its uid, which no later account
+is given. `user-delete` adds the entry (`src/lib/auth/former-users.ts`) unless nothing outside the
+account names it, and refuses when the file there is cannot be read. An entry is no account: it signs
+in nowhere, is in no list or picker, and its username is free. Comments, `search --creator`, `audit`,
+`access-log`, share links' creators, the album news and the UI's `useIdentities` (`names`, `makers`)
+look a uid up among the accounts first and then there; `user-list --former` lists the entries.
+
 A group may have a home too: `/groups/<group>`, which `group-home` makes (or `group-create
 --home`), the administrator's, in the group's gid and `0770` (`GROUP_HOME_MODE`). It is where
 the members keep what they have in common, and modules put a group's data there, such as its todo

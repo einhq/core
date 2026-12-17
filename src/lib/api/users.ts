@@ -37,6 +37,19 @@ export type UserEntry = {
   role?: UserRole;
 };
 
+/**
+ * `user-list --former`: who a deleted account was. No account: it names the uid on what it made, and
+ * its username may be another account's by now.
+ */
+export type FormerUser = {
+  uid: UserId;
+  username: string;
+  /** The person's own name, when the account had one. */
+  title?: string;
+  /** The person the account was; it may no longer exist. */
+  personPath?: string;
+};
+
 export type UserRole = 'administrator' | 'guest';
 
 /** `group-list`, `user-groups`: one group. */
@@ -90,6 +103,15 @@ export type UserUpdated = { username: string; updated: { name?: string; email?: 
 
 /** `group-update`: the attrs it wrote. */
 export type GroupUpdated = { groupname: string; updated: { title?: string; description?: string } };
+
+/**
+ * `user-rename`: the account under its new username, how many softlinks followed, and the settings
+ * and the modules kept to its own group that named it.
+ */
+export type UserRenamed = { from: string; username: string; uid: UserId; relinked: number; settings: string[]; modules: string[] };
+
+/** `group-rename`: as `user-rename`, for a group. */
+export type GroupRenamed = { from: string; groupname: string; gid: GroupId; relinked: number; settings: string[]; modules: string[] };
 
 /**
  * `user-disable`, `user-enable`: whether the account is now refused sign-in; whether disabling

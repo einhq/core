@@ -23,6 +23,7 @@ import { periodBoundsUtc } from '../capture-time/mod.ts';
 import { SYSTEM_TIME_ZONE } from '../datetime/mod.ts';
 import { parseArgs } from '../args/mod.ts';
 import { COVER_LINK_NAME, TAGS_ROOT, TEMP_PATH } from '../paths.ts';
+import { readFormerUsers } from '../auth/former-users.ts';
 import { shq } from '../shell-quote/mod.ts';
 import { isPinned, nodeOwnership } from '../access/verify-access.ts';
 import { type AggregateBucket, assertValidAttrRef, type AttrCondition, attrRefOf, type ParentLink } from '../../vfs/query.ts';
@@ -989,14 +990,15 @@ async function writeLayout(
  * `--creator`: the user who created the node, by uid or by name.
  *
  * A name is looked up under `USERS_PATH` the way `user-whoami` does — one
- * listing of a directory with a handful of entries. Returns undefined when
- * nothing answers to it.
+ * listing of a directory with a handful of entries — and then among the
+ * former users. Returns undefined when nothing answers to it.
  */
 const resolveCreator = async (cmd: Command, raw: string): Promise<UserId | undefined> => {
   if (/^\d+$/.test(raw)) return Number(raw);
   const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH).catch(() => []);
   const uid = users.find((entry) => entry.name === raw)?.node.attrs.uid;
-  return typeof uid === 'number' ? uid : undefined;
+  if (typeof uid === 'number') return uid;
+  return [...(await readFormerUsers(cmd.sys.vfs)).values()].find((former) => former.username === raw)?.uid;
 };
 
 export const search = async (cmd: Command): CmdReturn => {

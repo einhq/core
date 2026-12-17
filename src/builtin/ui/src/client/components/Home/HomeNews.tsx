@@ -10,11 +10,13 @@ const BULLET_SIZE = 44;
 /** Who did it: the account's portrait through its `person` link, or the entry's icon. */
 function NewsBullet({ entry }: { entry: NewsEntry }) {
   const icon = <TablerIcon name={entry.icon ?? 'news'} size={22} />;
-  if (entry.by) {
+  // A deleted account's username names nobody, or someone else: only the person kept with it is its own.
+  const person = entry.by && (entry.by.former ? entry.by.personPath : `${USERS_PATH}/${entry.by.username}/person`);
+  if (entry.by && person) {
     return (
       <CoverAvatar
         // The account's explicit archive identity; names are not unique and never pick a person.
-        path={`${USERS_PATH}/${entry.by.username}/person`}
+        path={person}
         fallback={icon}
         size={BULLET_SIZE - 2}
         alt={entry.by.name ?? entry.by.username}

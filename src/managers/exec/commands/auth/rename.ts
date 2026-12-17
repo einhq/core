@@ -1,0 +1,94 @@
+/**
+ * What a new username or group name carries along. Ownership, access lists, the audit trail and who
+ * made what go by uid and gid, which stay. What goes by the name is moved: a node named after it, with
+ * every softlink to it or into it re-pointed, the settings that name it and the groups a module is
+ * kept to.
+ */
+import { join } from '@std/path';
+import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
+import { accountNameProblem } from '../../../../lib/api/users.ts';
+import { BASHRC_GROUPS_PATH, groupHomePath, MODULE_GROUPS_PATH } from '../../../../lib/paths.ts';
+import { shq } from '../../../../lib/shell-quote/mod.ts';
+import { readModuleGroups, writeModuleGroups } from '../../../../modules/audience.ts';
+import type { Command } from '../../command.ts';
+import { resolveEntries } from '../config/store.ts';
+
+/** A node to move, from one path to another. */
+type Move = { from: string; to: string };
+
+const exists = (cmd: Command, path: string): Promise<boolean> => cmd.sys.vfs.exists(ADMIN_ACCESS, path, { follow: false });
+
+/** Why `name` cannot be given to an account or a group, or undefined when it can: it is no name, or something has it. */
+export const newNameProblem = async (cmd: Command, name: string): Promise<string | undefined> => {
+  const problem = accountNameProblem(name);
+  if (problem) return problem;
+  if (await exists(cmd, join(cmd.env.USERS_PATH, name))) return `user '${name}' already exists`;
+  if (await exists(cmd, join(cmd.env.GROUPS_PATH, name))) return `group '${name}' already exists`;
+  for (const path of [join(cmd.env.HOMES_PATH, name), groupHomePath(name)]) {
+    if (await exists(cmd, path)) return `'${path}' already exists`;
+  }
+  return undefined;
+};
+
+/** The group's node with its memberships, its home and its shell setup, those there are, as moves from its name to the new one. */
+export const groupMoves = async (cmd: Command, from: string, to: string): Promise<Move[]> => {
+  const moves = [
+    { from: join(cmd.env.GROUPS_PATH, from), to: join(cmd.env.GROUPS_PATH, to) },
+    { from: groupHomePath(from), to: groupHomePath(to) },
+    { from: join(BASHRC_GROUPS_PATH, from), to: join(BASHRC_GROUPS_PATH, to) },
+  ];
+  const there = await Promise.all(moves.map((move) => exists(cmd, move.from)));
+  return moves.filter((_, index) => there[index]);
+};
+
+/** Make the moves, never onto a taken name, and answer how many softlinks followed them. Throws what any of them failed with. */
+export const makeMoves = async (cmd: Command, moves: Move[]): Promise<number> => {
+  let relinked = 0;
+  const failed: string[] = [];
+  for (const [index, outcome] of (await cmd.sys.vfs.renameMany(cmd.access, moves, { failIfExists: true })).entries()) {
+    if (outcome.status === 'fulfilled') relinked += outcome.value.relinked;
+    else failed.push(`cannot move '${moves[index].from}' to '${moves[index].to}': ${outcome.reason instanceof Error ? outcome.reason.message : outcome.reason}`);
+  }
+  if (failed.length > 0) throw new Error(failed.join('; '));
+  return relinked;
+};
+
+/** The comma-separated groups `value` names, with `from` written `to`. */
+const renameInList = (value: string, from: string, to: string): string => value.split(',').map((name) => name.trim()).map((name) => name === from ? to : name).join(',');
+
+/**
+ * Write the new name in the system settings whose value is the old one: those that hold a user or a
+ * group, by `kind`, and for a group the list of groups a new account joins. Answers their keys; one
+ * that could not be written is reported on stderr.
+ */
+export const renameInSettings = async (cmd: Command, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
+  const renamed: string[] = [];
+  for (const entry of await resolveEntries(cmd)) {
+    if (entry.scope !== 'system') continue;
+    const value = entry.type === kind && entry.value === from
+      ? to
+      : kind === 'group' && entry.key === 'CFG_DEFAULT_USER_GROUPS' && entry.value.split(',').some((name) => name.trim() === from)
+      ? renameInList(entry.value, from, to)
+      : undefined;
+    if (value === undefined) continue;
+    const set = await cmd.execute(`config-set ${entry.key} ${shq(value)}`);
+    if (set.code === 0) renamed.push(entry.key);
+    else await cmd.writeError(`warning: the setting ${entry.key} still names '${from}': ${set.stderr.trim()}\n`);
+  }
+  return renamed;
+};
+
+/** Write the new name of a group in the files that keep modules to groups. Answers the modules. */
+export const renameInModuleGroups = async (cmd: Command, from: string, to: string): Promise<string[]> => {
+  const files = await exists(cmd, MODULE_GROUPS_PATH) ? await cmd.sys.vfs.children(ADMIN_ACCESS, MODULE_GROUPS_PATH) : [];
+  const renamed: string[] = [];
+  for (const { name: file } of files) {
+    if (!file.endsWith('.groups')) continue;
+    const module = file.slice(0, -'.groups'.length);
+    const groups = await readModuleGroups(cmd.sys.vfs, module);
+    if (!groups.includes(from)) continue;
+    await writeModuleGroups(cmd.sys.vfs, module, groups.map((name) => name === from ? to : name));
+    renamed.push(module);
+  }
+  return renamed;
+};

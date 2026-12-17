@@ -155,6 +155,7 @@ export function AccountsTab({ view }: { view: AccountsView }) {
         run={run}
         passwordError={passwordProblem?.username === selectedUser.username ? passwordProblem.message : undefined}
         onDeleted={backToList}
+        onRenamed={(username) => go({ tab: 'users', user: username })}
         onOpenPermissions={() => go({ tab: 'permissions' })}
       />
     )
@@ -179,6 +180,7 @@ export function AccountsTab({ view }: { view: AccountsView }) {
         groups={groups}
         run={run}
         onDeleted={backToList}
+        onRenamed={(groupname) => go({ tab: 'groups', group: groupname })}
         onOpenUser={(username) => go({ tab: 'users', user: username })}
       />
     )
