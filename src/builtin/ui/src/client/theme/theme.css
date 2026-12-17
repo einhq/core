@@ -3729,7 +3729,7 @@ html.mrx-railed:not(.mrx-floating) .mrx-to-top {
 .mrx-settings-split {
   display: grid;
   /* Narrower beside a narrow main area, so the panel keeps room for its fields. */
-  grid-template-columns: clamp(240px, 32%, 320px) minmax(0, 1fr);
+  grid-template-columns: clamp(340px, 44%, 460px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--mantine-spacing-lg);
   /* In a window too short for that, it keeps room for a few rows and the page scrolls instead. */

@@ -10,7 +10,7 @@ import { usePhone } from '../../hooks/usePhone.ts';
 import { ListFilterInput } from '../Search/ListFilterInput.tsx';
 
 /** The tab's width from which the list and the open entry stand side by side; narrower, they take turns. */
-export const SPLIT_MIN_WIDTH = 720;
+export const SPLIT_MIN_WIDTH = 820;
 
 /**
  * Keeps `--mrx-settings-around` on the split at how much of the window's height the page takes
