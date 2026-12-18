@@ -453,7 +453,7 @@ const answersFor = async (vfs: ModuleVFS): Promise<{ answers: Map<string, KeptAn
 };
 
 /** Who runs a provider and which one runs: callers whose answers may differ by what they can read or write, or by PATH, never share one. */
-const runnerKey = (cmd: Command): string => {
+export const runnerKey = (cmd: Command): string => {
   const { uid, gid, gids, adminGids, admin, elevated, link, showAs } = cmd.access;
   return JSON.stringify([uid, gid, [...gids].sort(), [...adminGids ?? []].sort(), admin === true, elevated === true, link?.id ?? null, showAs ?? null, cmd.env.PATH ?? '']);
 };

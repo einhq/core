@@ -44,6 +44,21 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals(facets.days, [{ key: '2011-07-02', count: 2 }]);
       assertEquals(facets.labels, [{ label: 'sea', count: 2 }]);
     });
+
+    await t.step('a kept answer follows a re-dated, an added and a removed picture', async () => {
+      const ask = () => client.execJson<SearchFacetsResponse>('search --within /pics --facets');
+      await ask();
+      await vfs.update(ADMIN_ACCESS, '/pics/b.jpg', { attrs: captureTime('2012-03-04T10:00:00') });
+      assertEquals((await ask()).days, [{ key: '2011-07-02', count: 1 }, { key: '2012-03-04', count: 1 }, { key: '2014-01-05', count: 1 }]);
+
+      await mkmedia('/pics/d.jpg', { mimetype: 'image/jpeg', ...captureTime('2014-01-05T13:00:00') });
+      assertEquals((await ask()).total, 4);
+
+      await cmd.shouldSucceed('rm /pics/d.jpg');
+      const facets = await ask();
+      assertEquals(facets.total, 3);
+      assertEquals(facets.years, [{ year: 2011, count: 1 }, { year: 2012, count: 1 }, { year: 2014, count: 1 }]);
+    });
   } finally {
     client.close();
     await testCtx.teardown();

@@ -51,6 +51,7 @@ import {
   timeConditions,
 } from './filters.ts';
 import { OCCASION_NAMES, occasionCondition } from './occasions.ts';
+import { keptFacets } from './kept-facets.ts';
 import { parseBbox, parseCircle, parsePolygon, type Region, regionContains } from './geo.ts';
 import {
   type Candidate,
@@ -63,6 +64,7 @@ import {
   nameOf,
   orderedListSource,
   parseTimelineCursor,
+  runnerKey,
   taggedPaths,
   tagSource,
   textSource,
@@ -858,7 +860,8 @@ async function walkFacets(
  * has no year to be counted under — but not out of `total`, `kinds` or `labels`.
  *
  * Counted in the store when the search is one the store can count
- * (`aggregate`), by walking the driver otherwise.
+ * (`aggregate`), and that count kept until a change could move it (`kept-facets.ts`);
+ * by walking the driver otherwise.
  */
 async function writeFacets(
   cmd: Command,
@@ -867,7 +870,10 @@ async function writeFacets(
   maxScan: number,
   opts: { aggregate?: FacetAggregate; sourceTruncated: boolean },
 ): Promise<void> {
-  const counts = opts.aggregate ? await aggregateFacets(cmd, opts.aggregate) : await walkFacets(cmd, driver, passes, maxScan, opts.sourceTruncated);
+  const aggregate = opts.aggregate;
+  const counts = aggregate
+    ? await keptFacets(cmd.sys.vfs, runnerKey(cmd), aggregate, () => aggregateFacets(cmd, aggregate))
+    : await walkFacets(cmd, driver, passes, maxScan, opts.sourceTruncated);
   const { total, truncated } = counts;
 
   const monthList = [...counts.months.entries()]
