@@ -23,7 +23,7 @@ Deno.test({
   try {
     await t.step('setup: visitors may browse, and an album is shared by link', async () => {
       await cmd.shouldSucceed('config set CFG_GUEST_BROWSING true');
-      await cmd.shouldSucceed('mkdir -p /alb && mkfile /alb/a.txt && share-set /alb --mode 0750 -b && chmod 0755 /');
+      await cmd.shouldSucceed('mkdir -p /alb && mkfile /alb/a.txt && access-set /alb --mode 0750 -b && chmod 0755 /');
     });
 
     await t.step('the guest does not rename its own account, which user-update would write as the administrator', async () => {

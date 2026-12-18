@@ -409,7 +409,15 @@ export class Cmd implements Command {
   }
 
   async privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined> {
-    return this._opts.tty.privateGroupOff(groupname, session);
+    return this._opts.tty.privateGroupOff(groupname, session, this.id);
+  }
+
+  async showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.showAsSignIn(groupname, session);
+  }
+
+  async stopShowingAs(password: string, session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.stopShowingAs(password, session);
   }
 
   setRawMode(raw: boolean): void {

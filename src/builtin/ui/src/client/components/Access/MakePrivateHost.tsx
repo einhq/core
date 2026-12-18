@@ -2,7 +2,7 @@ import { Alert, Button, Radio, Stack, Text } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
-import type { ShareSetResult } from '@ein/api';
+import type { AccessSetResult } from '@ein/api';
 import { countOf } from '../../lib/count-of.ts';
 import { buildMakePrivateCommand } from '../../lib/share.ts';
 import { closeLightboxWithoutReturn, currentMediaItem } from '../../signals/album.ts';
@@ -17,7 +17,7 @@ import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
  * The one make-private dialog, mounted at the app root, for what `openMakePrivate` asks: it says
  * that what is made private shows only while its private group is on, and gone from the page now
  * when the group is off; someone in several private groups chooses which. It is changed with
- * `share-set --group <g> --mode 0070 -b --drop-links --pin`, so no link opens it and a change to the
+ * `access-set --group <g> --mode 0070 -b --drop-links --pin`, so no link opens it and a change to the
  * sharing of what holds it does not reach it; a folder or an album alone, hiding what it holds.
  */
 export function MakePrivateHost() {
@@ -49,7 +49,7 @@ export function MakePrivateHost() {
     setBusy(true);
     setFailure(null);
     try {
-      const result = await execCommand<ShareSetResult>(buildMakePrivateCommand(shown.paths, group.groupname, { recursive: !shown.container }));
+      const result = await execCommand<AccessSetResult>(buildMakePrivateCommand(shown.paths, group.groupname, { recursive: !shown.container }));
       noteSharingChanged(shown.paths[0]);
       if (result.failed > 0) {
         setFailure(`${countOf(result.failed, 'item was', 'items were')} left as before: you cannot change them.`);

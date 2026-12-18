@@ -91,6 +91,18 @@ export const unsetRcEntry = (text: string, key: string): string => {
   return lines.join('\n');
 };
 
+/**
+ * Every assignment of `from` made one of `to`, where it stands and with its value as it is; or
+ * removed, when the file assigns `to` already and that one is in effect.
+ */
+export const renameRcEntry = (text: string, from: string, to: string): string => {
+  const pattern = entryPattern(from);
+  const lines = text.split('\n');
+  if (!lines.some((line) => pattern.test(line))) return text;
+  if (lines.some((line) => entryPattern(to).test(line))) return unsetRcEntry(text, from);
+  return lines.map((line) => pattern.test(line) ? line.replace(new RegExp(`^(\\s*export\\s+)${from}=`), `$1${to}=`) : line).join('\n');
+};
+
 /** Append a line, giving the file a trailing newline it may have lacked. */
 const appendLine = (text: string, line: string): string => {
   if (text === '') return `${line}\n`;

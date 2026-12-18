@@ -12,7 +12,7 @@ import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import type { SocketListener } from '../../../registries/socket/types.ts';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import type { Access } from '../../../lib/access/types.ts';
-import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../lib/api/share.ts';
+import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../lib/api/access.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import { accessOfUid } from '../../../lib/auth/member-gids.ts';
 import { LINKS_PATH, USERS_PATH } from '../../../lib/paths.ts';

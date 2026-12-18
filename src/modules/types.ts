@@ -127,7 +127,7 @@ export type ModuleManifest = {
      * with `/`): a node whose page shows nothing outside it gets a link that opens just it
      * (`"album": { "shows": "node" }`); one whose page shows what other modules hold gets a link that
      * shows it as an account sees it (`"/archive/dashboards/": { "shows": "account" }`, a display
-     * link). `noun` is what the sharing dialog calls it. A node no module names gets no link.
+     * link). `noun` is what the access dialog calls it. A node no module names gets no link.
      */
     shareLinks?: Record<string, ShareLinkKind>;
     /**
@@ -153,7 +153,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * no module in the tree names is additive until the first official release. Modules
  * declare the range they accept as `coreApi`.
  */
-export const MODULE_API_VERSION = '0.15.91';
+export const MODULE_API_VERSION = '0.16.5';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

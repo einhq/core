@@ -5,7 +5,7 @@
  */
 
 import { assert, assertEquals } from '@std/assert';
-import type { ShareLinkCreated } from '../../../../lib/api/share.ts';
+import type { ShareLinkCreated } from '../../../../lib/api/access.ts';
 import type { ProcessEntry, SessionEntry } from '../../../../lib/api/system.ts';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
 

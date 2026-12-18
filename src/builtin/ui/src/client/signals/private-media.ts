@@ -6,7 +6,7 @@
  */
 
 import { signal } from '@preact/signals-react';
-import type { NodeOwnership, PrivateGroupUse, ShareInfo, ShareSetResult } from '@ein/api';
+import type { AccessInfo, AccessSetResult, NodeOwnership, PrivateGroupUse } from '@ein/api';
 import { countOf } from '../lib/count-of.ts';
 import { buildDefaultSharingCommand, buildReferenceCommand, isPrivateMedia } from '../lib/share.ts';
 import { shq } from '../lib/shquote.ts';
@@ -53,17 +53,17 @@ const parentOf = (path: string): string | undefined => {
 };
 
 /**
- * What a node that keeps its own sharing keeps it apart from: the node holding it, whose changes no
+ * What a node that has its own access keeps it apart from: the node holding it, whose changes no
  * longer reach it. A plain folder directly inside a typed node — an album's `files` — is that node's
  * content, so a file in it is held by the album rather than by the folder. Undefined at the root.
  */
-export async function findShareHolder(path: string): Promise<ShareInfo | undefined> {
+export async function findShareHolder(path: string): Promise<AccessInfo | undefined> {
   const parent = parentOf(path);
   if (!parent) return undefined;
-  const above = await execCommand<ShareInfo>(`share-info ${shq(parent)}`);
+  const above = await execCommand<AccessInfo>(`access-info ${shq(parent)}`);
   const grandparent = parentOf(parent);
   if (above.type === 'directory' && grandparent) {
-    const owner = await execCommand<ShareInfo>(`share-info ${shq(grandparent)}`);
+    const owner = await execCommand<AccessInfo>(`access-info ${shq(grandparent)}`);
     if (owner.type !== 'directory') return owner;
   }
   return above;
@@ -80,10 +80,10 @@ export async function makeNotPrivate(paths: string[], { container = false }: { c
     let failed = 0;
     if (container) {
       for (const path of paths) {
-        const info = await execCommand<ShareInfo>(`share-info ${shq(path)}`);
+        const info = await execCommand<AccessInfo>(`access-info ${shq(path)}`);
         const groupname = info.groups.find((group) => group.gid === info.default.gid)?.groupname ?? info.default.groupName;
         if (!groupname) throw new Error('the default sharing names no group');
-        failed += (await execCommand<ShareSetResult>(buildDefaultSharingCommand(path, groupname, info.default.mode))).failed;
+        failed += (await execCommand<AccessSetResult>(buildDefaultSharingCommand(path, groupname, info.default.mode))).failed;
       }
     } else {
       // Files in one folder share a holder; each folder's is asked once.
@@ -92,7 +92,7 @@ export async function makeNotPrivate(paths: string[], { container = false }: { c
       for (const files of byParent.values()) {
         const holder = await findShareHolder(files[0]);
         if (!holder) throw new Error('nothing holds it to share it like');
-        failed += (await execCommand<ShareSetResult>(buildReferenceCommand(files, holder.path))).failed;
+        failed += (await execCommand<AccessSetResult>(buildReferenceCommand(files, holder.path))).failed;
       }
     }
     noteSharingChanged(paths[0]);

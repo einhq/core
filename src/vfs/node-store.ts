@@ -655,6 +655,18 @@ export interface NodeStore {
   ): Promise<Node[]>;
 
   /**
+   * The softlinks whose target is relative (`../photo.jpg`, as `ln -s` stores it): what they point
+   * at depends on where they sit, so no lookup by target finds them. Few, made by hand; the VFS
+   * resolves each against its directory.
+   *
+   * Present wherever `findSoftlinks` is.
+   */
+  findRelativeSoftlinks?(
+    limit: number,
+    tx?: Transaction,
+  ): Promise<Node[]>;
+
+  /**
    * Resolve many node ids to their absolute paths in one go.
    *
    * The generic path (`getParents` up to the root, per id) reads every ancestor

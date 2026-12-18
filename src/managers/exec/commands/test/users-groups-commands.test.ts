@@ -18,7 +18,7 @@ import type {
   UserResolved,
   UserUpdated,
 } from '../../../../lib/api/users.ts';
-import type { ShareInfo } from '../../../../lib/api/share.ts';
+import type { AccessInfo } from '../../../../lib/api/access.ts';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
 
 const testCtx = createTestContext({ boot: true });
@@ -286,7 +286,7 @@ Deno.test({
         const members = groupNamed(await admin.execJson<GroupEntry[]>('group-list --members'), 'vault').members ?? [];
         const groups = (await admin.execJson<GroupEntry[]>('user-groups mallory')).map((group) => group.groupname);
         const isMember = (await admin.exec('group-is-member vault mallory')).success;
-        const preview = await admin.execJson<ShareInfo>('share-info /vault');
+        const preview = await admin.execJson<AccessInfo>('access-info /vault');
         const previewed = preview.effective.some((entry) => entry.username === 'mallory');
         const signedIn = (await (await signIn('mallory', 'secret')).exec('ls /vault')).success;
         assertEquals([members.includes('mallory'), groups.includes('vault'), isMember, previewed], [signedIn, signedIn, signedIn, signedIn]);

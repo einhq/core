@@ -250,8 +250,19 @@ const members = async (cmd: Command, path: string): Promise<Members> => {
   const cache = cacheFor(cmd.sys.vfs);
   if (!await cache.watched) return await readMembers(cmd, path);
 
-  const { uid, gid, gids, adminGids, admin, elevated, link } = cmd.access;
-  const key = JSON.stringify([uid, gid, [...gids].sort(), [...adminGids ?? []].sort(), admin === true, elevated === true, link?.id ?? null, cmd.env.PATH ?? '', path]);
+  const { uid, gid, gids, adminGids, admin, elevated, link, showAs } = cmd.access;
+  const key = JSON.stringify([
+    uid,
+    gid,
+    [...gids].sort(),
+    [...adminGids ?? []].sort(),
+    admin === true,
+    elevated === true,
+    link?.id ?? null,
+    showAs ?? null,
+    cmd.env.PATH ?? '',
+    path,
+  ]);
   const found = cache.kept.get(key);
   if (found && Date.now() - found.at <= CACHE_MS) {
     cache.kept.delete(key);

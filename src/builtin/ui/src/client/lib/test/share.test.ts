@@ -2,6 +2,7 @@ import { assertEquals } from '@std/assert';
 import {
   adminsEditText,
   adminsWhoEdit,
+  audienceWords,
   buildDefaultSharingCommand,
   buildFollowAllCommand,
   buildMakePrivateCommand,
@@ -17,6 +18,7 @@ import {
   listedGrants,
   lockedPrivateGrant,
   openingDraft,
+  ownershipAudience,
   ownershipVisibility,
   privateDraft,
   visitorsSee,
@@ -27,9 +29,9 @@ import {
   withoutGrant,
   withVisitors,
 } from '../share.ts';
-import type { ShareDraft, ShareGrant } from '../share.ts';
+import type { AccessGrant, ShareDraft } from '../share.ts';
 
-const group = (level: ShareGrant['level'], source: ShareGrant['source'] = 'acl'): ShareGrant => ({
+const group = (level: AccessGrant['level'], source: AccessGrant['source'] = 'acl'): AccessGrant => ({
   kind: 'group',
   id: 1002,
   name: 'family',
@@ -37,7 +39,7 @@ const group = (level: ShareGrant['level'], source: ShareGrant['source'] = 'acl')
   level,
 });
 
-const draft = (mode: number, grants: ShareGrant[] = []): ShareDraft => ({ mode, grants });
+const draft = (mode: number, grants: AccessGrant[] = []): ShareDraft => ({ mode, grants });
 
 Deno.test('levels read the three classes of mode bits apart', () => {
   assertEquals(groupLevel(0o750), 'view');
@@ -83,11 +85,11 @@ Deno.test("visitors see it through a grant to the guest's group, only ever to vi
   assertEquals(visitorsSee(draft(0o750)), false);
   const open = withVisitors(draft(0o750), true);
   assertEquals([visitorsSee(open), open.mode, listedGrants(open)], [true, 0o750, []]);
-  assertEquals(buildShareCommand('/a', open), "share-set '/a' --mode 0700 -b -m 'g:guest:rx'");
+  assertEquals(buildShareCommand('/a', open), "access-set '/a' --mode 0700 -b -m 'g:guest:rx'");
   assertEquals(visitorsSee(withVisitors(open, false)), false);
 });
 
-Deno.test('a saved draft becomes one share-set that replaces the whole list', () => {
+Deno.test('a saved draft becomes one access-set that replaces the whole list', () => {
   const command = buildShareCommand(`/archive/albums/x`, {
     mode: 0o700,
     grants: [
@@ -101,49 +103,49 @@ Deno.test('a saved draft becomes one share-set that replaces the whole list', ()
 
   assertEquals(
     command,
-    `share-set '/archive/albums/x' --mode 0750 -b -m 'g:friends:rx' -m 'u:anna:rwx'`,
+    `access-set '/archive/albums/x' --mode 0750 -b -m 'g:friends:rx' -m 'u:anna:rwx'`,
   );
 });
 
 Deno.test('grants are identified by grantee and source together', () => {
   // A node's own group can also carry an access-list entry, and the two rows
   // write to different locations — mode bits versus the list.
-  const both: ShareGrant[] = [group('view', 'primary'), group('edit', 'acl')];
+  const both: AccessGrant[] = [group('view', 'primary'), group('edit', 'acl')];
 
   const command = buildShareCommand('/x', draft(0o700, both));
-  assertEquals(command, "share-set '/x' --mode 0750 -b -m 'g:family:rwx'");
+  assertEquals(command, "access-set '/x' --mode 0750 -b -m 'g:family:rwx'");
 });
 
 Deno.test('the presets replace the rows: the configured default, or the owner alone', () => {
   const users = { gid: 1002, groupname: 'users', title: 'Users', members: 5, role: 'everyone' as const };
   const friends = { gid: 2001, groupname: 'friends', members: 3 };
-  const family: ShareGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'edit' };
-  const anna: ShareGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
+  const family: AccessGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'edit' };
+  const anna: AccessGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
   const start = draft(0o775, [family, anna]);
   const node = { owner: { uid: 42, level: 'edit' as const }, group: { gid: 2000 }, groups: [users, friends] };
   const configured = (mode: number, gid: number, uid = 42) => ({ ...node, default: { mode, uid, gid, active: false } });
 
-  assertEquals(buildShareCommand('/x', privateDraft(start)), "share-set '/x' --mode 0700 -b");
+  assertEquals(buildShareCommand('/x', privateDraft(start)), "access-set '/x' --mode 0700 -b");
   // The node's own owner and group: only the bits and the grants change.
-  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o750, 2000))), "share-set '/x' --mode 0750 -b");
+  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o750, 2000))), "access-set '/x' --mode 0750 -b");
   // Another group or owner is given by the server, as the settings name them.
-  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o750, 1002))), "share-set '/x' --mode 0750 -b --default-owner");
-  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o700, 2000, 7))), "share-set '/x' --mode 0700 -b --default-owner");
+  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o750, 1002))), "access-set '/x' --mode 0750 -b --default-owner");
+  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o700, 2000, 7))), "access-set '/x' --mode 0700 -b --default-owner");
   // The other bits are shown, and written, as the Users group's grant, as a node opened with them is.
-  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o755, 2001))), "share-set '/x' --mode 0750 -b --default-owner -m 'g:users:rx'");
+  assertEquals(buildShareCommand('/x', defaultDraft(configured(0o755, 2001))), "access-set '/x' --mode 0750 -b --default-owner -m 'g:users:rx'");
   // A node already on the default opens on the default's draft, so the preset reads as chosen.
   const stored = { mode: 0o750, grants: [{ ...family, id: 1002, name: 'users', level: 'view' as const }], groups: [users] };
   assertEquals(buildShareCommand('/x', openingDraft(stored)), buildShareCommand('/x', defaultDraft({ ...configured(0o750, 1002), group: { gid: 1002 } })));
 });
 
-Deno.test('a selection is saved in one share-set, kept apart from the album and its link', () => {
+Deno.test('a selection is saved in one access-set, kept apart from the album and its link', () => {
   const command = buildShareCommand(['/a/1.jpg', '/a/2.jpg'], draft(0o700, [group('none', 'primary')]), { pin: true, dropLinks: true });
-  assertEquals(command, "share-set '/a/1.jpg' '/a/2.jpg' --mode 0700 -b --drop-links --pin");
-  assertEquals(buildReferenceCommand(['/a/1.jpg'], '/a'), "share-set '/a/1.jpg' --reference '/a' --unpin");
+  assertEquals(command, "access-set '/a/1.jpg' '/a/2.jpg' --mode 0700 -b --drop-links --pin");
+  assertEquals(buildReferenceCommand(['/a/1.jpg'], '/a'), "access-set '/a/1.jpg' --reference '/a' --unpin");
 });
 
-Deno.test('every exception in an album is shared like it in one share-set, those not listed too', () => {
-  assertEquals(buildFollowAllCommand('/a'), "share-set '/a' --pinned-below --reference '/a' --unpin");
+Deno.test('every exception in an album is shared like it in one access-set, those not listed too', () => {
+  assertEquals(buildFollowAllCommand('/a'), "access-set '/a' --pinned-below --reference '/a' --unpin");
 });
 
 Deno.test('visibility is public with a link, restricted short of every account, private for the owner alone', () => {
@@ -163,29 +165,57 @@ Deno.test('visibility is public with a link, restricted short of every account, 
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }], true), 'public');
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }]), 'restricted');
 
-  const users: ShareGrant = { kind: 'group', id: 1002, name: 'users', source: 'acl', level: 'view' };
-  const family: ShareGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'view' };
+  const users: AccessGrant = { kind: 'group', id: 1002, name: 'users', source: 'acl', level: 'view' };
+  const family: AccessGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'view' };
   assertEquals(draftVisibility(draft(0o700, [family]), false, false), 'restricted');
   assertEquals(draftVisibility(draft(0o700, [family, users]), false, false), null);
   assertEquals(draftVisibility(draft(0o700, [{ ...family, level: 'none' }]), false, false), 'private');
   assertEquals(draftVisibility(draft(0o700, [{ ...family, level: 'none' }]), true, false), 'public');
 });
 
+Deno.test("an audience names the access list's groups and people, and the node's group unless it is its owner's primary", () => {
+  const primary = (uid: number) => (uid === 1 ? 2000 : undefined);
+  const at = (mode: number, gid: number, acl?: { mode: number; uid?: number; gid?: number }[]) => ownershipAudience({ mode, uid: 1, gid, ...(acl ? { acl } : {}) }, primary);
+
+  // The owner's own group is where everything starts: nothing to name.
+  assertEquals(at(0o750, 2000), { groups: [], people: [] });
+  assertEquals(at(0o750, 2001), { groups: [{ gid: 2001, level: 'view' }], people: [] });
+  assertEquals(at(0o770, 2001, [{ gid: 2002, mode: 0o5 }, { gid: 2001, mode: 0o5 }]), {
+    groups: [{ gid: 2001, level: 'edit' }, { gid: 2002, level: 'view' }],
+    people: [],
+  });
+  // Not the Users or visitors groups, a share link, the owner, or an entry that gives nothing.
+  assertEquals(at(0o700, 2000, [{ gid: 1002, mode: 0o5 }, { gid: 1001, mode: 0o5 }, { uid: 0x40000000, mode: 0o5 }, { uid: 1, mode: 0o7 }, { gid: 2003, mode: 0 }]), {
+    groups: [],
+    people: [],
+  });
+  assertEquals(at(0o700, 2000, [{ uid: 5, mode: 0o7 }]), { groups: [], people: [{ uid: 5, level: 'edit' }] });
+});
+
+Deno.test('an audience in words: the first names, then a count that includes groups the viewer cannot name', () => {
+  assertEquals(audienceWords(['A', 'B', 'C'], 0, 2), 'A, B +1');
+  assertEquals(audienceWords(['A'], 0, 2), 'A');
+  assertEquals(audienceWords(['A', 'B'], 2, 1), 'A +3');
+  assertEquals(audienceWords([], 1, 2), '1 other group');
+  assertEquals(audienceWords([], 3, 2), '3 other groups');
+  assertEquals(audienceWords([], 0, 2), '');
+});
+
 Deno.test("the other bits open as the Users group's grant and are saved there", () => {
   const groups = [{ groupname: 'users', gid: 1002, members: 3, role: 'everyone' as const }];
-  const own = (gid: number, level: ShareGrant['level']): ShareGrant => ({ kind: 'group', id: gid, name: gid === 1002 ? 'users' : 'anna', source: 'primary', level });
+  const own = (gid: number, level: AccessGrant['level']): AccessGrant => ({ kind: 'group', id: gid, name: gid === 1002 ? 'users' : 'anna', source: 'primary', level });
 
   // Already the node's group: the other bits only go.
   const onUsers = openingDraft({ mode: 0o755, grants: [own(1002, 'view')], groups });
-  assertEquals(buildShareCommand('/a', onUsers), "share-set '/a' --mode 0750 -b");
+  assertEquals(buildShareCommand('/a', onUsers), "access-set '/a' --mode 0750 -b");
 
   // Another group: the accounts outside it keep what the other bits gave them, through the Users group.
   const onAnna = openingDraft({ mode: 0o755, grants: [own(1003, 'view')], groups });
-  assertEquals(buildShareCommand('/a', onAnna), "share-set '/a' --mode 0750 -b -m 'g:users:rx'");
+  assertEquals(buildShareCommand('/a', onAnna), "access-set '/a' --mode 0750 -b -m 'g:users:rx'");
 
   // The higher of the two, where the Users group is granted less than the other bits give.
   const less = openingDraft({ mode: 0o757, grants: [own(1003, 'view'), { ...own(1002, 'view'), source: 'acl' }], groups });
-  assertEquals(buildShareCommand('/a', less), "share-set '/a' --mode 0750 -b -m 'g:users:rwx'");
+  assertEquals(buildShareCommand('/a', less), "access-set '/a' --mode 0750 -b -m 'g:users:rwx'");
 });
 
 Deno.test("a group's admins edit what it may only view, unless the administrator owns it", () => {
@@ -209,33 +239,33 @@ Deno.test('the admins who edit are named, the rest counted', () => {
   assertEquals(adminsEditText({ count: 3 }), 'Its 3 admins can edit');
 });
 
-Deno.test('private media is a private group with bits and an owner without: made so in one share-set, kept out of every link', () => {
+Deno.test('private media is a private group with bits and an owner without: made so in one access-set, kept out of every link', () => {
   assertEquals(isPrivateMedia({ mode: 0o070, gid: 7501 }, [7501]), true);
   assertEquals(isPrivateMedia({ mode: 0o050, gid: 7501 }, [7501]), true);
   // An ordinary group, an owner with bits, or a group with none is not.
   assertEquals(isPrivateMedia({ mode: 0o070, gid: 2000 }, [7501]), false);
   assertEquals(isPrivateMedia({ mode: 0o770, gid: 7501 }, [7501]), false);
   assertEquals(isPrivateMedia({ mode: 0o000, gid: 7501 }, [7501]), false);
-  assertEquals(buildMakePrivateCommand(['/a/1.jpg', '/a/2.jpg'], 'anna-private'), "share-set '/a/1.jpg' '/a/2.jpg' --group 'anna-private' --mode 0070 -b --drop-links --pin");
-  // An album alone: what it holds is hidden with it, and keeps its own sharing for when it is not.
+  assertEquals(buildMakePrivateCommand(['/a/1.jpg', '/a/2.jpg'], 'anna-private'), "access-set '/a/1.jpg' '/a/2.jpg' --group 'anna-private' --mode 0070 -b --drop-links --pin");
+  // An album alone: what it holds is hidden with it, and has its own access for when it is not.
   assertEquals(
     buildMakePrivateCommand(['/a'], 'anna-private', { recursive: false }),
-    "share-set '/a' --group 'anna-private' --mode 0070 -b --drop-links --pin --no-recursive",
+    "access-set '/a' --group 'anna-private' --mode 0070 -b --drop-links --pin --no-recursive",
   );
-  assertEquals(buildDefaultSharingCommand('/a', 'users', 0o750), "share-set '/a' --group 'users' --mode 0750 -b --unpin --no-recursive");
+  assertEquals(buildDefaultSharingCommand('/a', 'users', 0o750), "access-set '/a' --group 'users' --mode 0750 -b --unpin --no-recursive");
 });
 
 Deno.test("the dialog names a private node's group, keeps its owner without bits, and the owner alone gets them back", () => {
   const hidden = { gid: 7501, groupname: 'anna-private', members: 1, private: true as const };
-  const primary: ShareGrant = { kind: 'group', id: 7501, name: 'anna-private', source: 'primary', level: 'edit' };
+  const primary: AccessGrant = { kind: 'group', id: 7501, name: 'anna-private', source: 'primary', level: 'edit' };
   const stored = openingDraft({ mode: 0o070, grants: [primary], groups: [hidden] });
   assertEquals(draftPrivateGroup(stored, { groups: [hidden], links: [] })?.groupname, 'anna-private');
   // A save of what it opened on, or with its group's level changed, keeps the owner out.
-  assertEquals(buildShareCommand('/a/1.jpg', stored), "share-set '/a/1.jpg' --mode 0070 -b");
-  assertEquals(buildShareCommand('/a/1.jpg', withGrantLevel(stored, grantKey(primary), 'view')), "share-set '/a/1.jpg' --mode 0050 -b");
-  assertEquals(buildShareCommand('/a', stored, { noRecursive: true }), "share-set '/a' --mode 0070 -b --no-recursive");
+  assertEquals(buildShareCommand('/a/1.jpg', stored), "access-set '/a/1.jpg' --mode 0070 -b");
+  assertEquals(buildShareCommand('/a/1.jpg', withGrantLevel(stored, grantKey(primary), 'view')), "access-set '/a/1.jpg' --mode 0050 -b");
+  assertEquals(buildShareCommand('/a', stored, { noRecursive: true }), "access-set '/a' --mode 0070 -b --no-recursive");
   // Someone else given it, or an ordinary group, is no longer private media.
-  const anna: ShareGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
+  const anna: AccessGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
   assertEquals(draftPrivateGroup(withGrant(stored, anna), { groups: [hidden], links: [] }), undefined);
   assertEquals(draftPrivateGroup(stored, { groups: [{ ...hidden, private: undefined }], links: [] }), undefined);
   // Its group stays at Can edit, through which alone its members change it; the owner's bits back free it.
@@ -243,5 +273,5 @@ Deno.test("the dialog names a private node's group, keeps its owner without bits
   assertEquals(lockedPrivateGrant(privateDraft(stored), [hidden]), undefined);
   assertEquals(lockedPrivateGrant(stored, [{ ...hidden, private: undefined }]), undefined);
   // The owner alone: the owner has their bits back, rather than nobody seeing it at all.
-  assertEquals(buildShareCommand('/a/1.jpg', privateDraft(stored)), "share-set '/a/1.jpg' --mode 0700 -b");
+  assertEquals(buildShareCommand('/a/1.jpg', privateDraft(stored)), "access-set '/a/1.jpg' --mode 0700 -b");
 });

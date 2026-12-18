@@ -4,7 +4,7 @@
  */
 
 import type { GroupId, UserId } from './ids.ts';
-import type { HeldShareLink } from './share.ts';
+import type { HeldShareLink } from './access.ts';
 
 /** `user-list`: one account. */
 export type UserEntry = {
@@ -160,11 +160,17 @@ export type UserInactive = { username: string; inactive: boolean; homeRemoved?: 
  */
 export type PrivateGroupUse = { groupname: string; gid: GroupId; title?: string; on: boolean };
 
+/** A group a sign-in shows things as (`Access.showAs`): what it reads is only what the group may read too. */
+export type ShownAsGroup = { groupname: string; gid: GroupId; title?: string };
+
+/** `show-as --session`: the group the sign-in now shows things as, or null when it shows everything again (`--off`). */
+export type SignInShownAs = { showAs: ShownAsGroup | null };
+
 /** `user-elevate`: whether the sign-in is now an administrator's. */
 export type UserElevated = { elevated: boolean };
 
 /**
- * What a change to the session's sign-in (`--session` to `login`, `logout`, `user-elevate` and `group-use`) adds:
+ * What a change to the session's sign-in (`--session` to `login`, `logout`, `user-elevate`, `group-use` and `show-as`) adds:
  * the one-time token `POST /__session` exchanges for the cookie of the session's new secret.
  */
 export type SessionHandover = { handover?: string };
@@ -316,6 +322,11 @@ export type Whoami = {
   elevated: boolean;
   /** Whether the account may elevate the sign-in (`user-elevate`), being in the `sudo` group; elevated or not. */
   mayElevate: boolean;
+  /**
+   * The group the sign-in shows things as (`show-as --session`): it reads only what that group may
+   * read too, and writes nothing but a device's controls. Absent when it shows all the account may see.
+   */
+  showAs?: ShownAsGroup;
   /** Whether the administrator opens the archive to the guest (`CFG_GUEST_BROWSING`); given to every caller. */
   guestBrowsing?: boolean;
   /** The address people outside reach EiN at (`CFG_PUBLIC_URL`), where links handed to others are made; absent when not set. */

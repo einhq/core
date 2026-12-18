@@ -55,12 +55,12 @@ export type MediaGridProps = {
   selection?: MediaSelection;
   /**
    * A badge for a tile, e.g. a relevance score: the tile lays it out in its lower-left marks row,
-   * after the heart and the lock, so it is not positioned itself. `mrx-tile-badge` styles it.
+   * after the heart and the marks, so it is not positioned itself. `mrx-tile-badge` styles it.
    */
   renderOverlay?: (item: MediaItem) => ReactNode;
   /**
-   * Lock the tiles of media that keeps its own sharing (`MediaItem.pinned`): for a reader who may
-   * change the sharing of the album it is in, whose changes do not reach those.
+   * Mark the tiles of media that has its own access (`MediaItem.pinned`): for a reader who may
+   * change the access of the album it is in, whose changes do not reach those.
    */
   markPinned?: boolean;
   /** Placeholder tiles while `items` is still loading. */

@@ -1,13 +1,13 @@
 /**
- * The sharing dialog's vocabulary: access levels read from and written to mode bits, the edits the
+ * The access dialog's vocabulary: access levels read from and written to mode bits, the edits the
  * dialog makes to a draft, and the commands a draft becomes. The server is the authority —
- * `share-info` reports what it read and `share-set` decides what is written; this only has to be
+ * `access-info` reports what it read and `access-set` decides what is written; this only has to be
  * right enough to draw the dialog and build the command it sends.
  */
 
 import { shq as quote } from './shquote.ts';
-import type { NodeOwnership, ShareGrant, ShareInfo, ShareLevel } from '@ein/api';
-export type { ShareGrant, ShareLevel } from '@ein/api';
+import type { AccessGrant, AccessInfo, GrantLevel, NodeOwnership } from '@ein/api';
+export type { AccessGrant, GrantLevel } from '@ein/api';
 
 const READ = 4;
 const WRITE = 2;
@@ -25,18 +25,18 @@ const LINK_UID_BASE = 0x40000000;
 const isLinkEntry = (entry: { uid?: number }): boolean => entry.uid !== undefined && entry.uid >= LINK_UID_BASE;
 
 /** Whether a grant is the one to visitors, which the dialog shows as its own row. */
-const isVisitorsGrant = (grant: Pick<ShareGrant, 'kind' | 'id'>): boolean => grant.kind === 'group' && grant.id === GUEST_GID;
+const isVisitorsGrant = (grant: Pick<AccessGrant, 'kind' | 'id'>): boolean => grant.kind === 'group' && grant.id === GUEST_GID;
 
 /** Bit shifts for the group and everyone classes of the mode. */
 const GROUP = 3;
 const OTHER = 0;
 
-/** The `rwx` string `share-set` takes for an ACL entry. */
-const levelToPerms = (level: ShareLevel): string => (level === 'edit' ? 'rwx' : level === 'view' ? 'rx' : '');
+/** The `rwx` string `access-set` takes for an ACL entry. */
+const levelToPerms = (level: GrantLevel): string => (level === 'edit' ? 'rwx' : level === 'view' ? 'rx' : '');
 
-const levelFromBits = (bits: number): ShareLevel => (bits & WRITE ? 'edit' : bits & READ ? 'view' : 'none');
+const levelFromBits = (bits: number): GrantLevel => (bits & WRITE ? 'edit' : bits & READ ? 'view' : 'none');
 
-const bitsFromLevel = (level: ShareLevel): number => {
+const bitsFromLevel = (level: GrantLevel): number => {
   // Execute rides along with read: a directory granted read alone cannot be
   // traversed, so the grant would do nothing.
   if (level === 'edit') return READ | WRITE | EXEC;
@@ -44,21 +44,21 @@ const bitsFromLevel = (level: ShareLevel): number => {
   return 0;
 };
 
-export const levelAt = (mode: number, shift: number): ShareLevel => levelFromBits((mode >> shift) & 7);
+export const levelAt = (mode: number, shift: number): GrantLevel => levelFromBits((mode >> shift) & 7);
 
 /** Replace one class's bits, leaving the other two alone. */
-export const withLevelAt = (mode: number, shift: number, level: ShareLevel): number => (mode & ~(7 << shift)) | (bitsFromLevel(level) << shift);
+export const withLevelAt = (mode: number, shift: number, level: GrantLevel): number => (mode & ~(7 << shift)) | (bitsFromLevel(level) << shift);
 
-export const groupLevel = (mode: number): ShareLevel => levelAt(mode, GROUP);
-export const everyoneLevel = (mode: number): ShareLevel => levelAt(mode, OTHER);
+export const groupLevel = (mode: number): GrantLevel => levelAt(mode, GROUP);
+export const everyoneLevel = (mode: number): GrantLevel => levelAt(mode, OTHER);
 
-export const withGroupLevel = (mode: number, level: ShareLevel): number => withLevelAt(mode, GROUP, level);
-export const withEveryoneLevel = (mode: number, level: ShareLevel): number => withLevelAt(mode, OTHER, level);
+export const withGroupLevel = (mode: number, level: GrantLevel): number => withLevelAt(mode, GROUP, level);
+export const withEveryoneLevel = (mode: number, level: GrantLevel): number => withLevelAt(mode, OTHER, level);
 
 /** What the dialog holds while it is open, before Save turns it into a command. */
 export type ShareDraft = {
   mode: number;
-  grants: ShareGrant[];
+  grants: AccessGrant[];
   /** Give the node the configured default owner and group, which the Default preset sets when they differ from its own. */
   defaultOwner?: boolean;
 };
@@ -67,13 +67,13 @@ export type ShareDraft = {
  * A grant's identity in a draft: whom it names and where it is written. The node's own group is in
  * the mode bits and every other grant in the access list, and the same group can be in both.
  */
-export const grantKey = (grant: Pick<ShareGrant, 'kind' | 'source' | 'id'>): string => `${grant.kind}:${grant.source}:${grant.id}`;
+export const grantKey = (grant: Pick<AccessGrant, 'kind' | 'source' | 'id'>): string => `${grant.kind}:${grant.source}:${grant.id}`;
 
 /** The grants that give a person or group anything, as the dialog lists them; visitors have a row of their own. */
-export const listedGrants = (draft: ShareDraft): ShareGrant[] => draft.grants.filter((grant) => grant.level !== 'none' && !isVisitorsGrant(grant));
+export const listedGrants = (draft: ShareDraft): AccessGrant[] => draft.grants.filter((grant) => grant.level !== 'none' && !isVisitorsGrant(grant));
 
 /** Change one grant's level. */
-export const withGrantLevel = (draft: ShareDraft, key: string, level: ShareLevel): ShareDraft => ({
+export const withGrantLevel = (draft: ShareDraft, key: string, level: GrantLevel): ShareDraft => ({
   ...draft,
   grants: draft.grants.map((grant) => (grantKey(grant) === key ? { ...grant, level } : grant)),
 });
@@ -91,11 +91,11 @@ export const withoutGrant = (draft: ShareDraft, key: string): ShareDraft => ({
  * Give someone access: the node's own group through its bits, when that is the group added, and
  * anyone else through an access-list entry, replacing one they have.
  */
-export const withGrant = (draft: ShareDraft, grant: Omit<ShareGrant, 'source'>): ShareDraft => {
+export const withGrant = (draft: ShareDraft, grant: Omit<AccessGrant, 'source'>): ShareDraft => {
   const primary = draft.grants.find((each) => each.source === 'primary');
   if (grant.kind === 'group' && primary?.id === grant.id) return withGrantLevel(draft, grantKey(primary), grant.level);
 
-  const entry: ShareGrant = { ...grant, source: 'acl' };
+  const entry: AccessGrant = { ...grant, source: 'acl' };
   const key = grantKey(entry);
   return draft.grants.some((each) => grantKey(each) === key)
     ? { ...draft, grants: draft.grants.map((each) => (grantKey(each) === key ? entry : each)) }
@@ -108,12 +108,12 @@ const ADMIN_UID = 0;
 /**
  * Who edits through a group's grant beyond what it says: the group's admins, where it lets the
  * group view and the administrator does not own the node (`ownerUid`, unknown for several nodes).
- * Their names from `groups` as `share-info` lists them, or, where it lists none, how many the stored
+ * Their names from `groups` as `access-info` lists them, or, where it lists none, how many the stored
  * grant counts; undefined when nobody does.
  */
 export const adminsWhoEdit = (
-  grant: Pick<ShareGrant, 'kind' | 'id' | 'level' | 'admins'>,
-  groups: Pick<ShareInfo, 'groups'>['groups'],
+  grant: Pick<AccessGrant, 'kind' | 'id' | 'level' | 'admins'>,
+  groups: Pick<AccessInfo, 'groups'>['groups'],
   ownerUid?: number,
 ): { names: string[] } | { count: number } | undefined => {
   if (grant.kind !== 'group' || grant.level !== 'view' || ownerUid === ADMIN_UID) return undefined;
@@ -134,16 +134,16 @@ export const adminsEditText = (admins: { names: string[] } | { count: number }):
   return `${names.length === 1 ? 'Its admin' : 'Its admins'} ${list} can edit`;
 };
 
-const LEVEL_ORDER: ShareLevel[] = ['none', 'view', 'edit'];
+const LEVEL_ORDER: GrantLevel[] = ['none', 'view', 'edit'];
 
-const higher = (a: ShareLevel, b: ShareLevel): ShareLevel => (LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b);
+const higher = (a: GrantLevel, b: GrantLevel): GrantLevel => (LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b);
 
 /**
  * The draft a dialog opens on: what is stored, with whatever the other bits give shown as the
  * Users group's grant. The other bits are the system's, and on content they reach the accounts,
  * which the Users group does too; a save writes it there and leaves the other bits empty.
  */
-export const openingDraft = (info: Pick<ShareInfo, 'mode' | 'grants' | 'groups'>): ShareDraft => {
+export const openingDraft = (info: Pick<AccessInfo, 'mode' | 'grants' | 'groups'>): ShareDraft => {
   const stored = { mode: info.mode, grants: info.grants };
   const others = everyoneLevel(info.mode);
   if (others === 'none') return stored;
@@ -174,7 +174,7 @@ export const withVisitors = (draft: ShareDraft, sees: boolean, groupname = 'gues
   return { ...draft, grants: [...others, { kind: 'group', id: GUEST_GID, name: groupname, role: 'guests', level: 'view', source: 'acl' }] };
 };
 
-/** `0750` — what `share-set --mode` takes. */
+/** `0750` — what `access-set --mode` takes. */
 const octal = (mode: number): string => (mode & 0o7777).toString(8).padStart(4, '0');
 
 /** The owner's bits of a mode. */
@@ -205,11 +205,11 @@ export const isPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'gid'>, p
   (ownership.mode & OWNER_BITS) === 0 && groupLevel(ownership.mode) !== 'none' && privateGids.includes(ownership.gid);
 
 /**
- * The private group a draft keeps a node private in, as `share-info` lists it: the node's own group
+ * The private group a draft keeps a node private in, as `access-info` lists it: the node's own group
  * when it is a private one, its owner has no bits and nobody else is given it, visitors and links
  * included. Undefined when the draft shares it otherwise.
  */
-export const draftPrivateGroup = (draft: ShareDraft, info: Pick<ShareInfo, 'groups' | 'links'>): ShareInfo['groups'][number] | undefined => {
+export const draftPrivateGroup = (draft: ShareDraft, info: Pick<AccessInfo, 'groups' | 'links'>): AccessInfo['groups'][number] | undefined => {
   const primary = draft.grants.find((grant) => grant.source === 'primary');
   if (!primary || primary.level === 'none' || info.links.length > 0 || visitorsSee(draft)) return undefined;
   if (listedGrants(draft).length !== 1) return undefined;
@@ -223,28 +223,39 @@ export const draftPrivateGroup = (draft: ShareDraft, info: Pick<ShareInfo, 'grou
  * through it, so lowering or removing it would leave nobody but the administrator able to make it
  * not private again.
  */
-export const lockedPrivateGrant = (draft: ShareDraft, groups: Pick<ShareInfo, 'groups'>['groups']): string | undefined => {
+export const lockedPrivateGrant = (draft: ShareDraft, groups: Pick<AccessInfo, 'groups'>['groups']): string | undefined => {
   const primary = draft.grants.find((grant) => grant.source === 'primary');
   if (!primary || (draft.mode & OWNER_BITS) !== 0) return undefined;
   return groups.some((group) => group.gid === primary.id && group.private) ? grantKey(primary) : undefined;
 };
 
-/** `share-set`'s flags that make nodes private media in the private group `groupname`; `--no-recursive` for a folder or album, whose content it hides with it. */
+/** `access-set`'s flags that make nodes private media in the private group `groupname`; `--no-recursive` for a folder or album, whose content it hides with it. */
 export const buildMakePrivateCommand = (paths: readonly string[], groupname: string, { recursive = true }: { recursive?: boolean } = {}): string =>
-  ['share-set', ...paths.map(quote), '--group', quote(groupname), '--mode', octal(PRIVATE_MEDIA_MODE), '-b', '--drop-links', '--pin', ...(recursive ? [] : ['--no-recursive'])]
+  [
+    'access-set',
+    ...paths.map(quote),
+    '--group',
+    quote(groupname),
+    '--mode',
+    octal(PRIVATE_MEDIA_MODE),
+    '-b',
+    '--drop-links',
+    '--pin',
+    ...(recursive ? [] : ['--no-recursive']),
+  ]
     .join(
       ' ',
     );
 
 /**
- * The configured default sharing (`CFG_DEFAULT_SHARE_*`), as `share-info` resolves it for the node:
+ * The configured default sharing (`CFG_DEFAULT_ACCESS_*`), as `access-info` resolves it for the node:
  * its bits and group, with no other grants, and its owner and group given to the node where they
  * are not already the node's.
  */
-export const defaultDraft = (info: Pick<ShareInfo, 'default' | 'owner' | 'group' | 'groups'>): ShareDraft => {
+export const defaultDraft = (info: Pick<AccessInfo, 'default' | 'owner' | 'group' | 'groups'>): ShareDraft => {
   const { mode, uid, gid, groupName } = info.default;
   const group = info.groups.find((each) => each.gid === gid);
-  const primary: ShareGrant = {
+  const primary: AccessGrant = {
     kind: 'group',
     id: gid,
     name: group?.groupname ?? groupName ?? String(gid),
@@ -260,16 +271,16 @@ export const defaultDraft = (info: Pick<ShareInfo, 'default' | 'owner' | 'group'
 
 /** What a draft is saved with besides itself. */
 export type ShareSaveOptions = {
-  /** Hold the nodes against changes made further up: they keep their own sharing. */
+  /** Hold the nodes against changes made further up: they have their own access. */
   pin?: boolean;
   /** Take the share links' entries off too, so no link opens them. */
   dropLinks?: boolean;
-  /** Change the nodes alone, not what is below them: a private album's content keeps its own sharing. */
+  /** Change the nodes alone, not what is below them: a private album's content has its own access. */
   noRecursive?: boolean;
 };
 
 /**
- * The single `share-set` a saved draft becomes.
+ * The single `access-set` a saved draft becomes.
  *
  * One command, not one per changed row: each recursive pass walks the whole
  * subtree, so a three-row change on a large album would otherwise cost four
@@ -285,7 +296,7 @@ export const buildShareCommand = (paths: string | readonly string[], draft: Shar
   const primary = draft.grants.find((grant) => grant.source === 'primary');
   const mode = withGroupLevel(draft.mode, primary?.level ?? 'none');
 
-  const parts = ['share-set', ...(typeof paths === 'string' ? [paths] : paths).map(quote), '--mode', octal(mode), '-b'];
+  const parts = ['access-set', ...(typeof paths === 'string' ? [paths] : paths).map(quote), '--mode', octal(mode), '-b'];
   if (draft.defaultOwner) parts.push('--default-owner');
   if (opts.dropLinks) parts.push('--drop-links');
   if (opts.pin) parts.push('--pin');
@@ -301,18 +312,18 @@ export const buildShareCommand = (paths: string | readonly string[], draft: Shar
 
 /** Share nodes as `reference` is — its group, bits and access list, its links among them — and let changes from above reach them again. */
 export const buildReferenceCommand = (paths: readonly string[], reference: string): string =>
-  ['share-set', ...paths.map(quote), '--reference', quote(reference), '--unpin'].join(' ');
+  ['access-set', ...paths.map(quote), '--reference', quote(reference), '--unpin'].join(' ');
 
 /**
- * Give a folder or an album the configured default sharing (`ShareInfo.default`) — its group
+ * Give a folder or an album the configured default sharing (`AccessInfo.default`) — its group
  * `groupname` and its `mode`, with no other grants — alone, not what is below it, and let changes
  * from above reach it again: what making it not private gives it, its owner kept.
  */
 export const buildDefaultSharingCommand = (path: string, groupname: string, mode: number): string =>
-  ['share-set', quote(path), '--group', quote(groupname), '--mode', octal(mode), '-b', '--unpin', '--no-recursive'].join(' ');
+  ['access-set', quote(path), '--group', quote(groupname), '--mode', octal(mode), '-b', '--unpin', '--no-recursive'].join(' ');
 
-/** Share every node below `reference` that keeps its own sharing as `reference` is, and let its changes reach them again. */
-export const buildFollowAllCommand = (reference: string): string => ['share-set', quote(reference), '--pinned-below', '--reference', quote(reference), '--unpin'].join(' ');
+/** Share every node below `reference` that has its own access as `reference` is, and let its changes reach them again. */
+export const buildFollowAllCommand = (reference: string): string => ['access-set', quote(reference), '--pinned-below', '--reference', quote(reference), '--unpin'].join(' ');
 
 /**
  * How visible a node is, in the one word a header says it in: `public` when a link opens it or
@@ -350,6 +361,51 @@ export const ownershipVisibility = (ownership: NodeOwnership, guestBrowsing: boo
     users: everyoneLevel(ownership.mode) !== 'none' || (groupReads && ownership.gid === USERS_GID) || reads.some((entry) => entry.gid === USERS_GID),
     anyone: groupReads || reads.length > 0,
   }, guestBrowsing);
+};
+
+/** Who a node is shared with beyond the default: groups and people, each with what they may do. */
+export type Audience = {
+  groups: { gid: number; level: GrantLevel }[];
+  people: { uid: number; level: GrantLevel }[];
+};
+
+/**
+ * The groups and people a node is shared with, as a header names them: the access list's groups and
+ * people, and the node's own group when it is not its owner's primary group, which is where
+ * everything the owner makes starts. The Users and visitors groups and share links are not named
+ * here (see `ownershipVisibility`). `primaryGidOf` is the owner's primary group, when it is known.
+ */
+export const ownershipAudience = (ownership: NodeOwnership, primaryGidOf: (uid: number) => number | undefined): Audience => {
+  const groups: Audience['groups'] = [];
+  const people: Audience['people'] = [];
+  const named = (gid: number) => gid !== USERS_GID && gid !== GUEST_GID;
+
+  const groupBits = groupLevel(ownership.mode);
+  if (groupBits !== 'none' && named(ownership.gid) && ownership.gid !== primaryGidOf(ownership.uid)) groups.push({ gid: ownership.gid, level: groupBits });
+
+  for (const entry of ownership.acl ?? []) {
+    const level = levelFromBits(entry.mode);
+    if (level === 'none' || isLinkEntry(entry)) continue;
+    if (entry.gid !== undefined) {
+      if (named(entry.gid) && !groups.some((group) => group.gid === entry.gid)) groups.push({ gid: entry.gid, level });
+    } else if (entry.uid !== undefined && entry.uid !== ownership.uid) {
+      people.push({ uid: entry.uid, level });
+    }
+  }
+  return { groups, people };
+};
+
+/** `3 other groups`: what a viewer is told of groups it may not name (the server names a group only to its members). */
+export const otherGroups = (count: number): string => `${count} other ${count === 1 ? 'group' : 'groups'}`;
+
+/**
+ * An audience in a chip's few words: the first `shown` of `names`, then how many more, the `hidden`
+ * groups the viewer cannot name among them; with no name to give, only the hidden groups' count.
+ */
+export const audienceWords = (names: string[], hidden: number, shown: number): string => {
+  if (names.length === 0) return hidden > 0 ? otherGroups(hidden) : '';
+  const rest = names.length - Math.min(shown, names.length) + hidden;
+  return names.slice(0, shown).join(', ') + (rest > 0 ? ` +${rest}` : '');
 };
 
 /** A draft's visibility, as it would be saved, with the links the node has. */

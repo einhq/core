@@ -262,6 +262,7 @@ class RetainedInteractiveTerminal {
       ...config,
       origin: 'terminal',
       onPwdChange: (path) => this.handlePwd(path),
+      onHandover: (token) => this.handleHandover(token),
     });
   }
 
@@ -428,6 +429,20 @@ class RetainedInteractiveTerminal {
       const attachment = this.attachment;
       if (attachment?.ready && attachment.peer.readyState === WebSocket.OPEN) {
         attachment.peer.send(JSON.stringify({ type: 'pwd', path }));
+      }
+    });
+  }
+
+  /**
+   * Send the page the token that hands it the session's new secret (`ShellConfig.onHandover`), in
+   * turn with the output before it. A page that is away gets nothing: its cookie no longer opens the
+   * session, so it cannot come back to this terminal.
+   */
+  private handleHandover(token: string): void {
+    this.enqueue(() => {
+      const attachment = this.attachment;
+      if (attachment?.ready && attachment.peer.readyState === WebSocket.OPEN) {
+        attachment.peer.send(JSON.stringify({ type: 'handover', handover: token }));
       }
     });
   }

@@ -1,7 +1,9 @@
 import { basename, dirname, join } from '@std/path';
 import { isAdmin, isPinned } from '../../../../../lib/access/mod.ts';
 import type { Access } from '../../../../../lib/access/mod.ts';
-import type { ModeACL } from '../../../../../lib/mode/mod.ts';
+import { matchLinkAccess } from '../../../../../lib/access/private-links.ts';
+import { isPrivateMediaMode, type ModeACL } from '../../../../../lib/mode/mod.ts';
+import { isPathWithin } from '../../../../../vfs/audit.ts';
 import { assertAccess, MODE_OWNER_BITS } from '../../../../../vfs/mod.ts';
 import type { Node, NodeAttrsUpdate, NodeEntry, NodeId, NodePath, NodePropsUpdate, NodeResolveOptions, NodeVFS } from '../../../../../vfs/mod.ts';
 
@@ -54,7 +56,7 @@ type SubtreeOptions = {
   rootResolve?: NodeResolveOptions;
   /**
    * The authority the writes are made with, when it is more than `access` has
-   * (`share-set --default-owner`). Every node written is still one `access` may write.
+   * (`access-set --default-owner`). Every node written is still one `access` may write.
    */
   writer?: Access;
 };
@@ -100,7 +102,8 @@ const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?:
  * - **It stops at a pinned node.** Neither the node nor anything below it is
  *   written, which is what lets one photo stay private inside a shared album.
  *   The root is exempt: a pin defends against a change from above, not against
- *   being the subject of one.
+ *   being the subject of one. A softlink hidden with the private media it leads
+ *   to is passed over the same way.
  *
  * The writes go through `updateMany`, which takes them a batch of locks and one
  * transaction at a time — never one transaction for the subtree.
@@ -109,6 +112,10 @@ const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?:
  * way `chmod -R` does over files someone else owns. A failure on the **root**
  * throws instead — there is nothing useful left to do, and the caller reports
  * it as the command failing.
+ *
+ * A node that was private media or is now has the softlinks to it, and to
+ * what is inside it, given its access afterwards (`matchLinkAccess`), so a
+ * link does not name private media to whoever lists the folder it sits in.
  */
 export const applySubtree = async (
   vfs: NodeVFS,
@@ -219,7 +226,9 @@ export const applySubtrees = async (
             continue;
           }
 
-          if (isPinned(child.node)) {
+          // A link hidden with the private media it leads to keeps that access, as a pinned node
+          // keeps its own: given the folder's, it would name the media to everyone again.
+          if (isPinned(child.node) || (child.node.props.softlink && isPrivateMediaMode(child.node.props.mode))) {
             results[dir.root].pinned++;
             continue;
           }
@@ -291,12 +300,22 @@ export const applySubtrees = async (
     return [...batches.values()];
   };
 
+  // The nodes written that were private media before or are now, by every path the walk knows
+  // them by: the links to them, and to what is inside them, are given their access afterwards.
+  const privateTouched = new Set<NodePath>();
+  const touch = (paths: NodePath[], before: number | undefined, after: number | undefined) => {
+    if ((before !== undefined && isPrivateMediaMode(before)) || (after !== undefined && isPrivateMediaMode(after))) {
+      for (const path of paths) if (path) privateTouched.add(path);
+    }
+  };
+
   for (const batch of batchesOf(targets.filter((target) => written.has(target.root)), (target) => target, true)) {
     const settled = await vfs.updateMany(writer, batch.items.map((target) => target.entry), { props: batch.props, guard, signal });
 
     settled.forEach((outcome, i) => {
       const target = batch.items[i];
       if (outcome.status === 'fulfilled') {
+        touch([target.path, target.entry.absPath], target.mode, outcome.value.props.mode);
         results[target.root].updated++;
       } else if (!(signal?.aborted && outcome.reason === signal.reason)) {
         // A node someone else owns stops here, not the whole walk.
@@ -306,22 +325,30 @@ export const applySubtrees = async (
   }
 
   // **Roots last**, once everything below them has its access: what a root says
-  // — and `share-info` reads it — is never ahead of its subtree, and a walk cut
+  // — and `access-info` reads it — is never ahead of its subtree, and a walk cut
   // short leaves it as it was, ready to be run again.
   if (!signal?.aborted) {
     for (const batch of batchesOf(writable, (root) => root.node.props, false)) {
       const settled = await vfs.updateMany(writer, batch.items.map((root) => root.entry), { props: batch.props, attrs: change.rootAttrs, guard });
       settled.forEach((outcome, i) => {
-        const { index } = batch.items[i];
+        const { index, entry, node } = batch.items[i];
         if (outcome.status === 'rejected') {
           outcomes[index] = outcome;
           written.delete(index);
         } else {
+          touch([rootPaths[index], entry.absPath], node.props.mode, outcome.value.props.mode);
           results[index].updated++;
         }
       });
     }
   }
+
+  // A path below one already asked for is found with it; sorted, it follows that one.
+  const outermost: NodePath[] = [];
+  for (const path of [...privateTouched].sort()) {
+    if (!outermost.length || !isPathWithin(path, outermost[outermost.length - 1])) outermost.push(path);
+  }
+  await matchLinkAccess(vfs, outermost);
 
   for (const index of written) outcomes[index] = { status: 'fulfilled', value: results[index] };
   return outcomes;

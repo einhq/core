@@ -33,12 +33,14 @@ import {
   uiNav,
   underBase,
 } from '@ein/ui/signals';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginUrlFor } from '../../lib/login-return.ts';
 import { HeaderSearch } from './HeaderSearch.tsx';
 import { ElevateDialog } from './ElevateDialog.tsx';
 import { PrivateGroupDialog } from './PrivateGroupDialog.tsx';
+import { groupName, ShowAsDialog, StopShowingAsDialog } from './ShowAsDialog.tsx';
+import { loadShowAsGroups, showAsGroups } from '../../signals/show-on.ts';
 import { privateGroupName } from '../../signals/private-media.ts';
 import { reloadWithoutPrivate } from '../../signals/sign-in-channel.ts';
 import type { PrivateGroupUse } from '@ein/api';
@@ -332,6 +334,17 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
       .then(reloadWithoutPrivate)
       .catch((error) => console.error(`hiding ${group.groupname} failed`, error));
 
+  // The sign-in may show things as one of the account's groups (`show-as --session`), for a slideshow
+  // on this screen with others looking on: the header says so while it lasts, and stopping it asks
+  // for the password. Either way the page loads again.
+  const shownAs = currentUser.value?.showAs;
+  const shownAsGroups = showAsGroups.value ?? [];
+  const [showAsOpen, setShowAsOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  useEffect(() => {
+    if (signedIn && !shownAs) void loadShowAsGroups();
+  }, [signedIn, shownAs]);
+
   return (
     <Group h='100%' px={phone ? 'sm' : 'md'} gap={phone ? 'xs' : 'md'} justify='space-between' wrap='nowrap'>
       {/* Left: Logo, sized to the sidebar so the search box lands on the content edge */}
@@ -384,6 +397,21 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
         <UploadIndicator />
 
         <NearbyIndicator phone={phone} />
+
+        {shownAs && (
+          <Tooltip label={`Only what ${groupName(shownAs)} may see shows. Stop with your password.`}>
+            <Button
+              variant='filled'
+              color='teal'
+              size={phone ? 'compact-md' : 'compact-sm'}
+              leftSection={<IconEye size={phone ? 18 : 16} />}
+              onClick={() => setStopOpen(true)}
+              data-show-as-band
+            >
+              {phone ? groupName(shownAs) : `Showing as ${groupName(shownAs)}`}
+            </Button>
+          </Tooltip>
+        )}
 
         {!confined && <TopbarZone spot={{ kind: 'topbar' }} entries={actions} room={phone ? PHONE_TOPBAR_ROOM : TOPBAR_ROOM} phone={phone} busy={busy} run={run} />}
 
@@ -515,7 +543,18 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
                     About EiN
                   </Menu.Item>
                   <Menu.Divider />
-                  {privateGroups.value.map((group) =>
+                  {shownAs
+                    ? (
+                      <Menu.Item leftSection={<IconEye size={14} />} onClick={() => setStopOpen(true)}>
+                        Stop showing as {groupName(shownAs)}…
+                      </Menu.Item>
+                    )
+                    : shownAsGroups.length > 0 && (
+                      <Menu.Item leftSection={<IconEye size={14} />} onClick={() => setShowAsOpen(true)}>
+                        {shownAsGroups.length === 1 ? `Show as ${groupName(shownAsGroups[0])}…` : 'Show as a group…'}
+                      </Menu.Item>
+                    )}
+                  {!shownAs && privateGroups.value.map((group) =>
                     group.on
                       ? (
                         <Menu.Item key={group.groupname} leftSection={<IconEyeOff size={14} />} onClick={() => hide(group)}>
@@ -557,6 +596,8 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
         )}
         {signedIn && <ElevateDialog opened={elevateOpen} onClose={() => setElevateOpen(false)} />}
         {signedIn && <PrivateGroupDialog group={showing} onClose={() => setShowing(null)} />}
+        {signedIn && !shownAs && <ShowAsDialog groups={shownAsGroups} opened={showAsOpen} onClose={() => setShowAsOpen(false)} />}
+        {shownAs && <StopShowingAsDialog group={shownAs} opened={stopOpen} onClose={() => setStopOpen(false)} />}
       </Group>
     </Group>
   );

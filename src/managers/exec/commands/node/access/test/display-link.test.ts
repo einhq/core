@@ -9,7 +9,7 @@
 
 import { assert, assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../../../../lib/access/mod.ts';
-import type { ShareInfo, ShareLink, ShareLinkCreated, UserEntry, Whoami } from '../../../../../../lib/api/mod.ts';
+import type { AccessInfo, ShareLink, ShareLinkCreated, UserEntry, Whoami } from '../../../../../../lib/api/mod.ts';
 import { LINKS_PATH, SESSIONS_PATH } from '../../../../../../lib/paths.ts';
 import { createTestContext, testCommands } from '../../../../../../testing/mod.ts';
 import type { SessionAttrs } from '../../../../../../vfs/types/session.ts';
@@ -34,7 +34,7 @@ Deno.test({
   try {
     await t.step('setup: a board only the administrator reads, a household, and the accounts', async () => {
       await cmd.shouldSucceed('mkdir -p /archive/boards && echo "the board" > /archive/boards/kitchen.yaml');
-      await cmd.shouldSucceed('share-set /archive/boards/kitchen.yaml --mode 0700 -b');
+      await cmd.shouldSucceed('access-set /archive/boards/kitchen.yaml --mode 0700 -b');
       await cmd.shouldSucceed('chmod 0771 /archive/boards');
       await cmd.shouldSucceed('group-create household --gid 7300');
       // The household's home, as a group's is: its members', closed to everyone else.
@@ -67,7 +67,7 @@ Deno.test({
       await cmd.shouldFailWith('share-link create /archive/boards/kitchen.yaml --as nobody', 'no such account');
 
       // The dialog offers the accounts a link may show things as.
-      const info = await admin.execJson<ShareInfo>('share-info /archive/boards/kitchen.yaml');
+      const info = await admin.execJson<AccessInfo>('access-info /archive/boards/kitchen.yaml');
       const offered = info.displayAccounts.map((account) => account.username);
       assert(offered.includes('display') && offered.includes('anna'), offered.join(','));
       assertEquals(offered.some((name) => ['admin', 'guest', 'sudoer'].includes(name)), false);
@@ -81,7 +81,7 @@ Deno.test({
         assertEquals([refused.success, refused.error?.includes('only an administrator')], [false, true]);
         const own = await anna.execJson<ShareLinkCreated>('share-link create /home/anna/board.yaml --as anna');
         assertEquals(own.link.as?.name !== undefined || own.link.as?.uid !== undefined, true);
-        const info = await anna.execJson<ShareInfo>('share-info /home/anna/board.yaml');
+        const info = await anna.execJson<AccessInfo>('access-info /home/anna/board.yaml');
         assertEquals(info.displayAccounts.map((account) => [account.username, account.you]), [['anna', true]]);
         await anna.execJson(`share-link remove ${own.link.id}`);
       } finally {
@@ -130,7 +130,7 @@ Deno.test({
       };
       const everyone = async () => (await admin.execJson<UserEntry[]>('user-list')).find((user) => user.username === 'display')?.everyone;
       const offered = async () =>
-        (await admin.execJson<ShareInfo>('share-info /archive/boards/kitchen.yaml')).displayAccounts.find((account) => account.username === 'display')?.everyone;
+        (await admin.execJson<AccessInfo>('access-info /archive/boards/kitchen.yaml')).displayAccounts.find((account) => account.username === 'display')?.everyone;
 
       assertEquals([await opened('cat /archive/boards/everyone.txt'), await everyone(), await offered()], [true, true, true]);
       await cmd.shouldSucceed('group-remove-member users display');

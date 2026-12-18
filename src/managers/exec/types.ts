@@ -153,8 +153,17 @@ export interface TtyIf extends ShellIf {
   /** Turn the private group on in this tty's sign-in and, with `session`, its session's (`group-use`). */
   privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined>;
 
-  /** Turn the private group off in this tty's sign-in and, with `session`, its session's (`group-use --off`). */
-  privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined>;
+  /**
+   * Turn the private group off in this tty's sign-in and, with `session`, its session's
+   * (`group-use --off`), killing what runs there with it on but the command `caller`.
+   */
+  privateGroupOff(groupname: string, session?: boolean, caller?: string): Promise<string | undefined>;
+
+  /** Make this tty's sign-in and, with `session`, its session's show things as the group (`show-as --session`). */
+  showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined>;
+
+  /** Make this tty's sign-in and, with `session`, its session's show everything again, with the account's password (`show-as --off`). */
+  stopShowingAs(password: string, session?: boolean): Promise<string | undefined>;
 
   /**
    * In cooked mode, control characters like Ctrl+C are intercepted; in raw mode, all bytes pass

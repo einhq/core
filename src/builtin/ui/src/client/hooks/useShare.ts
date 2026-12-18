@@ -4,8 +4,8 @@ import { buildFollowAllCommand, buildReferenceCommand, buildShareCommand } from 
 import { shq } from '../lib/shquote.ts';
 import { execCommand } from '../signals/shell-client.ts';
 import { findShareHolder } from '../signals/private-media.ts';
-import type { ShareInfo, ShareLinkCreated, ShareSetResult } from '@ein/api';
-export type { EffectiveEntry, ShareInfo, ShareSetResult } from '@ein/api';
+import type { AccessInfo, AccessSetResult, ShareLinkCreated } from '@ein/api';
+export type { AccessInfo, AccessSetResult, EffectiveEntry } from '@ein/api';
 
 /** When a link stops working: epoch ms, or null for never. */
 export type LinkExpiry = number | null;
@@ -14,7 +14,7 @@ export type LinkExpiry = number | null;
 const expiryFlag = (expiry: LinkExpiry | undefined): string => (expiry === undefined ? '' : expiry === null ? ' --never' : ` --expires ${expiry}`);
 
 type UseShareResult = {
-  info: ShareInfo | null;
+  info: AccessInfo | null;
   /**
    * Bumped when `info` is read afresh as a whole — on opening and after a save — and not when only
    * its links or exceptions are: a draft resets on the first and survives the second.
@@ -23,7 +23,7 @@ type UseShareResult = {
   loading: boolean;
   error: Error | null;
   /** Send a draft; resolves with the counts so the caller can report them. */
-  save: (draft: ShareDraft, opts?: ShareSaveOptions) => Promise<ShareSetResult>;
+  save: (draft: ShareDraft, opts?: ShareSaveOptions) => Promise<AccessSetResult>;
   /** Make a link; without an expiry it works for the server's default time. */
   /** `as`: the account a display link shows the node as (`share-link create --as`). */
   /** `opens`: the page the link opens and whether its sockets are joined (`--page`, `--sockets`). */
@@ -31,11 +31,11 @@ type UseShareResult = {
   setLinkExpiry: (id: string, expiry: LinkExpiry) => Promise<void>;
   removeLink: (id: string) => Promise<void>;
   /** Share nodes below this one as this one is, and let its changes reach them again. */
-  shareLikeThis: (paths: string[]) => Promise<ShareSetResult>;
-  /** Share every node below this one that keeps its own sharing as this one is, those not listed too. */
-  shareAllLikeThis: () => Promise<ShareSetResult>;
+  shareLikeThis: (paths: string[]) => Promise<AccessSetResult>;
+  /** Share every node below this one that has its own access as this one is, those not listed too. */
+  shareAllLikeThis: () => Promise<AccessSetResult>;
   /** Share this node as `reference` is, and let changes from above reach it again. */
-  shareLike: (reference: string) => Promise<ShareSetResult>;
+  shareLike: (reference: string) => Promise<AccessSetResult>;
 };
 
 /**
@@ -45,7 +45,7 @@ type UseShareResult = {
  * Share button on every album card should not cost a directory listing each.
  */
 export function useShare(path: string | undefined, enabled = true): UseShareResult {
-  const [info, setInfo] = useState<ShareInfo | null>(null);
+  const [info, setInfo] = useState<AccessInfo | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -56,7 +56,7 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
     try {
       setLoading(true);
       setError(null);
-      setInfo(await execCommand<ShareInfo>(`share-info ${shq(path)}`));
+      setInfo(await execCommand<AccessInfo>(`access-info ${shq(path)}`));
       setRevision((current) => current + 1);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(String(err)));
@@ -73,13 +73,13 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
   /** Read the links and the exceptions again, and nothing a draft is made from. */
   const refreshParts = useCallback(async () => {
     if (!path) return;
-    const fresh = await execCommand<ShareInfo>(`share-info ${shq(path)}`);
+    const fresh = await execCommand<AccessInfo>(`access-info ${shq(path)}`);
     setInfo((current) => current && { ...current, links: fresh.links, exceptions: fresh.exceptions, exceptionCount: fresh.exceptionCount });
   }, [path]);
 
   const save = useCallback(async (draft: ShareDraft, opts?: ShareSaveOptions) => {
     if (!path) throw new Error('no node to share');
-    const result = await execCommand<ShareSetResult>(buildShareCommand(path, draft, opts));
+    const result = await execCommand<AccessSetResult>(buildShareCommand(path, draft, opts));
     await fetchInfo();
     return result;
   }, [path, fetchInfo]);
@@ -104,21 +104,21 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
 
   const shareLikeThis = useCallback(async (paths: string[]) => {
     if (!path) throw new Error('no node to share');
-    const result = await execCommand<ShareSetResult>(buildReferenceCommand(paths, path));
+    const result = await execCommand<AccessSetResult>(buildReferenceCommand(paths, path));
     await refreshParts();
     return result;
   }, [path, refreshParts]);
 
   const shareAllLikeThis = useCallback(async () => {
     if (!path) throw new Error('no node to share');
-    const result = await execCommand<ShareSetResult>(buildFollowAllCommand(path));
+    const result = await execCommand<AccessSetResult>(buildFollowAllCommand(path));
     await refreshParts();
     return result;
   }, [path, refreshParts]);
 
   const shareLike = useCallback(async (reference: string) => {
     if (!path) throw new Error('no node to share');
-    const result = await execCommand<ShareSetResult>(buildReferenceCommand([path], reference));
+    const result = await execCommand<AccessSetResult>(buildReferenceCommand([path], reference));
     await fetchInfo();
     return result;
   }, [path, fetchInfo]);
@@ -127,11 +127,11 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
 }
 
 /**
- * What a node that keeps its own sharing keeps it apart from (`findShareHolder`). Null while
+ * What a node that has its own access keeps it apart from (`findShareHolder`). Null while
  * `enabled` is false or the read has not answered.
  */
-export function useShareHolder(path: string, enabled: boolean): ShareInfo | null {
-  const [holder, setHolder] = useState<ShareInfo | null>(null);
+export function useShareHolder(path: string, enabled: boolean): AccessInfo | null {
+  const [holder, setHolder] = useState<AccessInfo | null>(null);
 
   useEffect(() => {
     setHolder(null);

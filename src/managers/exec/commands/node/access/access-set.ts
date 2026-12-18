@@ -1,7 +1,7 @@
 import { resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { ACCESS_PINNED_ATTR, ADMIN_ACCESS, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
-import type { ShareSetResult } from '../../../../../lib/api/share.ts';
+import type { AccessSetResult } from '../../../../../lib/api/access.ts';
 import { chmodToMode, isPrivateMediaMode } from '../../../../../lib/mode/mod.ts';
 import { GROUPS_PATH } from '../../../../../lib/paths.ts';
 import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../../vfs/types/group.ts';
@@ -27,7 +27,7 @@ const MAX_FAILURES = 20;
  * Set nodes' access, and by default everything below each of them, in one walk per node.
  *
  * `chmod -r` plus an `acl -r` per grantee would walk the same subtree once for
- * each of them; a sharing dialog changing three rows on a folder of 300 photos
+ * each of them; an access dialog changing three rows on a folder of 300 photos
  * would pay four passes to express one intent. So this takes the whole desired
  * state — mode, the access list's edit, and the pin — and writes it in a single
  * descent.
@@ -37,7 +37,7 @@ const MAX_FAILURES = 20;
  * reference's list as it is.
  *
  * `--pinned-below` aims all of it at the nodes below each named one that hold their own access,
- * found by the pin's index, in place of the named node: `share-set <album> --pinned-below
+ * found by the pin's index, in place of the named node: `access-set <album> --pinned-below
  * --reference <album> --unpin` shares every exception in an album as the album is. Private media
  * (EIN-2040) is left out: sharing it so would show it to its owner and the album's readers, which
  * only naming it does.
@@ -46,7 +46,7 @@ const MAX_FAILURES = 20;
  * about the folder; stamping it onto every file inside would make the next
  * change from above a no-op, which is the opposite of what was asked.
  */
-export const shareSet = async (cmd: Command): CmdReturn => {
+export const accessSet = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
     boolean: ['b', 'L', 'pin', 'unpin', 'no-recursive', 'strict', 'default-owner', 'drop-links', 'pinned-below'],
     string: ['mode', 'owner', 'group', 'reference'],
@@ -58,12 +58,12 @@ export const shareSet = async (cmd: Command): CmdReturn => {
   const recursive = !flags['no-recursive'];
 
   if (flags.pin && flags.unpin) {
-    await cmd.writeError('share-set: --pin and --unpin are mutually exclusive\n');
+    await cmd.writeError('access-set: --pin and --unpin are mutually exclusive\n');
     return 1;
   }
 
   if (flags['default-owner'] && (flags.owner !== undefined || flags.group !== undefined)) {
-    await cmd.writeError('share-set: --default-owner cannot be combined with --owner or --group\n');
+    await cmd.writeError('access-set: --default-owner cannot be combined with --owner or --group\n');
     return 1;
   }
 
@@ -74,7 +74,7 @@ export const shareSet = async (cmd: Command): CmdReturn => {
     reference !== undefined &&
     (flags.mode !== undefined || flags.owner !== undefined || flags.group !== undefined || flags['default-owner'] || hasAclEdit(edit))
   ) {
-    await cmd.writeError('share-set: --reference cannot be combined with --mode, --owner, --group, --default-owner, -m, -x, -b or --drop-links\n');
+    await cmd.writeError('access-set: --reference cannot be combined with --mode, --owner, --group, --default-owner, -m, -x, -b or --drop-links\n');
     return 1;
   }
 
@@ -88,7 +88,7 @@ export const shareSet = async (cmd: Command): CmdReturn => {
   const changesAttrs = Object.keys(attrs).length > 0;
 
   if (!changesProps && !changesAttrs) {
-    await cmd.writeError('share-set: nothing to change (use --mode, --owner, --group, --default-owner, --reference, -m, -x, -b, --drop-links, --pin or --unpin)\n');
+    await cmd.writeError('access-set: nothing to change (use --mode, --owner, --group, --default-owner, --reference, -m, -x, -b, --drop-links, --pin or --unpin)\n');
     return 1;
   }
 
@@ -104,7 +104,7 @@ export const shareSet = async (cmd: Command): CmdReturn => {
     group = flags.group !== undefined ? await resolveGrantee(cmd, 'g', flags.group) : undefined;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await cmd.writeError(`share-set: ${message}\n`);
+    await cmd.writeError(`access-set: ${message}\n`);
     return 1;
   }
 
@@ -125,7 +125,7 @@ export const shareSet = async (cmd: Command): CmdReturn => {
   const interrupt = new AbortController();
   cmd.onInterrupt(() => interrupt.abort());
 
-  const total: ShareSetResult = { ok: true, updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [] };
+  const total: AccessSetResult = { ok: true, updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [] };
   const fail = (path: string, message: string) => {
     total.failed++;
     if (total.failures.length < MAX_FAILURES) total.failures.push({ path, message });
@@ -170,13 +170,13 @@ export const shareSet = async (cmd: Command): CmdReturn => {
         }
 
         // Owner and group ride along with the mode rather than being a separate
-        // recursive `chown`: the sharing dialog's "Default" changes the group and
+        // recursive `chown`: the access dialog's "Default" changes the group and
         // the bits together, and two descents would double the walk and leave a
         // window where a node carried the new bits under its previous group.
         if (owner !== undefined) props.uid = owner;
         if (group !== undefined) props.gid = group;
 
-        // Resolved against the node, as `share-info` reports it: an unset setting keeps its owner or
+        // Resolved against the node, as `access-info` reports it: an unset setting keeps its owner or
         // group.
         if (defaultOwner) {
           const defaults = await resolveDefaultOwnership(cmd, { uid: node.props.uid, gid: node.props.gid, gids: [] });
@@ -213,16 +213,16 @@ export const shareSet = async (cmd: Command): CmdReturn => {
 
   // Refused on every node it was given: nothing changed, and that is this command failing.
   if (paths.length > 0 && refused === paths.length) {
-    for (const failure of total.failures) await cmd.writeError(`share-set: ${failure.path}: ${failure.message}\n`);
+    for (const failure of total.failures) await cmd.writeError(`access-set: ${failure.path}: ${failure.message}\n`);
     return 1;
   }
 
   if (cmd.json) {
-    await cmd.writeJSON(total satisfies ShareSetResult);
+    await cmd.writeJSON(total satisfies AccessSetResult);
   } else {
     await cmd.writeLn(`updated ${total.updated}, kept own access ${total.pinned}, skipped ${total.skipped}, failed ${total.failed}`);
     for (const failure of total.failures) {
-      await cmd.writeError(`share-set: ${failure.path}: ${failure.message}\n`);
+      await cmd.writeError(`access-set: ${failure.path}: ${failure.message}\n`);
     }
   }
 
@@ -234,8 +234,8 @@ export const shareSet = async (cmd: Command): CmdReturn => {
   return flags.strict && total.failed > 0 ? 1 : 0;
 };
 
-shareSet.spec = {
-  name: 'share-set',
+accessSet.spec = {
+  name: 'access-set',
   effect: 'write' as const,
   description: 'Set who has access to nodes and everything below them',
   args: [
@@ -265,12 +265,12 @@ shareSet.spec = {
     {
       name: 'default-owner',
       type: 'bool' as const,
-      description: 'give the node the configured default owner and group (CFG_DEFAULT_SHARE_OWNER, CFG_DEFAULT_SHARE_GROUP)',
+      description: 'give the node the configured default owner and group (CFG_DEFAULT_ACCESS_OWNER, CFG_DEFAULT_ACCESS_GROUP)',
     },
     {
       name: 'reference',
       type: 'path' as const,
-      description: 'share the node as this one is: its group, mode and acl (the owner stays)',
+      description: 'give the node the access this one has: its group, mode and acl (the owner stays)',
     },
     {
       name: 'm',

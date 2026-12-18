@@ -261,6 +261,42 @@ Deno.test({
         }
       });
 
+      await t.step("a command that renews the session's secret hands it to the terminal's page", async () => {
+        const { sessionPath } = await harness.createHttpSession();
+        const registry = new InteractiveTerminalRegistry(config, 500);
+        const handovers = (peer: ProbePeer): string[] =>
+          peer.messages.flatMap((message) => {
+            try {
+              const parsed = JSON.parse(message);
+              return parsed?.type === 'handover' ? [parsed.handover] : [];
+            } catch {
+              return [];
+            }
+          });
+        const pending = async () => (await instance.vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath)).attrs.handover?.token;
+        try {
+          const peer = new ProbePeer();
+          const terminal = await registry.attach(sessionPath, 'tab-handover', peer, { resumable: true });
+          await terminal.write('group-create page-private --gid 7601 --private && group-add-member page-private admin && echo made\r');
+          await waitFor(() => peer.messages.some((message) => message.includes('made')), 'the private group was not made');
+          // In this shell alone the session keeps its secret, and nothing is handed over.
+          await terminal.write('echo admin | group-use page-private --password=- && group-use --off page-private\r');
+          await waitFor(() => peer.messages.some((message) => message.includes("'page-private' is off in this shell")), 'group-use in the shell did not answer');
+          assertEquals(handovers(peer), []);
+
+          await terminal.write('echo admin | group-use --session page-private --password=-\r');
+          await waitFor(() => handovers(peer).length === 1, 'turning the group on handed nothing to the page');
+          assertEquals(handovers(peer)[0], await pending());
+          await terminal.write('group-use --off --session page-private\r');
+          await waitFor(() => handovers(peer).length === 2, 'turning the group off handed nothing to the page');
+          assertEquals(handovers(peer)[1], await pending());
+          assertNotEquals(handovers(peer)[0], handovers(peer)[1]);
+          await terminal.terminate();
+        } finally {
+          await registry.dispose();
+        }
+      });
+
       await t.step('legacy clients close immediately and registry shutdown disposes retained shells', async () => {
         const legacySession = await harness.createHttpSession();
         const retainedSession = await harness.createHttpSession();

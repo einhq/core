@@ -8,6 +8,7 @@ import { exists } from '@std/fs/exists';
 import { walk } from '@std/fs/walk';
 import { join, relative } from '@std/path';
 import { CORE_OPTIONS } from '../../../../lib/config/options.ts';
+import { RENAMED_SETTINGS } from '../../../../lib/config/renamed.ts';
 import { pathEnv } from '../../../../lib/paths.ts';
 import { CORE_ENVIRONMENT, PATH_DESCRIPTIONS } from '../../../../lib/reference/environment.ts';
 import { REPO_ROOT, repoModules } from '../../../../modules/repo.ts';
@@ -108,6 +109,8 @@ Deno.test('every layout variable is described, and core describes each node type
 
 Deno.test('every CFG_ name the source reads is a setting or a described variable', async () => {
   const known = new Set([...CORE_OPTIONS, ...CORE_ENVIRONMENT].map((entry) => entry.key));
+  // A setting's former name is named only for `config publish` to move what is saved under it.
+  for (const [from] of RENAMED_SETTINGS) known.add(from);
   for (const { dir } of repoModules()) {
     const manifest = JSON.parse(await Deno.readTextFile(join(dir, 'mod.json'))) as ModuleManifest;
     for (const entry of [...(manifest.config?.options ?? []), ...(manifest.environment ?? [])]) known.add(entry.key);

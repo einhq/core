@@ -11,7 +11,7 @@ import { Cmd, NoTerminalError } from './cmd.ts';
 import { Command } from './command.ts';
 import { callWrites } from './effect.ts';
 import { COMMAND_NAMES } from './commands/mod.ts';
-import { ExecutionManager, ExecutionManagerConfig, SignalOpts } from './execution-manager.ts';
+import { ExecutionManager, ExecutionManagerConfig, RunningCommand, SignalOpts } from './execution-manager.ts';
 import { SIGKILL_EXIT_CODE, Signal, signalExitCode } from './signal.ts';
 import { CmdFunction, CmdOpts, CmdSpec, CmdState, scriptRunOf } from './types.ts';
 
@@ -242,9 +242,10 @@ export class ExecManager implements ExecutionManager {
     }
   }
 
-  public async signalUid(uid: number, signal: Signal, opts?: { elevated?: boolean; where?: (access: Access) => boolean }): Promise<number> {
+  public async signalUid(uid: number, signal: Signal, opts?: { elevated?: boolean; where?: (access: Access, command: RunningCommand) => boolean }): Promise<number> {
     const commands = Object.values(this.running).filter((cmd) =>
-      cmd.access.uid === uid && (!opts?.elevated || cmd.access.elevated === true) && (opts?.where?.(cmd.access) ?? true)
+      cmd.access.uid === uid && (!opts?.elevated || cmd.access.elevated === true) &&
+      (opts?.where?.(cmd.access, { id: cmd.id, tty: cmd.env.TTY_NAME }) ?? true)
     );
     await Promise.all(commands.map((cmd) => this.deliver(cmd, signal)));
     return commands.length;

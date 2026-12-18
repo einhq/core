@@ -4,13 +4,14 @@
  * owner gives to it at mode `0070` is then seen, by its owner too, only while it is on: through
  * every path and hard link, in search and by id. A member makes something private with the group
  * off, but cannot undo it; turning the group off, leaving it, or the group being made private
- * reaches every open shell, session and node socket at once. `share-info` says who sees a node only
- * while the group is on. Run on the memory store, and on PostgreSQL when EIN_TEST_PG is set.
+ * reaches every open shell, session, running command, node socket and response at once.
+ * `access-info` says who sees a node only while the group is on. Run on the memory store, and on
+ * PostgreSQL when EIN_TEST_PG is set.
  */
 
 import { assert, assertEquals, assertFalse } from '@std/assert';
 import { type Access, ADMIN_ACCESS, storedAccess, verifyAccess } from '../../../../lib/access/mod.ts';
-import type { GroupEntry, GroupInfo, PrivateGroupUse, SearchResponse, ShareInfo, ShareSetResult, Whoami } from '../../../../lib/api/mod.ts';
+import type { AccessInfo, AccessSetResult, GroupEntry, GroupInfo, PrivateGroupUse, SearchResponse, Whoami } from '../../../../lib/api/mod.ts';
 import { NODE_SOCKET_CLOSE } from '../../../../lib/api/node-socket.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
@@ -24,12 +25,15 @@ const HIDDEN = 7501;
 /** Deno's `WebSocket`, which takes the handshake's headers; the DOM's declaration hides the option. */
 const WebSocketWithHeaders = WebSocket as unknown as new (url: string, options: { headers: HeadersInit }) => WebSocket;
 
+/** A file a response takes several reads to send, so it is still under way when a group goes off. */
+const BIG = 32 * 1024 * 1024;
+
 /** What hides a node from everyone but the private group's members while the group is on. */
-const MAKE_PRIVATE = `share-set --group hidden --mode 0070 -b --drop-links --pin`;
+const MAKE_PRIVATE = `access-set --group hidden --mode 0070 -b --drop-links --pin`;
 
 const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => {
   const testCtx = createTestContext({ boot: true, ...options });
-  const { vfs, baseUrl } = await testCtx.setup();
+  const { vfs, baseUrl, cem } = await testCtx.setup();
   const admin = await testCtx.server.createShellClient();
   const cmd = testCommands(admin);
   const shells: ShellClient[] = [];
@@ -86,14 +90,14 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
 
     await t.step('the owner makes a photo private with the group off, and then sees it no more', async () => {
       const anna = await signIn('anna');
-      const made = await anna.execJson<ShareSetResult>(`${MAKE_PRIVATE} /share/album/secret.jpg`);
+      const made = await anna.execJson<AccessSetResult>(`${MAKE_PRIVATE} /share/album/secret.jpg`);
       assertEquals([made.updated, made.failed], [1, 0]);
       const node = await vfs.get(ADMIN_ACCESS, '/share/album/secret.jpg');
       assertEquals([node.props.gid, node.props.mode, node.props.acl ?? []], [HIDDEN, 0o070, []]);
       assertFalse(await reads(anna, '/share/album/secret.jpg'));
       assert(await reads(anna, '/share/album/beach.jpg'));
       // Changing it takes write, which the group gives only while it is on.
-      await fails(anna, 'share-set --group family --mode 0660 /share/album/secret.jpg', 'denied');
+      await fails(anna, 'access-set --group family --mode 0660 /share/album/secret.jpg', 'denied');
       await fails(anna, 'chmod 0600 /share/album/secret.jpg', 'denied');
     });
 
@@ -134,6 +138,28 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals(log.slice(0, 2).map((entry) => [entry.event, entry.path]), [['group-on', '/etc/groups/hidden'], ['group-on-failed', '/etc/groups/hidden']]);
     });
 
+    await t.step('turning it off in a shell kills what runs there with it on, and nothing in another shell', async () => {
+      const { uid } = await accessOf('anna');
+      const sleeping = () =>
+        cem.states().filter((state) => state.state === 'running' && state.opts?.access.uid === uid && state.name === 'sleep').map((state) => state.opts!.args[0]).sort();
+      const anna = await signIn('anna');
+      const other = await signIn('anna');
+      const as = testCommands(anna);
+      await as.shouldSucceed('sleep 300 &');
+      await as.shouldSucceed('group-use hidden --password=hunter2');
+      await as.shouldSucceed('sleep 301 &');
+      await as.shouldSucceed('{ sleep 302; } & disown');
+      await testCommands(other).shouldSucceed('group-use hidden --password=hunter2');
+      await testCommands(other).shouldSucceed('sleep 303 &');
+      assertEquals(sleeping(), ['300', '301', '302', '303']);
+      // The command that turns it off is spared: it answers.
+      assertEquals((await anna.execJson<PrivateGroupUse>('group-use --off hidden')).on, false);
+      assertEquals(sleeping(), ['300', '303']);
+      assert(await reads(other, '/share/album/secret.jpg'));
+      await testCommands(other).shouldSucceed('group-use --off hidden');
+      assertEquals(sleeping(), ['300']);
+    });
+
     await t.step('another member sees it only while the group is on; someone outside never', async () => {
       const bo = await signIn('bo');
       assertFalse(await reads(bo, '/share/album/secret.jpg'));
@@ -148,24 +174,24 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       await fails(cecilia, `${MAKE_PRIVATE} /share/album/beach.jpg`, 'denied');
     });
 
-    await t.step('share-info says who sees it only while the group is on', async () => {
-      const info = await admin.execJson<ShareInfo>('share-info /share/album/secret.jpg');
+    await t.step('access-info says who sees it only while the group is on', async () => {
+      const info = await admin.execJson<AccessInfo>('access-info /share/album/secret.jpg');
       const row = (name: string) => info.effective.find((entry) => entry.username === name);
       assertEquals([row('anna')?.level, row('anna')?.via, row('anna')?.viaGroup, row('anna')?.whileOn], ['edit', 'group', 'hidden', 'hidden']);
       assertEquals([row('bo')?.level, row('bo')?.whileOn], ['edit', 'hidden']);
       assertEquals(row('cecilia'), undefined);
       assertEquals(info.grants.find((grant) => grant.name === 'hidden')?.private, true);
       assertEquals(info.groups.find((group) => group.groupname === 'hidden')?.private, true);
-      const beach = await admin.execJson<ShareInfo>('share-info /share/album/beach.jpg');
+      const beach = await admin.execJson<AccessInfo>('access-info /share/album/beach.jpg');
       assertEquals(beach.effective.find((entry) => entry.username === 'bo')?.whileOn, undefined);
     });
 
-    await t.step('sharing every exception like the album leaves private media alone, which share-info names', async () => {
-      await cmd.shouldSucceed('echo pier > /share/album/pier.jpg && chown anna:family /share/album/pier.jpg && share-set /share/album/pier.jpg --mode 0600 --pin');
-      const info = await admin.execJson<ShareInfo>('share-info /share/album');
+    await t.step('sharing every exception like the album leaves private media alone, which access-info names', async () => {
+      await cmd.shouldSucceed('echo pier > /share/album/pier.jpg && chown anna:family /share/album/pier.jpg && access-set /share/album/pier.jpg --mode 0600 --pin');
+      const info = await admin.execJson<AccessInfo>('access-info /share/album');
       const exception = (name: string) => info.exceptions.find((each) => each.name === name);
       assertEquals([exception('secret.jpg')?.privateIn, exception('pier.jpg')?.privateIn], ['hidden', undefined]);
-      const result = await admin.execJson<ShareSetResult>('share-set /share/album --pinned-below --reference /share/album --unpin');
+      const result = await admin.execJson<AccessSetResult>('access-set /share/album --pinned-below --reference /share/album --unpin');
       assertEquals([result.updated, result.failed], [1, 0]);
       const secret = await vfs.get(ADMIN_ACCESS, '/share/album/secret.jpg');
       assertEquals([secret.props.gid, secret.props.mode], [HIDDEN, 0o070]);
@@ -174,7 +200,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       await cmd.shouldSucceed('rm /share/album/pier.jpg');
     });
 
-    await t.step('turning it off for the session reaches every shell, page and node socket of it', async () => {
+    await t.step('turning it off for the session reaches every shell, page, node socket and response of it', async () => {
       const stream = await vfs.create(ADMIN_ACCESS, 'stream', '/share/album', 'diary', { props: { uid: 0, gid: HIDDEN, mode: 0o070 } });
       await vfs.create(ADMIN_ACCESS, 'stream', '/share/album', 'news', { props: { uid: 0, gid: FAMILY, mode: 0o070 } });
       assert(stream);
@@ -198,6 +224,45 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       const news = socket('/share/album/news');
       await Promise.all([diary.opened, news.opened]);
 
+      // Downloads, a stream read over HTTP and an archive under way, each started with the group on.
+      for (const [name, gid] of [['film.mp4', HIDDEN], ['home.mp4', FAMILY]] as const) {
+        await vfs.create(ADMIN_ACCESS, 'file', '/share/album', name, { props: { uid: 0, gid, mode: 0o070 } });
+        const handle = await vfs.open(ADMIN_ACCESS, `/share/album/${name}`, { mode: 'w' });
+        await handle.write(new Uint8Array(BIG));
+        await handle.close();
+      }
+      /** A response under way: its first bytes read, and how it ends once the rest is read. */
+      const started = async (response: Promise<Response>, status = 200) => {
+        const res = await response;
+        assertEquals(res.status, status);
+        const reader = res.body!.getReader();
+        let length = (await reader.read()).value?.length ?? 0;
+        return async (): Promise<number | 'cut'> => {
+          try {
+            for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) length += chunk.value.length;
+            return length;
+          } catch {
+            return 'cut';
+          }
+        };
+      };
+      const get = (path: string) => fetch(`${baseUrl}/file${path}`, { headers: { cookie: first.cookie } });
+      const archived = await (await fetch(`${baseUrl}/archive`, {
+        method: 'POST',
+        headers: { cookie: first.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: ['/share/album/film.mp4'] }),
+      })).json() as { url: string };
+      const film = await started(get('/share/album/film.mp4'));
+      const range = await started(fetch(`${baseUrl}/file/share/album/film.mp4`, { headers: { cookie: first.cookie, range: 'bytes=1-' } }), 206);
+      const home = await started(get('/share/album/home.mp4'));
+      const zip = await started(fetch(`${baseUrl}${archived.url}`, { headers: { cookie: first.cookie } }));
+      const live = get('/share/album/diary');
+      assertEquals((await live).headers.get('cache-control'), 'no-store');
+      const reader = (await live).body!.getReader();
+      // Nobody writes the stream, so its read ends only when the response is cut.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const watched = Promise.race([reader.read().then(() => 'read', () => 'cut'), new Promise<string>((resolve) => timer = setTimeout(() => resolve('open'), 5000))]);
+
       const off = await first.shell.execJson<PrivateGroupUse & { handover?: string }>('group-use --off --session hidden');
       assertEquals(off.on, false);
       assert(off.handover);
@@ -205,10 +270,24 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals(news.ws.readyState, WebSocket.OPEN);
       news.ws.close();
       await news.closed;
+      assertEquals([await film(), await range(), await zip(), await watched], ['cut', 'cut', 'cut', 'cut']);
+      clearTimeout(timer);
+      // What it reads without the group goes on to its end.
+      assertEquals(await home(), BIG);
       assertFalse(await reads(second, '/share/album/secret.jpg'));
       assertFalse(await reads(first.shell, '/share/album/secret.jpg'));
       const stored = storedAccess((await vfs.get<SessionAttrs>(ADMIN_ACCESS, first.sessionPath)).attrs.access);
       assertEquals([stored.gids.includes(HIDDEN), stored.privateGids, stored.adminGids], [false, [HIDDEN], undefined]);
+    });
+
+    await t.step('signing the session out cuts what it read through a private group', async () => {
+      const anna = await accessOf('anna');
+      const { cookie, shell } = await page('anna', { ...anna, gids: [...anna.gids, HIDDEN] });
+      const res = await fetch(`${baseUrl}/file/share/album/diary`, { headers: { cookie } });
+      assertEquals(res.status, 200);
+      const watched = res.body!.getReader().read().then(() => 'read', () => 'cut');
+      await testCommands(shell).shouldSucceed('logout --session');
+      assertEquals(await watched, 'cut');
     });
 
     await t.step('turning it on for the session turns it on in its open shells, under a new secret', async () => {

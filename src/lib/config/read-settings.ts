@@ -1,6 +1,7 @@
 import { toText } from '@std/streams/to-text';
 import type { Access } from '../access/types.ts';
 import { ADMIN_ACCESS, USERS_GROUPNAME } from '../access/constants.ts';
+import { withoutShowAs } from '../access/verify-access.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import { ETC_PATH, MOD_PATH } from '../paths.ts';
 import { parseRc } from './rc-file.ts';
@@ -29,12 +30,14 @@ export type SettingsContext = {
  * file over the modules' files over whatever the shell inherited.
  */
 export const readSettings = async (ctx: SettingsContext, access: Access, opts?: { user?: boolean }): Promise<Record<string, string>> => {
-  const layers = [systemConfigPath(ctx.env.ETC_PATH)];
-  if (opts?.user !== false && ctx.env.HOME) layers.push(userConfigPath(ctx.env.HOME));
+  // The account's own file is read as the account even by a sign-in that shows things as a group
+  // (`Access.showAs`): it holds how the account's things are done, not what the archive holds.
+  const layers: [string, Access][] = [[systemConfigPath(ctx.env.ETC_PATH), access]];
+  if (opts?.user !== false && ctx.env.HOME) layers.push([userConfigPath(ctx.env.HOME), withoutShowAs(access)]);
 
   const settings: Record<string, string> = { ...ctx.env };
   for (const [key, { value }] of await readModuleSettings(ctx.sys.vfs, access, ctx.env.ETC_PATH)) settings[key] = value;
-  for (const path of layers) Object.assign(settings, Object.fromEntries(await readLayer(ctx.sys.vfs, access, path)));
+  for (const [path, reader] of layers) Object.assign(settings, Object.fromEntries(await readLayer(ctx.sys.vfs, reader, path)));
   return settings;
 };
 

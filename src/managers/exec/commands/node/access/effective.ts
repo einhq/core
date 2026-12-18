@@ -3,12 +3,12 @@ import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID, groupAdminGrant, GUEST_GID, verifyA
 import { groupMembership, sessionGids } from '../../../../../lib/auth/member-gids.ts';
 import type { Access, AccessLevel } from '../../../../../lib/access/mod.ts';
 import { MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
-import type { GroupId, Ownership, ShareLevel, UserId } from '../../../../../lib/mode/mod.ts';
+import type { GrantLevel, GroupId, Ownership, UserId } from '../../../../../lib/mode/mod.ts';
 import { checkMode } from '../../../../../lib/mode/mod.ts';
 import type { NodeChildEntry, NodeVFS } from '../../../../../vfs/mod.ts';
 import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../../vfs/types/user.ts';
-import type { EffectiveEntry } from '../../../../../lib/api/share.ts';
+import type { EffectiveEntry } from '../../../../../lib/api/access.ts';
 
 type GroupSummary = {
   groupname: string;
@@ -152,7 +152,7 @@ const grantFor = (
     return null;
   }
 
-  const level: ShareLevel = verifyAccess(access, ownership, 'w') ? 'edit' : 'view';
+  const level: GrantLevel = verifyAccess(access, ownership, 'w') ? 'edit' : 'view';
   const base = { path: user.path, username: user.username, title: user.title, level };
 
   // Explain the level being shown, not merely the read that got the user onto

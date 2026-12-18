@@ -25,7 +25,7 @@ export type LayoutIndexItem = {
   sar?: number;
   /** Who may change the file. */
   ownership: NodeOwnership;
-  /** It keeps its own sharing (`share-set --pin`), which a change to a folder above does not reach. */
+  /** It has its own access (`access-set --pin`), which a change to a folder above does not reach. */
   pinned?: boolean;
   /**
    * Whether the file has renditions (a `thumbnails/` child). Read only when asked for
@@ -128,7 +128,7 @@ export type SearchHit = {
   atSeconds?: number;
   /** Who may change the file, so a caller offers only what the reader may do to it. */
   ownership: NodeOwnership;
-  /** Present when it keeps its own sharing (`share-set --pin`): a change to a folder above does not reach it. */
+  /** Present when it has its own access (`access-set --pin`): a change to a folder above does not reach it. */
   pinned?: true;
 };
 

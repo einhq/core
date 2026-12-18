@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { WebSocketClient } from '../WebSocketClient.ts';
+import { onSessionHandover, WebSocketClient } from '../WebSocketClient.ts';
 
 async function waitFor(predicate: () => boolean, message: string, timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -10,7 +10,7 @@ async function waitFor(predicate: () => boolean, message: string, timeoutMs = 20
 }
 
 Deno.test({
-  name: 'interactive WebSocket client restores before live output and queued input',
+  name: 'interactive WebSocket client restores before live output and queued input, and hands a handover to the page',
   sanitizeResources: false,
   sanitizeOps: false,
   fn: async () => {
@@ -34,6 +34,7 @@ Deno.test({
           resumed: true,
         }));
         socket.send('live-output');
+        socket.send(JSON.stringify({ type: 'handover', handover: 'new-secret-token' }));
       };
       socket.onmessage = (event) => received.push(String(event.data));
       return response;
@@ -56,21 +57,24 @@ Deno.test({
         if (connected) events.push('connected');
       });
       client.onData((data) => events.push(`data:${data}`));
+      onSessionHandover((handover) => events.push(`handover:${handover}`));
 
       client.send('queued-input');
       client.sendResize(100, 30);
       client.connect();
 
       await waitFor(() => received.includes('queued-input'), 'queued input was not delivered');
-      await waitFor(() => events.includes('data:live-output'), 'live output was not delivered');
+      await waitFor(() => events.includes('handover:new-secret-token'), 'the handover was not delivered');
       assertEquals(events, [
         'restore-start:saved-screen:/tmp',
         'restore-end',
         'connected',
         'data:live-output',
+        'handover:new-secret-token',
       ]);
       assertEquals(received, [JSON.stringify({ type: 'resize', cols: 100, rows: 30 }), 'queued-input']);
     } finally {
+      onSessionHandover(undefined);
       client.close();
       abort.abort();
       await server.finished;

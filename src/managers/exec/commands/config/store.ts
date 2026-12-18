@@ -1,6 +1,6 @@
 import { toText } from '@std/streams/to-text';
 import { basename, dirname } from '@std/path';
-import { ADMIN_GID, ADMIN_UID, isAdmin } from '../../../../lib/access/mod.ts';
+import { ADMIN_GID, ADMIN_UID, isAdmin, withoutShowAs } from '../../../../lib/access/mod.ts';
 import {
   type ConfigEntry,
   type ConfigOption,
@@ -41,9 +41,9 @@ const optionFileProps = (cmd: Command, option: ConfigOption): FileProps =>
  * A missing file is not an error: an install that has changed nothing has no
  * `/etc/config` worth creating, and every option still resolves to its default.
  */
-export const readLayer = async (cmd: Command, path: string): Promise<string> => {
+export const readLayer = async (cmd: Command, path: string, access = cmd.access): Promise<string> => {
   try {
-    const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'r' });
+    const handle = await cmd.sys.vfs.open(access, path, { mode: 'r' });
     try {
       return await toText(handle.readable);
     } finally {
@@ -156,7 +156,9 @@ export const writeOptions = async (cmd: Command, edits: OptionEdit[]): Promise<R
  */
 export const resolveEntries = async (cmd: Command): Promise<ConfigEntry[]> => {
   const system = parseRc(await readLayer(cmd, systemConfigPath(cmd.env.ETC_PATH)));
-  const user = parseRc(await readLayer(cmd, userConfigPath(cmd.env.HOME || '/')));
+  // The account's own settings hold how its pages look, not what the archive holds: a sign-in that
+  // shows things as a group (`Access.showAs`) keeps them, though it may not change them.
+  const user = parseRc(await readLayer(cmd, userConfigPath(cmd.env.HOME || '/'), withoutShowAs(cmd.access)));
   const inherited = parseRc(await readLayer(cmd, environmentPath(cmd.env.ETC_PATH)));
   const modules = await readModuleSettings(cmd.sys.vfs, cmd.access, cmd.env.ETC_PATH);
   const options = listConfigOptions();

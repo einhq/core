@@ -53,7 +53,7 @@ export type NodeChildEntry = {
       angle?: number;
       /** Pixel aspect ratio of that raster; only an anamorphic video carries one. */
       sar?: number;
-      /** Set by `share-set --pin`: the node keeps its own sharing. */
+      /** Set by `access-set --pin`: the node has its own access. */
       accessPinned?: boolean;
     };
   };

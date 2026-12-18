@@ -34,7 +34,7 @@ import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { type Access, ADMIN_ACCESS, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { readSettings, secondsSetting } from '../../../../../lib/config/mod.ts';
-import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../lib/api/share.ts';
+import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../lib/api/access.ts';
 import { isToken, newToken, sameToken } from '../../../../../lib/token/mod.ts';
 import { NODE_TYPE_SHARE_LINK, type ShareLinkAttrs } from '../../../../../vfs/types/share-link.ts';
 import type { Command } from '../../../command.ts';
@@ -170,7 +170,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
         for (const folder of closed) {
           await cmd.sys.vfs.update(cmd.access, folder.path, { props: { acl: [...(folder.props.acl ?? []), { uid, mode: PASS_MODE }] } });
         }
-        // Beside whatever each node lists already; a node that keeps its own sharing is left out
+        // Beside whatever each node lists already; a node that has its own access is left out
         // with everything below it, and so is one the caller may not change.
         result = await applySubtree(cmd.sys.vfs, cmd.access, path, {
           acl: (current) => [...current.filter((entry) => entry.uid !== uid), { uid, mode: LINK_MODE }],

@@ -7,7 +7,7 @@
 import { Box, type MantineStyleProp, MultiSelect, type MultiSelectProps, SegmentedControl, Select, type SelectProps, Stack, Text } from '@mantine/core';
 import { IconEye, IconLock, IconPencil } from '@tabler/icons-react';
 import { Fragment, useMemo } from 'react';
-import type { ConfigEntry, GroupEntry, ShareLevel } from '@ein/api';
+import type { ConfigEntry, GrantLevel, GroupEntry } from '@ein/api';
 import { useIdentities } from '../../hooks/useIdentities.ts';
 import { accountOption, formatGroupList, parseGroupList, sortGroups, sortUsers } from '../../lib/accounts.ts';
 import { levelAt, withLevelAt } from '../../lib/share.ts';
@@ -121,7 +121,7 @@ const CLASSES = [
 ];
 
 /** Each level with its icon, and the hue its pill takes when chosen; none keeps the plain pill. */
-const LEVELS: { value: ShareLevel; label: string; Icon: typeof IconLock; hue?: string }[] = [
+const LEVELS: { value: GrantLevel; label: string; Icon: typeof IconLock; hue?: string }[] = [
   { value: 'none', label: 'None', Icon: IconLock },
   { value: 'view', label: 'View', Icon: IconEye, hue: 'teal' },
   { value: 'edit', label: 'Edit', Icon: IconPencil, hue: 'marine' },
@@ -137,10 +137,10 @@ const LEVEL_DATA = LEVELS.map(({ value, label, Icon }) => ({
   ),
 }));
 
-const isLevel = (value: string): value is ShareLevel => LEVELS.some((level) => level.value === value);
+const isLevel = (value: string): value is GrantLevel => LEVELS.some((level) => level.value === value);
 
 /** The chosen pill's colour: the level's hue mixed into the overlay surface the theme gives a pill. */
-const levelStyle = (level: ShareLevel | undefined): MantineStyleProp => {
+const levelStyle = (level: GrantLevel | undefined): MantineStyleProp => {
   const hue = LEVELS.find((entry) => entry.value === level)?.hue;
   return hue ? { '--sc-color': `color-mix(in srgb, var(--mantine-color-${hue}-filled) 40%, var(--mrx-surface-overlay))` } : undefined;
 };

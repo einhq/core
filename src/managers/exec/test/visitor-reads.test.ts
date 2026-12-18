@@ -53,7 +53,7 @@ Deno.test({
   try {
     await t.step('setup: visitors may browse, an album is shared with them, and a member commented on it', async () => {
       await cmd.shouldSucceed('config set CFG_GUEST_BROWSING true');
-      await cmd.shouldSucceed('mkdir -p /alb && echo shared > /alb/a.txt && share-set /alb --mode 0755 -b && chmod 0755 /');
+      await cmd.shouldSucceed('mkdir -p /alb && echo shared > /alb/a.txt && access-set /alb --mode 0755 -b && chmod 0755 /');
       await cmd.shouldSucceed('user-create commenter && user-passwd commenter --new-password hunter2 && acl -m u:commenter:rwx /alb/a.txt');
       const commenter = await testCtx.server.createShellClient({ username: 'commenter', password: 'hunter2' });
       try {

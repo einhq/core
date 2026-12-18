@@ -149,8 +149,8 @@ Deno.test('nodes workspace: hidden names are off by default, and the choice is k
 
 Deno.test('nodes workspace: choosing a tool shows it, opening a closed pane', () => {
   const ws = setToolsOpen(defaultWorkspace(), false);
-  const sharing = setTool(ws, 'sharing');
-  assertEquals(sharing.tools, { ...ws.tools, open: true, tool: 'sharing' });
-  assertEquals(setTool(sharing, 'sharing'), sharing);
-  assertEquals(parseNodesWorkspace(JSON.stringify(sharing))?.tools.tool, 'sharing');
+  const access = setTool(ws, 'access');
+  assertEquals(access.tools, { ...ws.tools, open: true, tool: 'access' });
+  assertEquals(setTool(access, 'access'), access);
+  assertEquals(parseNodesWorkspace(JSON.stringify(access))?.tools.tool, 'access');
 });

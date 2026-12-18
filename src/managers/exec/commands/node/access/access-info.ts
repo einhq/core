@@ -4,35 +4,35 @@ import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, resolveDefaultOwner
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
 import { guestMayBrowse } from '../../../../../lib/config/mod.ts';
-import { isDefaultShare, isPrivateMediaMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner, sharePreset } from '../../../../../lib/mode/mod.ts';
+import { accessPreset, isDefaultAccess, isPrivateMediaMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
 import { moduleFeatureGroups } from '../../../../../modules/audience.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { effectiveAccess, readDirectory } from './effective.ts';
 import { allLinks, describeLink, titleOf, userNames } from './links.ts';
 import { pinnedBelow } from './pinned.ts';
-import { EXCEPTIONS_SHOWN, type ShareException, type ShareGrant, type ShareInfo, type ShareLink } from '../../../../../lib/api/share.ts';
+import { type AccessException, type AccessGrant, type AccessInfo, EXCEPTIONS_SHOWN, type ShareLink } from '../../../../../lib/api/access.ts';
 
 /**
- * The nodes below `path` that keep their own sharing and the caller can read: the first
+ * The nodes below `path` that have their own access and the caller can read: the first
  * `EXCEPTIONS_SHOWN` found, and how many there are. Private media names its private group, among
  * `privateGroups` by gid.
  */
-const exceptionsBelow = async (cmd: Command, path: string, privateGroups: Map<number, string>): Promise<{ shown: ShareException[]; count: number }> => {
-  const shown: ShareException[] = [];
+const exceptionsBelow = async (cmd: Command, path: string, privateGroups: Map<number, string>): Promise<{ shown: AccessException[]; count: number }> => {
+  const shown: AccessException[] = [];
   let count = 0;
   for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
     count++;
     if (shown.length < EXCEPTIONS_SHOWN) {
       const privateIn = isPrivateMediaMode(hit.node.props.mode) ? privateGroups.get(hit.node.props.gid) : undefined;
-      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: sharePreset(hit.node.props), ...(privateIn ? { privateIn } : {}) });
+      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: accessPreset(hit.node.props), ...(privateIn ? { privateIn } : {}) });
     }
   }
   shown.sort((a, b) => a.path.localeCompare(b.path));
   return { shown, count };
 };
 
-export const shareInfo = async (cmd: Command): CmdReturn => {
+export const accessInfo = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { boolean: ['L'] });
   const path = resolve(cmd.cwd, flags._[0] as string || '.');
   const resolveOpts = { readlink: flags.L };
@@ -40,7 +40,7 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
   // Who has access names people and groups, which a visitor who has not signed in — one sent a
   // share link among them — has no business learning.
   if (isVisitor(cmd.access)) {
-    await cmd.writeError(`share-info: ${path}: sign in to see who has access\n`);
+    await cmd.writeError(`access-info: ${path}: sign in to see who has access\n`);
     return 1;
   }
 
@@ -70,7 +70,7 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
 
     // Whom a link the caller makes may show the node as: their own account, or for an
     // administrator any account a link may show things as.
-    const displayAccounts: ShareInfo['displayAccounts'] = [];
+    const displayAccounts: AccessInfo['displayAccounts'] = [];
     if (canEdit) {
       for (const user of users) {
         if (user.uid !== cmd.access.uid && !isAdmin(cmd.access)) continue;
@@ -90,7 +90,7 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
     const privateGroups = new Map(groups.filter((group) => group.private).map((group) => [group.gid, group.title ?? group.groupname]));
     const exceptions = await exceptionsBelow(cmd, path, privateGroups);
 
-    const grants: ShareGrant[] = [];
+    const grants: AccessGrant[] = [];
 
     // The node's own group first: it is the one grant that is not an ACL entry,
     // and the one the dialog badges as primary. Emitted even when no group node
@@ -147,7 +147,7 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
       }
     }
 
-    const info: ShareInfo = {
+    const info: AccessInfo = {
       path,
       type: node.type,
       title: titleOf(node, path),
@@ -162,11 +162,11 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
       group: { gid: node.props.gid, groupname: primary?.groupname },
       mode: node.props.mode,
       canEdit,
-      preset: sharePreset(node.props),
+      preset: accessPreset(node.props),
       everyone: levelFromMode(node.props.mode, MaskOther),
       pinned: isPinned(node),
       grants,
-      default: { ...defaults, active: isDefaultShare(node.props, defaults) },
+      default: { ...defaults, active: isDefaultAccess(node.props, defaults) },
       // Group memberships and the corresponding effective-person list reveal
       // who belongs to what group. The dialog needs neither for non-admins.
       effective: canInspectGroupMembers ? effectiveAccess(users, node.props, groups) : [],
@@ -212,13 +212,13 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await cmd.writeError(`share-info: ${path}: ${message}\n`);
+    await cmd.writeError(`access-info: ${path}: ${message}\n`);
     return 1;
   }
 };
 
-shareInfo.spec = {
-  name: 'share-info',
+accessInfo.spec = {
+  name: 'access-info',
   effect: 'read' as const,
   description: 'Show who has access to a node, and through what',
   args: [

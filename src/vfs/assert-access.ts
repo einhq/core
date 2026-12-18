@@ -41,9 +41,12 @@ export const assertStickyAllows = (access: Access, dir: { props: Ownership }, no
 /**
  * Whether `node` is private media `access` cannot see now: its mode gives the owner nothing and a
  * group something (`isPrivateMediaMode`), and `access` may not read it — its owner while their
- * private group is off, or anyone outside that group. An administrator sees it.
+ * private group is off, or anyone outside that group. An administrator sees it. A softlink is not:
+ * one hidden with the private media it leads to (EIN-2075) holds none of it, and removing it takes
+ * nothing away.
  */
-export const hidesPrivate = (access: Access, node: { props: Ownership }): boolean => isPrivateMediaMode(node.props.mode) && !verifyAccess(access, node.props, 'r');
+export const hidesPrivate = (access: Access, node: { props: Ownership & { softlink?: string } }): boolean =>
+  !node.props.softlink && isPrivateMediaMode(node.props.mode) && !verifyAccess(access, node.props, 'r');
 
 /**
  * Assert that `node` may be unlinked by `access` as far as private media goes: not when it is
@@ -63,7 +66,7 @@ export const assertNotHiddenPrivate = (access: Access, node: { props: Ownership 
  * only into a group they are in: otherwise a user could make what they wrote read as someone
  * else's, or file it in a group they are not in. A private group of theirs counts while it is off
  * too (`Access.privateGids`), so hiding something needs no password. A configured default owner is
- * applied by the server, not under this rule (`share-set --default-owner`).
+ * applied by the server, not under this rule (`access-set --default-owner`).
  */
 export const assertOwnershipAllowed = (
   access: Access,

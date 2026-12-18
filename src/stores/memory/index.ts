@@ -674,6 +674,17 @@ export class InMemoryStore implements NodeStore {
     return found;
   }
 
+  async findRelativeSoftlinks(limit: number, _tx?: Transaction): Promise<Node[]> {
+    const found: Node[] = [];
+
+    for (const node of this.nodes.values()) {
+      if (found.length >= limit) break;
+      if (node.props.softlink && !node.props.softlink.startsWith('/')) found.push(snapshot(node));
+    }
+
+    return found;
+  }
+
   async releaseOwner(release: OwnerRelease, changeUid: UserId): Promise<ReleasedOwner> {
     const released: ReleasedOwner = { owned: 0, acl: 0 };
     const now = Date.now();

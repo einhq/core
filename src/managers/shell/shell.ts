@@ -55,6 +55,7 @@ import { deferred } from '../../lib/async/mod.ts';
 import {
   Access,
   ADMIN_ACCESS,
+  ADMIN_GID,
   GUEST_ACCESS,
   GUEST_GID,
   GUEST_UID,
@@ -77,8 +78,10 @@ import { createLogger } from '../logger/mod.ts';
 import { StepTimer } from '../../lib/metrics/mod.ts';
 import type { BufferManagerIf } from '../buffer/mod.ts';
 import { ResourceHandleIf, ResourceMode } from '../../registries/types.ts';
-import { groupMembership, isMemberOf, userAccess } from '../../lib/auth/member-gids.ts';
-import { endPrivateGroupSockets, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
+import { groupMembership, isMemberOf, memberGidsOf, userAccess } from '../../lib/auth/member-gids.ts';
+import { showAsGroup, showAsGroupNamed } from '../../lib/auth/show-as.ts';
+import type { GroupId } from '../../lib/mode/types.ts';
+import { endPrivateGroupHolds, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
 import { AUTHENTICATION_FAILED, checkAccountPassword, passwordSignIn, SignInFailedError } from '../../lib/auth/account-password.ts';
 import { assertAccess, Node, NodeNotFoundError, NodePath, NodeVFS, recordAccess } from '../../vfs/mod.ts';
 import { NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
@@ -95,6 +98,9 @@ import { InputMonitor, TerminalMode } from './input-monitor.ts';
 import { color } from './terminal/mod.ts';
 import { cachedTsCommand, loadTsCommand, moduleRootOf } from './ts-command-loader.ts';
 import { commandVariables } from './variables.ts';
+
+/** Why a sign-in showing things as a group (`Access.showAs`) is neither elevated nor shown more. */
+const SHOWS_AS_GROUP = 'this sign-in shows things as a group: stop that first (show-as --off --session)';
 
 const logger = createLogger('tty');
 
@@ -210,6 +216,12 @@ export type ShellConfig = {
   sessionPath: NodePath;
   env?: Record<string, string>;
   onPwdChange?: (path: string) => void;
+  /**
+   * Hands the session's new secret to the browser holding its cookie, when a command of this shell
+   * renewed it (`renewSessionSecret`): a page's terminal sends the handover token to its page, which
+   * takes up the new cookie as the account menu does after the JSON answer.
+   */
+  onHandover?: (token: string) => void;
   /** Where the shell's input comes from; `system` when not given. */
   origin?: ShellOrigin;
   /** The address of the client on the other end, when there is one. */
@@ -1281,7 +1293,8 @@ export class Shell implements TtyIf {
    * Sign this shell in as the account `typed` names, by username or e-mail address, with its
    * password (`passwordSignIn`), from the fixed layout and `launchEnv` rather than this shell's
    * environment, which whoever is at the shell can change; `session` also makes the sign-in the session's,
-   * under a new secret, and returns the token that hands it to the browser (`renewSessionSecret`).
+   * under a new secret, and returns the token that hands it to the browser (`renewSessionSecret`),
+   * ending what the session read through a private group it had on (`endPrivateGroupHolds`).
    */
   async login(
     typed: string,
@@ -1344,7 +1357,8 @@ export class Shell implements TtyIf {
           },
         },
       );
-      return renewed.handover!.token;
+      endPrivateGroupHolds(this.config.sessionPath);
+      return this.handOver(renewed);
     }
   }
 
@@ -1400,6 +1414,7 @@ export class Shell implements TtyIf {
   async elevate(password: string, session?: boolean): Promise<string | undefined> {
     const access = this.access!;
     if (isVisitor(access)) throw new Error('sign in first');
+    if (access.showAs !== undefined) throw new Error(SHOWS_AS_GROUP);
     if (isAdmin(access) && access.elevated !== true) throw new Error('already an administrator');
     const account = await this.accountOf(access.uid);
     if (!account) throw new Error(AUTHENTICATION_FAILED);
@@ -1454,16 +1469,27 @@ export class Shell implements TtyIf {
         throw new Error('the session is not signed in as this account');
       }
       const renewed = renewSessionSecret();
-      handover = renewed.handover!.token;
       await this.config.vfs.update<SessionAttrs>(ADMIN_ACCESS, this.config.sessionPath, {
         attrs: { ...renewed, lastActivity: Date.now(), access: change(storedAccess(sessionNode.attrs.access)) },
       });
+      handover = this.handOver(renewed);
       for (const shell of liveShells) {
         if (shell.config.sessionPath === this.config.sessionPath && shell.access?.uid === uid) shells.add(shell);
       }
     }
     for (const shell of shells) await shell.markAccess(change);
     return handover;
+  }
+
+  /**
+   * The handover token of a secret the session was just given (`renewed`), passed to this shell's
+   * page when it is a page's terminal (`ShellConfig.onHandover`): its text answer carries no token,
+   * and the page's cookie names the session under the old secret, which signs nothing in.
+   */
+  private handOver(renewed: Pick<SessionAttrs, 'handover'>): string {
+    const token = renewed.handover!.token;
+    this.config.onHandover?.(token);
+    return token;
   }
 
   /**
@@ -1505,6 +1531,7 @@ export class Shell implements TtyIf {
   async privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined> {
     const access = this.access!;
     if (isVisitor(access)) throw new Error('sign in first');
+    if (access.showAs !== undefined) throw new Error(SHOWS_AS_GROUP);
     const groupPath = join(GROUPS_PATH, groupname);
     let admin: boolean;
     let gid: number;
@@ -1531,20 +1558,82 @@ export class Shell implements TtyIf {
 
   /**
    * Turn the private group `groupname` off in this shell's sign-in, and with `session` in its
-   * session's and every shell of it, closing the node sockets it opened for the session. No
-   * password: anyone at the sign-in may hide what it shows.
+   * session's and every shell of it. What still runs there with it on ends: the commands of this
+   * shell, or with `session` of the session, that run with it, detached jobs included, are killed as
+   * leaving the group kills them (`watchPrivateGroups`), all but `caller`, the command that asked;
+   * and with `session` the node sockets, downloads and streams the session reads only through it are
+   * cut off. No password: anyone at the sign-in may hide what it shows.
    */
-  async privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined> {
+  async privateGroupOff(groupname: string, session?: boolean, caller?: string): Promise<string | undefined> {
+    const { uid, sid } = this.access!;
     if (isVisitor(this.access!)) throw new Error('sign in first');
     const { attrs: { gid } } = await this.privateGroup(groupname);
     const handover = await this.changeSignIn((access) => withPrivateGroupOff(access, gid), session);
-    if (session) endPrivateGroupSockets(this.config.sessionPath, gid);
+    if (session) endPrivateGroupHolds(this.config.sessionPath, gid);
+    const killed = await this.config.cem.signalUid(uid, 'SIGKILL', {
+      where: (access, command) =>
+        command.id !== caller && access.gids.includes(gid) && (command.tty === this.name || (session === true && sid !== undefined && access.sid === sid)),
+    });
+    if (killed > 0) logger.info('private group turned off: its commands killed', { tty: this.name, uid, gid, killed });
+    return handover;
+  }
+
+  /**
+   * Make this shell's sign-in, and with `session` its session's and every shell of it, show things
+   * as the group `groupname` sees them (`show-as --session`, `Access.showAs`): only what both the
+   * group and the account may read, and no writes but a device's controls, until it is stopped with
+   * the password (`stopShowingAs`) or the sign-in ends. It needs no password, showing less; an
+   * administrator's sign-in leaves admin mode. With `session` it returns the handover token, as
+   * `login` does.
+   */
+  async showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined> {
+    const access = this.access!;
+    const shown = await showAsGroupNamed(this.config.vfs, access, groupname);
+    if (access.showAs === shown.showAs) return undefined;
+    const gid = shown.showAs!;
+    const handover = await this.changeSignIn((each) => showAsGroup(each, gid), session);
+    await this.recordAccess({ event: 'show-as', path: join(GROUPS_PATH, groupname) });
+    logger.info('sign-in shows things as a group', { tty: this.name, uid: access.uid, gid, session: session === true });
+    return handover;
+  }
+
+  /**
+   * Make this shell's sign-in, and with `session` its session's and every shell of it, show
+   * everything the account may see again, after it showed things as a group (`showAsSignIn`). The
+   * account must still be allowed to sign in, and `password` must be its own, tried no faster than
+   * `signInThrottle` lets a sign-in be: whoever was shown things does not get the rest. Its admin
+   * roles in groups are read again as they are now; admin mode is not taken up again.
+   */
+  async stopShowingAs(password: string, session?: boolean): Promise<string | undefined> {
+    const access = this.access!;
+    if (isVisitor(access)) throw new Error('sign in first');
+    if (access.showAs === undefined) throw new Error('this does not show things as a group');
+    let adminGids: GroupId[];
+    try {
+      const account = await this.accountOf(access.uid);
+      if (!account) throw new Error(AUTHENTICATION_FAILED);
+      const refusal = loginRefusal(account.node.attrs);
+      if (refusal) throw new Error(refusal);
+      if (!await checkAccountPassword(this.config.vfs, join(USERS_PATH, account.name), password, { from: this.from })) throw new Error(AUTHENTICATION_FAILED);
+      adminGids = (await memberGidsOf(this.config.vfs, ADMIN_ACCESS, account.name)).adminGids;
+    } catch (error) {
+      await this.recordAccess({ event: 'show-as-stop-failed', reason: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    const change = (each: Access): Access => {
+      const { showAs: _, adminGids: __, ...rest } = each;
+      const admins = adminGids.filter((gid) => rest.gids.includes(gid) && gid !== ADMIN_GID && gid !== GUEST_GID);
+      return { ...rest, ...(admins.length > 0 ? { adminGids: admins } : {}) };
+    };
+    const handover = await this.changeSignIn(change, session);
+    await this.recordAccess({ event: 'show-as-stop' });
+    logger.info('sign-in shows everything again', { tty: this.name, uid: access.uid, session: session === true });
     return handover;
   }
 
   /**
    * Sign this shell out, back to the guest, and with `session` its session too, under a new secret
-   * whose handover token it returns, as `login` does.
+   * whose handover token it returns, ending what it read through a private group, as `login` does.
    */
   async logout(session?: boolean): Promise<string | undefined> {
     // Recorded as whoever is signing out, before the access is the guest's.
@@ -1591,7 +1680,8 @@ export class Shell implements TtyIf {
           },
         },
       );
-      return renewed.handover!.token;
+      endPrivateGroupHolds(this.config.sessionPath);
+      return this.handOver(renewed);
     }
   }
 

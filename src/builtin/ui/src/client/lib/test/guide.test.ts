@@ -64,7 +64,7 @@ Deno.test('a relative link resolves within the guide and never out of it', () =>
 });
 
 Deno.test('a link to a generated reference page goes to the live page, at the same entry', () => {
-  assertEquals(liveRoute('reference/commands-core.md', 'share-set'), '/docs/commands#cmd-share-set');
+  assertEquals(liveRoute('reference/commands-core.md', 'access-set'), '/docs/commands#cmd-access-set');
   assertEquals(liveRoute('reference/commands.md'), '/docs/commands');
   assertEquals(liveRoute('reference/settings.md', 'cfg_trash_retention_days'), '/docs/settings#set-CFG_TRASH_RETENTION_DAYS');
   assertEquals(liveRoute('reference/environment.md', 'set-by-the-deployment'), '/docs/environment#env-deployment');

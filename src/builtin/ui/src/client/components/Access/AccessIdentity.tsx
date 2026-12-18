@@ -1,7 +1,7 @@
 import { Avatar, Badge, Center, Group, HoverCard, Loader, ScrollArea, Stack, Text } from '@mantine/core';
 import { IconPencil } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { GroupMember, GroupMemberPage, ShareGrant } from '@ein/api';
+import type { AccessGrant, GroupMember, GroupMemberPage } from '@ein/api';
 import { countOf } from '../../lib/count-of.ts';
 import { adminsEditText, type adminsWhoEdit } from '../../lib/share.ts';
 import { shq } from '../../lib/shquote.ts';
@@ -26,7 +26,7 @@ function PersonAvatar({ path, name, size = AVATAR }: { path?: string; name: stri
  * What a row calls a grantee, in words rather than account names: the group every signed-in person
  * is in is everyone with an account, a group says how many people it reaches.
  */
-const grantLabel = (grant: Pick<ShareGrant, 'kind' | 'name' | 'title' | 'members' | 'role'>): { name: string; detail?: string } => {
+const grantLabel = (grant: Pick<AccessGrant, 'kind' | 'name' | 'title' | 'members' | 'role'>): { name: string; detail?: string } => {
   if (grant.kind === 'user') return { name: grant.title ?? grant.name, detail: grant.title ? grant.name : undefined };
   if (grant.role === 'everyone') return { name: 'Everyone with an account', detail: `The ${grant.title ?? grant.name} group` };
   return {
@@ -60,7 +60,7 @@ export function OwnerIdentity({ name, username, path, you }: { name: string; use
 }
 
 /** The members of a group, its admins marked, listed for an administrator who rests the pointer on its row. */
-function GroupMembers({ grant, editors }: { grant: ShareGrant; editors?: string }) {
+function GroupMembers({ grant, editors }: { grant: AccessGrant; editors?: string }) {
   const [members, setMembers] = useState<GroupMemberPage | null | undefined>(undefined);
 
   const load = async () => {
@@ -115,7 +115,7 @@ function GroupMembers({ grant, editors }: { grant: ShareGrant; editors?: string 
  * group lists its members when the pointer rests on it, for an administrator: whom it reaches is
  * group membership, which only they may read.
  */
-export function GrantIdentity({ grant, showMembers, admins }: { grant: ShareGrant; showMembers: boolean; admins?: ReturnType<typeof adminsWhoEdit> }) {
+export function GrantIdentity({ grant, showMembers, admins }: { grant: AccessGrant; showMembers: boolean; admins?: ReturnType<typeof adminsWhoEdit> }) {
   const editors = admins ? adminsEditText(admins) : undefined;
   if (grant.kind === 'group' && showMembers && grant.role !== 'everyone') return <GroupMembers grant={grant} editors={editors} />;
   const label = grantLabel(grant);

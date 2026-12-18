@@ -1,5 +1,5 @@
 import { Alert, Badge, Box, Group, Paper, SimpleGrid, Stack, Switch, Text, TextInput, Title } from '@mantine/core';
-import { IconAlertTriangle, IconDoorEnter, IconShare, IconUserPlus } from '@tabler/icons-react';
+import { IconAlertTriangle, IconDoorEnter, IconLockAccess, IconUserPlus } from '@tabler/icons-react';
 import { type ReactNode, useId, useMemo } from 'react';
 import type { ConfigEntry } from '@ein/api';
 import type { UseConfigResult } from '../../../hooks/useConfig.ts';
@@ -88,21 +88,21 @@ export function AccountDefaults({ config }: DefaultsProps) {
       />
     )),
   );
-  const sharingGroup = saved('CFG_DEFAULT_SHARE_GROUP');
+  const sharingGroup = saved('CFG_DEFAULT_ACCESS_GROUP');
   const sharing = present(
     row(
-      'CFG_DEFAULT_SHARE_OWNER',
+      'CFG_DEFAULT_ACCESS_OWNER',
       'Owner',
       'Who owns it. Empty: whoever creates it.',
       (draft, entry) => <UserSelect id={draft.controlId} value={draft.value} onChange={draft.setValue} disabled={draft.busy} emptyLabel={emptyLabel(entry)} />,
     ),
     row(
-      'CFG_DEFAULT_SHARE_GROUP',
+      'CFG_DEFAULT_ACCESS_GROUP',
       'Group',
       "The group it is shared with, whose members get the group's access.",
       (draft, entry) => <GroupSelect id={draft.controlId} value={draft.value} onChange={draft.setValue} disabled={draft.busy} emptyLabel={emptyLabel(entry)} />,
     ),
-    row('CFG_DEFAULT_SHARE_MODE', 'Permissions', 'What the owner, the group and anyone else may do with it.', (draft) => (
+    row('CFG_DEFAULT_ACCESS_MODE', 'Permissions', 'What the owner, the group and anyone else may do with it.', (draft) => (
       <PermissionsInput
         id={draft.controlId}
         labelledBy={draft.labelId}
@@ -114,7 +114,7 @@ export function AccountDefaults({ config }: DefaultsProps) {
     ), true),
   );
   const defaultGroups = parseGroupList(saved('CFG_DEFAULT_USER_GROUPS') ?? '');
-  const owner = saved('CFG_DEFAULT_SHARE_OWNER');
+  const owner = saved('CFG_DEFAULT_ACCESS_OWNER');
 
   return (
     <Stack gap='lg'>
@@ -150,9 +150,9 @@ export function AccountDefaults({ config }: DefaultsProps) {
         {sharing.length > 0 && (
           <DefaultsCard
             hue='teal'
-            icon={<IconShare size={22} />}
-            title='Sharing'
-            state={sharingSentence(owner ? userTitle(owner) : '', sharingGroup ? groupTitle(sharingGroup) : '', saved('CFG_DEFAULT_SHARE_MODE') ?? '')}
+            icon={<IconLockAccess size={22} />}
+            title='Access'
+            state={sharingSentence(owner ? userTitle(owner) : '', sharingGroup ? groupTitle(sharingGroup) : '', saved('CFG_DEFAULT_ACCESS_MODE') ?? '')}
             caption='What anything created as shared starts with.'
           >
             {sharing}

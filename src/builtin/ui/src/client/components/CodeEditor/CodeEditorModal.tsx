@@ -162,7 +162,7 @@ type Session = { request: CodeEditorRequest; opening: number };
 
 /**
  * The one code editor dialog, mounted at the app root like the lightbox and
- * the sharing dialog.
+ * the access dialog.
  *
  * Anything may ask for it with `openCodeEditor`; the request lives in a signal
  * because the asking control is usually a `Menu.Item`, whose dropdown Mantine

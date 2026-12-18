@@ -4,9 +4,11 @@
  * Albums, people, locations and devices all carry one.
  */
 
+import { resolve } from '@std/path';
 import type { Access } from '../access/types.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import { COVER_LINK_NAME } from '../paths.ts';
+import { matchLinkAccess } from '../access/private-links.ts';
 
 export { COVER_LINK_NAME };
 
@@ -31,4 +33,6 @@ export const setCover = async (vfs: ModuleVFS, access: Access, ownerPath: string
     props: { uid: opts.uid ?? access.uid, gid: opts.gid ?? access.gid, mode: 0o777, softlink: target },
     ...(opts.attrs ? { attrs: opts.attrs } : {}),
   });
+  // A cover chosen among private media is listed only to whoever may read it.
+  await matchLinkAccess(vfs, [resolve(ownerPath, target)]);
 };

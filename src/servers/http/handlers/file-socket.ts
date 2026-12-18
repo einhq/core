@@ -22,8 +22,8 @@
  * 4000 + the HTTP status the same refusal would get (`NODE_SOCKET_CLOSE`).
  */
 
-import { ADMIN_UID, isVisitor, linkLive, verifyAccess } from '../../../lib/access/mod.ts';
-import { holdPrivateGroupSocket, privateGidsOn, withPrivateGroupsOff } from '../../../lib/auth/private-groups.ts';
+import { ADMIN_UID, isVisitor, linkLive } from '../../../lib/access/mod.ts';
+import { holdThroughPrivateGroups } from '../../../lib/auth/private-groups.ts';
 import type { GroupId } from '../../../lib/mode/types.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import type { Access } from '../../../lib/access/types.ts';
@@ -35,6 +35,7 @@ import { NodeAccessDeniedError, NodeFrozenError, NodeNotFoundError, NodeReadonly
 import { isSocketConnection } from '../../../registries/socket/types.ts';
 import { NODE_TYPE_SOCKET } from '../../../vfs/types/socket.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
+import { privateGroupsTaken } from '../private-groups-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import type { HttpServerConfig } from '../types.ts';
 import type { OpenSockets } from '../ws/open-sockets.ts';
@@ -81,24 +82,6 @@ async function socketAccess(config: SocketConfig, req: Request, url: URL, path: 
   const { access, sessionPath } = await getSession(config, req.headers, { create: false, refresh: false });
   if (await refusesGuest(config, access)) return refusal(NODE_SOCKET_CLOSE.signIn, 'sign in first');
   return { access, visitor: isVisitor(access), sessionPath };
-}
-
-/**
- * The private groups on in `access` that opening the node at `path` with `mode` takes: all of them
- * when it could not be opened with them off, none when it could.
- */
-async function privateGroupsTaken(config: SocketConfig, access: Access, path: string, mode: Mode): Promise<GroupId[]> {
-  const on = privateGidsOn(access);
-  if (on.length === 0) return [];
-  const without = withPrivateGroupsOff(access);
-  try {
-    const node = await config.vfs.get(without, await config.vfs.resolvePath(without, path));
-    const levels = mode === 'r' ? ['r' as const] : mode === 'w' ? ['w' as const] : ['r' as const, 'w' as const];
-    if (levels.every((level) => verifyAccess(without, node.props, level))) return [];
-  } catch {
-    // not reached without them
-  }
-  return on;
 }
 
 /** Open the node at `path` as `access`, or say why not. */
@@ -209,7 +192,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
       } else {
         opened = through ?? await openNode(config, grant.access, path, mode);
         if (grant.sessionPath && !('code' in opened)) {
-          const gids = await privateGroupsTaken(config, grant.access, path, mode);
+          const gids = await privateGroupsTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode]);
           if (gids.length > 0) heldBy = { sessionPath: grant.sessionPath, gids };
         }
       }
@@ -231,7 +214,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
     logger.debug('a socket opened a node', { path, mode, from });
   }
   if (heldBy) {
-    const release = holdPrivateGroupSocket(heldBy.sessionPath, heldBy.gids, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
+    const release = holdThroughPrivateGroups(heldBy.sessionPath, heldBy.gids, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
     socket.addEventListener('close', release, { once: true });
   }
   if (mode === 'w') writeFromSocket(socket, handle, path);

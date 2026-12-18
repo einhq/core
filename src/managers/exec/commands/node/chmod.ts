@@ -4,7 +4,7 @@ import { chmodToMode } from '../../../../lib/mode/mod.ts';
 import { NodePropsUpdate } from '../../../../vfs/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { applySubtree } from './share/walk.ts';
+import { applySubtree } from './access/walk.ts';
 
 export const chmod = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {

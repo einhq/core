@@ -1,6 +1,6 @@
 import { MOD_PATH } from '../../paths.ts';
 import { assertEquals } from '@std/assert';
-import { parseRc, quoteRcValue, setRcEntry, unsetRcEntry, withLinesLast } from '../rc-file.ts';
+import { parseRc, quoteRcValue, renameRcEntry, setRcEntry, unsetRcEntry, withLinesLast } from '../rc-file.ts';
 
 Deno.test('rc-file', async (t) => {
   await t.step('sets a key on an empty file', () => {
@@ -58,6 +58,17 @@ Deno.test('rc-file', async (t) => {
   await t.step('unsetting a key that is not there changes nothing', () => {
     const text = "export CFG_B='2'\n";
     assertEquals(unsetRcEntry(text, 'CFG_A'), text);
+  });
+
+  await t.step('renames a key where it stands, its value as it was, an empty one too', () => {
+    const text = "export CFG_A='1'\nexport CFG_OLD=''\nexport CFG_B='2'\n";
+    assertEquals(renameRcEntry(text, 'CFG_OLD', 'CFG_NEW'), "export CFG_A='1'\nexport CFG_NEW=''\nexport CFG_B='2'\n");
+    assertEquals(renameRcEntry("export CFG_OLD_X='1'\n", 'CFG_OLD', 'CFG_NEW'), "export CFG_OLD_X='1'\n");
+  });
+
+  await t.step('a renamed key the file has under its new name already is dropped', () => {
+    const text = "export CFG_OLD='1'\nexport CFG_NEW='2'\n";
+    assertEquals(renameRcEntry(text, 'CFG_OLD', 'CFG_NEW'), "export CFG_NEW='2'\n");
   });
 
   await t.step('parses the last assignment, as sourcing would', () => {

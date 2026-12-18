@@ -192,7 +192,7 @@ export type LinkEntry = {
   /** Absolute path of the link itself, including any mount prefix. */
   absPath: string;
   parentId: NodeId;
-  /** The path the link points at. */
+  /** The path the link points at; a relative link's resolved against the directory it sits in. */
   target: string;
   node: Node;
 };

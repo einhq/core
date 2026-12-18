@@ -108,13 +108,13 @@ const audienceOf = async (vfs: ModuleVFS, name: string): Promise<Audience> => {
 
 /**
  * Whether `access` may use the module `name`: it is everyone's, `access` is an administrator's, or
- * `access` is in one of its groups. A module kept to groups none of which exists is the
- * administrator's alone.
+ * `access` is in one of its groups; an access that shows things as a group (`Access.showAs`) is in
+ * that group alone. A module kept to groups none of which exists is the administrator's alone.
  */
 export const mayUseModule = async (vfs: ModuleVFS, access: Access, name: string): Promise<boolean> => {
   if (isAdmin(access)) return true;
   const audience = await audienceOf(vfs, name);
-  return !audience || audience.some((gid) => access.gids.includes(gid));
+  return !audience || audience.some((gid) => access.showAs !== undefined ? gid === access.showAs : access.gids.includes(gid));
 };
 
 /** The gids of the groups `name` is kept to, `undefined` when it is everyone's: what the browser sorts its pages by. */

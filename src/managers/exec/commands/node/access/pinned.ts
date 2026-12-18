@@ -6,7 +6,7 @@ import type { NodePath, NodeQueryCursor, NodeQueryEntry, NodeVFS } from '../../.
 const PINNED_PAGE = 500;
 
 /**
- * The nodes below `path` that keep their own sharing (`share-set --pin`) and `access` can read, in
+ * The nodes below `path` that have their own access (`access-set --pin`) and `access` can read, in
  * no set order: found through the index on the pin rather than by walking the subtree, since a pin
  * is rare and a subtree is not.
  */

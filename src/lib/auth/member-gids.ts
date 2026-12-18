@@ -74,7 +74,7 @@ export const isMemberOf = async (vfs: ModuleVFS, access: Access, groupname: stri
  * (`GroupAttrs.private`). Groups `access` may not list, and nodes there that are not groups, are
  * skipped.
  */
-const resolveMemberGids = async (
+export const memberGidsOf = async (
   vfs: ModuleVFS,
   access: Access,
   username: string,
@@ -143,7 +143,7 @@ export const userAccess = async (
   username: string,
   userNode: Node<UserAttrs>,
 ): Promise<Access> => {
-  const member = await resolveMemberGids(vfs, access, username);
+  const member = await memberGidsOf(vfs, access, username);
   // The primary group counts whatever: a private group is never one.
   const privateGids = member.privateGids.filter((gid) => gid !== userNode.attrs.gid);
   const gids = sessionGids(userNode.attrs, member.gids.filter((gid) => !privateGids.includes(gid)));
@@ -182,14 +182,19 @@ export const groupGid = async (vfs: ModuleVFS, name: string): Promise<number | u
   }
 };
 
-/** Whether `access` is in the group `gid`; an administrator is in `admin` whatever the gids say. */
-const inGroup = (access: Access, name: string, gid: number): boolean => access.gids.includes(gid) || (name === ADMIN_GROUPNAME && isAdmin(access));
+/**
+ * Whether `access` is in the group `gid`; an administrator is in `admin` whatever the gids say. An
+ * access that shows things as a group (`Access.showAs`) is in that group alone, as the group sees
+ * things: another group's entries are not for it, and its home is out of the shown group's reach.
+ */
+const inGroup = (access: Access, name: string, gid: number): boolean =>
+  access.showAs !== undefined ? gid === access.showAs : access.gids.includes(gid) || (name === ADMIN_GROUPNAME && isAdmin(access));
 
 /**
  * The entries of `dir` named after a group `access` is in, by name: what a directory of per-group
  * entries (`/groups`, `/etc/bashrc.d`) holds for whoever `access` is. `dir` is listed as the
  * administrator, since the guest and a share link may not list `/groups`, and only the caller's own
- * groups are answered.
+ * groups are answered: for an access shown as a group, that group alone.
  */
 export const groupEntriesFor = async (vfs: ModuleVFS, access: Access, dir: string): Promise<string[]> => {
   let names: string[];

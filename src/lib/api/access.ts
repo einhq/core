@@ -1,13 +1,13 @@
 import type { GroupId, UserId } from './ids.ts';
 import type { GroupRole } from './users.ts';
 
-export type ShareInfo = {
+export type AccessInfo = {
   path: string;
   type: string;
   /** What a page calls the node: its title, its name, or the last part of its path. */
   title: string;
   /** `personPath`: the person the account is, whose picture stands for it, as for `users`. */
-  owner: { uid: UserId; username?: string; title?: string; path?: string; personPath?: string; level: ShareLevel };
+  owner: { uid: UserId; username?: string; title?: string; path?: string; personPath?: string; level: GrantLevel };
   /** The node's own group, whether or not a group node still carries that gid. */
   group: { gid: GroupId; groupname?: string };
   mode: number;
@@ -18,10 +18,10 @@ export type ShareInfo = {
    * dialog for editing.
    */
   canEdit: boolean;
-  preset: SharePreset;
-  everyone: ShareLevel;
+  preset: AccessPreset;
+  everyone: GrantLevel;
   pinned: boolean;
-  grants: ShareGrant[];
+  grants: AccessGrant[];
   /**
    * The system default, resolved against the node's owner, and whether this node is
    * already on it. Sent with the rest so the dialog can offer "Default" without
@@ -71,28 +71,28 @@ export type ShareInfo = {
     everyone: boolean;
   }[];
   /**
-   * Nodes below this one that keep their own sharing (`share-set --pin`), so a change made here
+   * Nodes below this one that have their own access (`access-set --pin`), so a change made here
    * does not reach them — the first `EXCEPTIONS_SHOWN` the caller can read, of `exceptionCount`.
    */
-  exceptions: ShareException[];
+  exceptions: AccessException[];
   exceptionCount: number;
 };
 
-/** How many of a node's exceptions `share-info` lists. */
+/** How many of a node's exceptions `access-info` lists. */
 export const EXCEPTIONS_SHOWN = 50;
 
-/** A node below the one asked about that keeps its own sharing. */
-export type ShareException = {
+/** A node below the one asked about that has its own access. */
+export type AccessException = {
   path: string;
   type: string;
   name: string;
   /** Its own sharing, in the dialog's three states. */
-  preset: SharePreset;
+  preset: AccessPreset;
   /** Private media (EIN-2040): the title, or the name, of the private group it is in, seen only while that group is on. */
   privateIn?: string;
 };
 
-/** A share link, as `share-link` and `share-info` answer about it. */
+/** A share link, as `share-link` and `access-info` answer about it. */
 export type ShareLink = {
   id: string;
   /** The node it opens, where it is now. */
@@ -123,7 +123,7 @@ export type ShareLinkCreated = {
   link: ShareLink;
   /** Nodes the link opens, the named one included. */
   updated: number;
-  /** Nodes left out with everything below them, because they keep their own sharing. */
+  /** Nodes left out with everything below them, because they have their own access. */
   pinned: number;
   /** Nodes left out because the creator may not change them. */
   failed: number;
@@ -155,23 +155,23 @@ export type HeldShareLink = {
 };
 
 /**
- * What one grantee may do, in the terms a sharing dialog talks in.
+ * What one grantee may do, in the terms an access dialog talks in.
  *
  * The whole point is that `rwx` triples do not survive contact with an end
  * user: the three states below are the only ones a sharing UI ever needs, and
  * naming them here keeps the mapping to mode bits in one place instead of
  * spread over every caller that builds a mode.
  */
-export type ShareLevel = 'none' | 'view' | 'edit';
+export type GrantLevel = 'none' | 'view' | 'edit';
 
 /**
- * How wide a node's access is, in the three states a sharing dialog offers.
+ * How wide a node's access is, in the three states an access dialog offers.
  *
  * Derived from the bits rather than stored: there is no fourth source of truth
  * to keep in step, and a node changed from the shell reports the same preset
  * the dialog would have set.
  */
-export type SharePreset = 'private' | 'shared' | 'everyone';
+export type AccessPreset = 'private' | 'shared' | 'everyone';
 
 /** One person's standing with a node, and what grants it. */
 export type EffectiveEntry = {
@@ -179,7 +179,7 @@ export type EffectiveEntry = {
   path: string;
   username: string;
   title?: string;
-  level: ShareLevel;
+  level: GrantLevel;
   /**
    * Which rule granted it, in the order `verifyAccess` checks them; `group-admin` is an admin of
    * `viaGroup` editing what that group may only read.
@@ -194,10 +194,10 @@ export type EffectiveEntry = {
   whileOn?: string;
 };
 
-/** One editable row in the sharing dialog. */
-export type ShareGrant = {
+/** One editable row in the access dialog. */
+export type AccessGrant = {
   kind: 'group' | 'user';
-  /** gid or uid — what `share-set` names the grantee by. */
+  /** gid or uid — what `access-set` names the grantee by. */
   id: GroupId | UserId;
   name: string;
   title?: string;
@@ -205,7 +205,7 @@ export type ShareGrant = {
   path?: string;
   /** Users only: the person the account is, whose picture stands for it before the user node's. */
   personPath?: string;
-  level: ShareLevel;
+  level: GrantLevel;
   /**
    * `primary` is the node's own group, written through the mode bits; `acl` is
    * an entry in the access control list. The dialog has to keep them apart
@@ -226,12 +226,12 @@ export type ShareGrant = {
   private?: true;
 };
 
-/** What one `share-set` did, over every path it was given. */
-export type ShareSetResult = {
+/** What one `access-set` did, over every path it was given. */
+export type AccessSetResult = {
   ok: true;
   /** Nodes written, the named ones included. */
   updated: number;
-  /** Nodes left alone, with everything below them, because they keep their own sharing (`--pin`). */
+  /** Nodes left alone, with everything below them, because they have their own access (`--pin`). */
   pinned: number;
   /** Nodes not descended into because something else is mounted there. */
   skipped: number;

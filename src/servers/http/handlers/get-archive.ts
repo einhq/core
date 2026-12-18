@@ -1,9 +1,12 @@
 import { configure, ZipWriter } from '@zip-js/zip-js';
 import { Access } from '../../../lib/access/mod.ts';
+import { holdThroughPrivateGroups } from '../../../lib/auth/private-groups.ts';
+import type { GroupId } from '../../../lib/mode/types.ts';
 import { createLogger } from '../../../managers/logger/mod.ts';
 import { NodeAccessDeniedError, NodeNotFoundError, NodePath } from '../../../vfs/mod.ts';
 import { ArchiveTicket, ArchiveTicketStore } from '../archive-tickets.ts';
 import type { DownloadLog } from '../download-log.ts';
+import { privateGroupsTaken } from '../private-groups-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import { HttpServerConfig } from '../types.ts';
 
@@ -71,6 +74,14 @@ export async function handleGetArchive(
 
   await downloads?.archive(access, sessionPath, from, ticket.entries.map((entry) => entry.path));
 
+  // An archive with a file the session reads only through a private group that is on ends when
+  // the session turns it off.
+  let taken: GroupId[] = [];
+  for (const entry of ticket.entries) {
+    taken = await privateGroupsTaken(config.vfs, access, entry.path);
+    if (taken.length > 0) break;
+  }
+
   // The zip is assembled into one side of this and served from the other. There is no
   // Content-Length either way: the size of an entry is known only once it has been written,
   // and by then its bytes are already on the wire.
@@ -91,10 +102,17 @@ export async function handleGetArchive(
   // Deliberately not awaited: the writes only make progress as the client consumes the
   // body, which cannot start until this handler has returned it. Backpressure comes for
   // free — a stalled reader stalls the reads feeding the zip.
+  let cut = false;
+  const end = (reason: string) => {
+    cut = true;
+    logger.info('an archive under way ended', { reason });
+    fail(new Error(reason));
+  };
+  const held = sessionPath && taken.length > 0 ? holdThroughPrivateGroups(sessionPath, taken, end) : undefined;
   void writeEntries(config, access, ticket, zipOut.writable).catch((error) => {
-    logger.error('archive stream failed', { token, error });
+    if (!cut) logger.error('archive stream failed', { token, error });
     fail(error);
-  });
+  }).finally(() => held?.());
 
   return new Response(zipOut.readable.pipeThrough(guard), { headers: responseHeaders });
 }

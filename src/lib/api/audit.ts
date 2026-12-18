@@ -93,7 +93,8 @@ export type AuditEntry = AuditRecord & { username?: string };
 /**
  * What happened. `download` is an original file's contents sent to someone, saved or shown;
  * `download-archive` a selection sent as one zip; `link-open` a share link opened; `group-on` a
- * private group turned on with the password (`group-use`).
+ * private group turned on with the password (`group-use`); `show-as` a sign-in made to show things as
+ * one of its groups and `show-as-stop` the password given to show everything again (`show-as --session`).
  */
 export type AccessEvent =
   | 'sign-in'
@@ -103,6 +104,9 @@ export type AccessEvent =
   | 'elevate-failed'
   | 'group-on'
   | 'group-on-failed'
+  | 'show-as'
+  | 'show-as-stop'
+  | 'show-as-stop-failed'
   | 'link-open'
   | 'download'
   | 'download-archive';
@@ -115,6 +119,9 @@ export const ACCESS_EVENTS: readonly AccessEvent[] = [
   'elevate-failed',
   'group-on',
   'group-on-failed',
+  'show-as',
+  'show-as-stop',
+  'show-as-stop-failed',
   'link-open',
   'download',
   'download-archive',

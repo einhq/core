@@ -49,7 +49,7 @@ export function NodeAttributes({ path, stat, refetch }: NodeAttributesProps) {
 
   if (!stat) return null;
 
-  const editable = stat.share?.canEdit ?? canWrite(stat.node.props, access);
+  const editable = stat.access?.canEdit ?? canWrite(stat.node.props, access);
   const parsed = parseAttrsJson(text);
   const args = parsed.ok ? attrsWriteArgs(original, parsed.value, shq) : [];
   const dirty = text !== pretty(original);

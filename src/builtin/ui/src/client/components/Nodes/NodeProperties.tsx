@@ -1,5 +1,5 @@
 import { ActionIcon, Alert, Badge, Button, Checkbox, Code, Group, Loader, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput } from '@mantine/core';
-import { IconAlertTriangle, IconInfoCircle, IconListDetails, IconPlus, IconShare, IconTrash } from '@tabler/icons-react';
+import { IconAlertTriangle, IconInfoCircle, IconListDetails, IconLockAccess, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
@@ -13,7 +13,7 @@ import { toMillis } from '../../lib/node-entry.ts';
 import { hasBit, type ModeBit, type ModeClass, modeOctal, modeString, parseOctal, withBit } from '../../lib/node-mode.ts';
 import { shq } from '../../lib/shquote.ts';
 import { execCommand } from '../../signals/shell-client.ts';
-import { SharePanel } from '../Share/ShareModal.tsx';
+import { AccessPanel } from '../Access/AccessModal.tsx';
 import { formatWhen } from './NodeRow.tsx';
 
 const CLASSES: { cls: ModeClass; label: string }[] = [{ cls: 'owner', label: 'Owner' }, { cls: 'group', label: 'Group' }, { cls: 'other', label: 'Other' }];
@@ -44,8 +44,8 @@ const errorAlert = (error: Error | null, onClose?: () => void) =>
  *
  * The mode grid and the owner/group pickers go to `chmod` and `chown`
  * directly, because that is what an administrator looking at a raw node
- * wants to set. Grants to people and groups live on the Sharing tab, which
- * is the sharing dialog itself; a second editor for the same bits would only
+ * wants to set. Grants to people and groups live on the Access tab, which
+ * is the access dialog itself; a second editor for the same bits would only
  * disagree with it.
  */
 function GeneralTab({ path, stat, editable, refetch }: { path: string; stat: NodeStat; editable: boolean; refetch: () => void }) {
@@ -310,7 +310,7 @@ function AttributesTab({ path, stat, editable, refetch }: { path: string; stat: 
   );
 }
 
-/** The properties dialog's body, whose header names the path: General, Attributes and Sharing tabs. */
+/** The properties dialog's body, whose header names the path: General, Attributes and Access tabs. */
 export function NodeProperties({ path }: { path: string | null }) {
   useSignals();
   const { stat, loading, error, refetch } = useNodeStat(path);
@@ -318,7 +318,7 @@ export function NodeProperties({ path }: { path: string | null }) {
 
   if (!path) return <Text size='sm' c='dimmed'>Select one node to see its properties.</Text>;
 
-  const editable = stat ? (stat.share?.canEdit ?? canWrite(stat.node.props, access)) : false;
+  const editable = stat ? (stat.access?.canEdit ?? canWrite(stat.node.props, access)) : false;
 
   return (
     <Stack gap='sm'>
@@ -329,7 +329,7 @@ export function NodeProperties({ path }: { path: string | null }) {
           <Tabs.List mb='sm'>
             <Tabs.Tab value='general' leftSection={<IconInfoCircle size={14} />}>General</Tabs.Tab>
             <Tabs.Tab value='attributes' leftSection={<IconListDetails size={14} />}>Attributes</Tabs.Tab>
-            <Tabs.Tab value='sharing' leftSection={<IconShare size={14} />}>Sharing</Tabs.Tab>
+            <Tabs.Tab value='access' leftSection={<IconLockAccess size={14} />}>Access</Tabs.Tab>
           </Tabs.List>
           <Tabs.Panel value='general'>
             <GeneralTab path={path} stat={stat} editable={editable} refetch={refetch} />
@@ -337,8 +337,8 @@ export function NodeProperties({ path }: { path: string | null }) {
           <Tabs.Panel value='attributes'>
             <AttributesTab path={path} stat={stat} editable={editable} refetch={refetch} />
           </Tabs.Panel>
-          <Tabs.Panel value='sharing'>
-            <SharePanel path={path} enabled />
+          <Tabs.Panel value='access'>
+            <AccessPanel path={path} enabled />
           </Tabs.Panel>
         </Tabs>
       )}

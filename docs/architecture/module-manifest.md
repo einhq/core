@@ -251,8 +251,8 @@ the choice is left out. The kind must be one the `search` command takes as `--ki
 ```
 
 `ui-build` carries every type into the UI manifest as the module's `types`, for the shell to name
-a node it does not know: its `noun` is what a sentence calls one (the sharing dialog's "Share
-like the place"), the label in lower case when not given, and its `pattern` is the `HatPattern`
+a node it does not know: its `noun` is what a sentence calls one (the access dialog's "Same
+access as the place"), the label in lower case when not given, and its `pattern` is the `HatPattern`
 of its pages, which a dialog about one of its nodes is headed in; without one, or with a name the
 kit has no pattern for, the dialog takes the mixed one.
 
@@ -349,7 +349,7 @@ is under wins, and wins over its type.
 
 ### `ui.shareLinks`
 
-Which nodes the sharing dialog offers a share link for, keyed as `ui.open` is — a node type, or a
+Which nodes the access dialog offers a share link for, keyed as `ui.open` is — a node type, or a
 folder starting and ending with `/`, the longest winning — and how the link opens one:
 
 ```json

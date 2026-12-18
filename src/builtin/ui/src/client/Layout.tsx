@@ -1,10 +1,10 @@
 import { AppShell, Box, MantineProvider } from '@mantine/core';
 import { useDisclosure, useDocumentTitle, useMediaQuery } from '@mantine/hooks';
 import { useSignals } from '@preact/signals-react/runtime';
-import { AppHeader, AppNavbar, CodeEditorModal, DialogHost, DrawerHost, FullscreenHost, NearbyHost, ShareModalHost, ShowOnHost, Terminal } from '@ein/ui/components';
+import { AccessModalHost, AppHeader, AppNavbar, CodeEditorModal, DialogHost, DrawerHost, FullscreenHost, NearbyHost, ShowOnHost, Terminal } from '@ein/ui/components';
 import { CommandPalette } from './components/Palette/CommandPalette.tsx';
 import { ToastHost } from './components/Toast/ToastHost.tsx';
-import { MakePrivateHost } from './components/Share/MakePrivateHost.tsx';
+import { MakePrivateHost } from './components/Access/MakePrivateHost.tsx';
 import { BackToTop } from './components/Layout/BackToTop.tsx';
 import { FloatHost } from './components/Surface/FloatHost.tsx';
 import { PageScrollbar } from './components/Layout/PageScrollbar.tsx';
@@ -47,8 +47,9 @@ import { navArranging } from './signals/nav-arrange.ts';
 import { loadRenditions } from './signals/renditions.ts';
 import { checkSession, watchSession } from './signals/session-check.ts';
 import { watchSignInChanges } from './signals/sign-in-channel.ts';
+import { takeTerminalHandover } from './signals/user.ts';
 import { HEADER_HEIGHT, PHONE_HEADER_HEIGHT, usePhone } from '@ein/ui/hooks';
-import { loginReturnPath, loginUrlFor } from '@ein/ui/lib';
+import { loginReturnPath, loginUrlFor, onSessionHandover } from '@ein/ui/lib';
 import { isInvitePage } from './lib/invite.ts';
 import { forgetShareLink, isShareLinkPage, linkToReopen, shareLinkUrl, withinRoute } from './lib/share-link.ts';
 import { OutOfReach } from './components/RouteProblem/RouteProblem.tsx';
@@ -262,6 +263,11 @@ function Frame({ children }: Props) {
   useEffect(() => {
     if (authenticated) return watchSignInChanges();
   }, [authenticated]);
+  // A command in one of this page's terminals gave the session a new secret: take up its cookie.
+  useEffect(() => {
+    onSessionHandover((handover) => void takeTerminalHandover(handover));
+    return () => onSessionHandover(undefined);
+  }, []);
   useEffect(() => {
     void checkSession();
   }, [location.pathname, location.search]);
@@ -359,7 +365,7 @@ function Frame({ children }: Props) {
       <DialogHost />
       <FullscreenHost />
       <FloatHost />
-      <ShareModalHost />
+      <AccessModalHost />
       <MakePrivateHost />
       <ShowOnHost />
       <NearbyHost />

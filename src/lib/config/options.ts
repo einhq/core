@@ -228,7 +228,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     restarts: ['access-log-purger'],
   },
 
-  /* Users and sharing */
+  /* Users and access */
   {
     key: 'CFG_DEFAULT_USER_GROUPS',
     scope: 'system',
@@ -238,37 +238,38 @@ export const CORE_OPTIONS: ConfigOption[] = [
     label: 'Default groups for new users',
     description:
       'The groups a new account joins besides its own, as a comma-separated list of names. The New user form starts with them ticked, and user-create takes them unless --groups names others.',
-    group: 'Users and sharing',
+    group: 'Users and access',
   },
   {
-    key: 'CFG_DEFAULT_SHARE_MODE',
+    key: 'CFG_DEFAULT_ACCESS_MODE',
     scope: 'system',
     type: 'mode',
     default: '0750',
     label: 'Default permissions',
     description:
       'Who may see and who may change anything created as shared: its owner, its group and everyone else, each with no access, view or edit. Everyone else is visitors who are not signed in, where they may browse, and anyone with an account outside the group. Kept as an octal mode, as in 0750.',
-    group: 'Users and sharing',
+    group: 'Users and access',
   },
   {
-    key: 'CFG_DEFAULT_SHARE_OWNER',
+    key: 'CFG_DEFAULT_ACCESS_OWNER',
     scope: 'system',
     type: 'user',
     default: '',
     emptyMeans: 'the person who creates it',
     label: 'Default owner',
     description: "Who owns anything created as shared; a private album stays its creator's. Leave empty to let whoever creates it own it.",
-    group: 'Users and sharing',
+    group: 'Users and access',
   },
   {
-    key: 'CFG_DEFAULT_SHARE_GROUP',
+    key: 'CFG_DEFAULT_ACCESS_GROUP',
     scope: 'system',
     type: 'group',
-    default: 'users',
+    default: '',
     emptyMeans: "the creator's primary group",
     label: 'Default group',
-    description: 'The group anything created as shared belongs to. This is the grant that lets the rest of the household see it.',
-    group: 'Users and sharing',
+    description:
+      'The group anything created as shared belongs to. Empty, it is the creator’s own group and nobody else sees it until it is shared; name a group, such as users, to let that group see it.',
+    group: 'Users and access',
   },
   {
     key: 'CFG_GUEST_BROWSING',
@@ -278,7 +279,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     label: 'Visitors may browse',
     description:
       "Whether someone who has not signed in may browse the archive as the guest, seeing what is shared with visitors, rather than being asked to sign in. Off, the guest can only sign in or open a share link, in the Web UI and through the API alike. Only on does the assistant's language model answer them. Off for a family's own archive; on for a public demo.",
-    group: 'Users and sharing',
+    group: 'Users and access',
   },
   {
     key: 'CFG_PUBLIC_URL',
@@ -288,7 +289,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     label: 'Public address',
     description:
       'The address people outside reach EiN at, such as https://ein.example.org: a share link is made with it, so one copied on the home network still opens elsewhere.',
-    group: 'Users and sharing',
+    group: 'Users and access',
     emptyMeans: 'the address EiN is opened at',
   },
 
@@ -482,14 +483,14 @@ export const CORE_OPTIONS: ConfigOption[] = [
 
   /* Per-user */
   {
-    key: 'CFG_USER_DEFAULT_SHARE',
+    key: 'CFG_USER_DEFAULT_ACCESS',
     scope: 'user',
     type: 'select',
     choices: ['default', 'private', 'shared', 'everyone'],
     default: 'default',
-    label: 'How widely what you create is shared',
+    label: 'Who has access to what you create',
     description: 'Where anything you create as shared starts out: private, shared with its group, or with everyone who has an account. "Default" follows the system setting.',
-    group: 'Sharing',
+    group: 'Access',
   },
   {
     key: 'CFG_USER_TIME_LOCALE',

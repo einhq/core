@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import type { ShareInfo, ShareSetResult } from '@ein/api';
+import type { AccessInfo, AccessSetResult } from '@ein/api';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { type LinkExpiry, useShare, useShareHolder } from '../../hooks/useShare.ts';
 import { countOf } from '../../lib/count-of.ts';
@@ -24,10 +24,10 @@ import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 import { ExceptionsSection } from './ExceptionsSection.tsx';
 import { LinkSection } from './LinkSection.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
-import { privateMediaExplain, VISIBILITY, VisibilityBadge } from './SharingChip.tsx';
+import { privateMediaExplain, VISIBILITY, VisibilityBadge } from './AccessChip.tsx';
 
 /** A titled part of the dialog. */
-export function ShareSection({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
+export function AccessSection({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <Stack gap='xs'>
       <Group gap='xs' justify='space-between' wrap='nowrap'>
@@ -40,7 +40,7 @@ export function ShareSection({ title, aside, children }: { title: ReactNode; asi
 }
 
 /** What the Default preset does to the node: whom the configured default shares it with, and who then owns it. */
-const defaultExplain = (info: ShareInfo): string => {
+const defaultExplain = (info: AccessInfo): string => {
   const { uid, gid, ownerName, groupName } = info.default;
   const group = info.groups.find((each) => each.gid === gid);
   const shared = `Shared as new things are, with ${group?.title ?? group?.groupname ?? groupName ?? `group ${gid}`}`;
@@ -50,16 +50,16 @@ const defaultExplain = (info: ShareInfo): string => {
 };
 
 /** What a save did, in a sentence or two; failures make it a warning. */
-const saveReport = (result: ShareSetResult): { text: string; warn: boolean } => {
+const saveReport = (result: AccessSetResult): { text: string; warn: boolean } => {
   const parts = ['Saved.'];
   if (result.pinned > 0) {
-    parts.push(result.pinned === 1 ? '1 item inside keeps its own sharing.' : `${countOf(result.pinned, 'item', 'items')} inside keep their own sharing.`);
+    parts.push(result.pinned === 1 ? '1 item inside has its own access.' : `${countOf(result.pinned, 'item', 'items')} inside have their own access.`);
   }
   if (result.failed > 0) parts.push(`${countOf(result.failed, 'item', 'items')} inside were left as they were: you cannot change them.`);
   return { text: parts.join(' '), warn: result.failed > 0 };
 };
 
-type ShareModalProps = {
+type AccessModalProps = {
   /** The node being shared. */
   path: string;
   /** How a link made here opens it, when its page says (a game's: at its page, with its servers). */
@@ -73,24 +73,24 @@ type ShareModalProps = {
  * because the question is the same for all of them and the answer is stored the same way — mode
  * bits plus an access list on the node, which a save gives everything below it.
  */
-export function ShareModal({ path, link, opened, onClose }: ShareModalProps) {
+export function AccessModal({ path, link, opened, onClose }: AccessModalProps) {
   const [shown, setShown] = useState<{ title: string; type: string } | null>(null);
   const pattern = shown ? patternOf(shown.type) : undefined;
   return (
     <Dialog
       opened={opened}
       onClose={onClose}
-      title={shown ? `Share “${shown.title}”` : 'Share'}
-      icon='share'
+      title={shown ? `Access to “${shown.title}”` : 'Access'}
+      icon='lock-access'
       pattern={isHatPattern(pattern) ? pattern : 'mixed'}
       size='lg'
     >
-      <SharePanel path={path} link={link} enabled={opened} onClose={onClose} onInfo={setShown} />
+      <AccessPanel path={path} link={link} enabled={opened} onClose={onClose} onInfo={setShown} />
     </Dialog>
   );
 }
 
-type SharePanelProps = {
+type AccessPanelProps = {
   path: string;
   /** How a link made here opens the node, in place of what its module says of its type or folder. */
   link?: ShareLinkOptions;
@@ -103,15 +103,15 @@ type SharePanelProps = {
 };
 
 /**
- * The sharing dialog's body, so another dialog — the node properties — can carry it as a tab, and
+ * The access dialog's body, so another dialog — the node properties — can carry it as a tab, and
  * the nodes explorer's tool pane can show it; its buttons are the dialog's bar, or a row there.
  *
  * People are changed in a draft and saved together, in one walk over everything below the node; a link is made,
  * changed and deleted at once, since one copied before a save would open nothing. Its visibility —
  * public, restricted, private — is what the rows and links add up to, shown as they change; two
- * presets set the rows to the configured default sharing, or to the owner alone.
+ * presets set the rows to the configured default access, or to the owner alone.
  */
-export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelProps) {
+export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPanelProps) {
   const share = useShare(path, enabled);
   const { info, revision, loading, error } = share;
   const access = useAccessIds();
@@ -122,8 +122,8 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState<{ text: string; warn: boolean } | null>(null);
-  // A node that keeps its own sharing can be given back to what holds it: then the draft shows the
-  // holder's sharing, and a save takes it from there and lets the holder's changes reach it again.
+  // A node that has its own access can be given back to what holds it: then the draft shows the
+  // holder's access, and a save takes it from there and lets the holder's changes reach it again.
   const holder = useShareHolder(path, enabled && info?.pinned === true);
   const [follow, setFollow] = useState(false);
 
@@ -166,14 +166,14 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
   // Private media, in a group off at sign-in, whose owner has no bits of it: a save keeps them so.
   const privateIn = draftPrivateGroup(draft, info);
   const privateName = privateIn && (privateIn.title ?? privateIn.groupname);
-  // A private folder or album hides what it holds, which keeps its own sharing: a save changes it alone.
+  // A private folder or album hides what it holds, which has its own access: a save changes it alone.
   const storedPrivate = isPrivateMedia({ mode: info.mode, gid: info.group.gid }, info.groups.filter((group) => group.private).map((group) => group.gid));
   const noRecursive = storedPrivate && info.type !== 'file';
   const holderNoun = holder && nounOf(holder.type);
   const presets = [
     { label: 'Default', explain: defaultExplain(info), draft: defaultDraft(info) },
     { label: 'Private', explain: 'Only the owner can see it', draft: privateDraft(draft) },
-    ...(holder ? [{ label: `Like the ${holderNoun}`, explain: `Shared as “${holder.title}” is, and changed with it`, draft: openingDraft(holder), follow: true }] : []),
+    ...(holder ? [{ label: `Same access as the ${holderNoun}`, explain: `As “${holder.title}” is, and changed with it`, draft: openingDraft(holder), follow: true }] : []),
   ];
   const chosen = (preset: { draft: ShareDraft; follow?: boolean }) =>
     preset.follow ? follow : !follow && buildShareCommand(path, preset.draft) === buildShareCommand(path, draft);
@@ -217,11 +217,11 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
       <Stack gap='lg'>
         {!editable && <Text size='sm' c='dimmed'>Only {ownerName} and people who can edit it can change who it is shared with.</Text>}
 
-        <ShareSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} privateIn={privateName} />}>
+        <AccessSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} privateIn={privateName} />}>
           <Text size='sm' c='dimmed'>
             {privateName ? privateMediaExplain(privateName) : visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.
           </Text>
-          {info.pinned && holder && !follow && <Text size='sm' c='dimmed'>It keeps its own sharing: changes to the {holderNoun} “{holder.title}” do not reach it.</Text>}
+          {info.pinned && holder && !follow && <Text size='sm' c='dimmed'>It has its own access: changes to that of the {holderNoun} “{holder.title}” do not reach it.</Text>}
           {editable && (
             <Group gap='xs'>
               {presets.map((preset) => (
@@ -241,9 +241,9 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
               ))}
             </Group>
           )}
-        </ShareSection>
+        </AccessSection>
 
-        <ShareSection title='People with access'>
+        <AccessSection title='People with access'>
           <PeopleEditor
             draft={draft}
             onChange={edit}
@@ -270,10 +270,10 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
             lockedKey={lockedPrivateGrant(draft, info.groups)}
           />
           {editable && privateName && <Text size='xs' c='dimmed'>{privateName} keeps Can edit: its members, you among them, make it not private again through it.</Text>}
-        </ShareSection>
+        </AccessSection>
 
         {(linkKind !== undefined || info.links.length > 0) && (
-          <ShareSection title={linkKind?.shows === 'account' ? 'Show it on a screen' : 'Share with a link'}>
+          <AccessSection title={linkKind?.shows === 'account' ? 'Show it on a screen' : 'Share with a link'}>
             <LinkSection
               links={info.links}
               editable={editable}
@@ -285,14 +285,14 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
               onExpiry={(id, expiry) => write(async () => (await share.setLinkExpiry(id, expiry), null))}
               onRemove={(id) => write(async () => (await share.removeLink(id), null))}
             />
-          </ShareSection>
+          </AccessSection>
         )}
 
         {info.exceptionCount > 0 && (
-          <ShareSection
+          <AccessSection
             title={
               <Group gap={6} wrap='nowrap'>
-                <span>With their own sharing</span>
+                <span>With their own access</span>
                 <Badge size='sm' variant='light' color='gray'>{info.exceptionCount}</Badge>
               </Group>
             }
@@ -305,7 +305,7 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
               onFollow={(paths) => write(async () => (await share.shareLikeThis(paths), null))}
               onFollowAll={() => write(async () => (await share.shareAllLikeThis(), null))}
             />
-          </ShareSection>
+          </AccessSection>
         )}
 
         {report && (

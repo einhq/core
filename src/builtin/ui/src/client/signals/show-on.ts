@@ -36,7 +36,7 @@ export type ShowOnTarget = { path: string; title: string; page?: string; keys?: 
 
 /**
  * What the "Show on" dialog, of the screens and speakers EiN reaches, is open for, or `null`. Held
- * here, as the sharing dialog is, so a menu item can open it: the menu's dropdown is unmounted by
+ * here, as the access dialog is, so a menu item can open it: the menu's dropdown is unmounted by
  * the same click.
  */
 export const showOnTarget = signal<ShowOnTarget | null>(null);
@@ -66,8 +66,9 @@ export const showOnNearby = signal(false);
 export const showOnNearbyFiles = signal(false);
 
 /**
- * The groups the user may show things as on a screen (`show-as`): theirs, neither private nor the
- * administrators', guests', `ssh` or `sudo`, nor their own account's; `null` until they are read.
+ * The groups the user may show things as on a screen or in the whole sign-in (`show-as`): theirs
+ * that name an audience, neither private nor the administrators', guests', nor a feature's (`ssh`,
+ * `sudo`, one a module is kept to), nor their own account's; `null` until they are read.
  */
 export const showAsGroups = signal<GroupEntry[] | null>(null);
 
@@ -95,9 +96,16 @@ export function setShowAs(groupname: string | null) {
   else globalThis.localStorage?.removeItem(showAsKey(user));
 }
 
-/** `command` run showing things as the group chosen (`showAsGroupname`), when one is. */
+/**
+ * The group a screen or speaker is given things as, by name: the one chosen (`showAsGroupname`),
+ * unless the whole sign-in shows things as a group (`show-as --session`), which every command of it
+ * already does.
+ */
+const chosenShowAs = (): string | null => currentUser.peek()?.showAs ? null : showAsGroupname.peek();
+
+/** `command` run showing things as the group chosen (`chosenShowAs`), when one is. */
 const shownAs = (command: string): string => {
-  const groupname = showAsGroupname.peek();
+  const groupname = chosenShowAs();
   return groupname ? `show-as ${shq(groupname)} ${command}` : command;
 };
 
@@ -106,9 +114,12 @@ const readShowAsGroups = async (): Promise<void> => {
   const groups = await execFrameCommand<GroupEntry[]>('group-list').catch(() => []);
   const SHOWN_ROLES: (GroupEntry['role'] | undefined)[] = [undefined, 'everyone'];
   showAsGroups.value = groups
-    .filter((group) => user?.gids.includes(group.gid) && !group.private && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
+    .filter((group) => user?.gids.includes(group.gid) && !group.private && !group.feature && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
     .sort((a, b) => (a.title || a.groupname).localeCompare(b.title || b.groupname));
 };
+
+/** Read the groups the user may show things as (`showAsGroups`). */
+export const loadShowAsGroups = (): Promise<void> => readShowAsGroups();
 
 let read: { user: string | undefined; done: Promise<void> } | undefined;
 
@@ -186,7 +197,7 @@ const writeDevice = async <T>(path: string, body: string, query = ''): Promise<T
  * is (`as=`): its driver's word on it, such as "playing Morning song".
  */
 export const showOn = (device: DeviceSummary, target: ShowOnTarget): Promise<ControlAnswer> => {
-  const groupname = showAsGroupname.peek();
+  const groupname = chosenShowAs();
   return writeDevice<ControlAnswer>(`${device.path}/show`, `${target.path}\n`, groupname ? `?as=${encodeURIComponent(groupname)}` : '');
 };
 

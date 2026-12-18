@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { type Access, ADMIN_ACCESS, isVisitor, storedAccess } from '../../lib/access/mod.ts';
 import { groupMembership } from '../../lib/auth/member-gids.ts';
-import { endPrivateGroupSockets, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
+import { endPrivateGroupHolds, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
 import type { GroupId } from '../../lib/mode/types.ts';
 import { GROUPS_PATH, SESSIONS_PATH, USERS_PATH } from '../../lib/paths.ts';
 import type { NodeVFS } from '../../vfs/mod.ts';
@@ -86,8 +86,8 @@ function revise(access: Access, username: string | undefined, groups: Map<GroupI
 
 /**
  * Revise every open shell's and stored session's access by the groups as they are now
- * (`revise`), close the node sockets of a session a lapsed group opened, and kill each command
- * still running with a lapsed group, detached jobs included.
+ * (`revise`), end the node sockets, downloads and streams a session reads only through a lapsed
+ * group, and kill each command still running with a lapsed group, detached jobs included.
  */
 async function revisePrivateGroups(vfs: NodeVFS, cem: ExecutionManager): Promise<void> {
   const sessions = (await vfs.children<SessionAttrs>(ADMIN_ACCESS, SESSIONS_PATH)).filter((entry) => entry.node.type === NODE_TYPE_SESSION && entry.node.attrs.access);
@@ -112,7 +112,7 @@ async function revisePrivateGroups(vfs: NodeVFS, cem: ExecutionManager): Promise
     if (!revised) continue;
     const sessionPath = join(SESSIONS_PATH, entry.name);
     await vfs.update<SessionAttrs>(ADMIN_ACCESS, sessionPath, { attrs: { access: revised.access } });
-    for (const gid of revised.lapsed) endPrivateGroupSockets(sessionPath, gid);
+    for (const gid of revised.lapsed) endPrivateGroupHolds(sessionPath, gid);
     note(stored.uid, revised.lapsed);
   }
 

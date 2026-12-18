@@ -1,13 +1,15 @@
 import { parseByteRange } from '../../../lib/utils/mod.ts';
 import { ResourceSeekMode } from '../../../registries/types.ts';
 import type { Access } from '../../../lib/access/mod.ts';
-import { privateGidsOn, withPrivateGroupsOff } from '../../../lib/auth/private-groups.ts';
+import { privateGroupsSignal } from '../../../lib/auth/private-groups.ts';
+import type { GroupId } from '../../../lib/mode/types.ts';
 import type { AccessVia } from '../../../lib/api/mod.ts';
 import { type Node, type NodeEntry, NodeNotFoundError } from '../../../vfs/mod.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
 import { FileAttrs } from '../../../vfs/types/file.ts';
 import { UI_CACHE_PATH } from '../../../builtin/ui/lib/ui-cache.ts';
 import type { DownloadLog } from '../download-log.ts';
+import { privateGroupsTaken } from '../private-groups-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import { HttpServerConfig } from '../types.ts';
 import { fileBody } from './file-body.ts';
@@ -124,13 +126,14 @@ async function shownRendition(
 }
 
 /**
- * Whether `access` reads `vfsPath` only through a private group it has on (`group-use`): with every
- * private group off it could not. Such a read goes out with `no-store`, so the browser keeps
- * nothing of it to show, by its address or offline, once the group is off.
+ * What ends a response the session at `sessionPath` reads only through the private groups `gids`:
+ * the client going (`req.signal`), or the session turning one of them off. `release` lets the hold
+ * go once the response is over.
  */
-async function throughPrivateGroup(config: HttpServerConfig, access: Access, vfsPath: string): Promise<boolean> {
-  if (privateGidsOn(access).length === 0) return false;
-  return await config.vfs.get(withPrivateGroupsOff(access), vfsPath).then(() => false, () => true);
+function responseSignal(req: Request, sessionPath: string | undefined, gids: GroupId[]): { signal: AbortSignal; release: () => void } {
+  if (!sessionPath || gids.length === 0) return { signal: req.signal, release: () => {} };
+  const held = privateGroupsSignal(sessionPath, gids);
+  return { signal: AbortSignal.any([req.signal, held.signal]), release: held.release };
 }
 
 export async function handleGetFile(config: HttpServerConfig, req: Request, url: URL, opts: GetFileOptions = {}): Promise<Response> {
@@ -194,11 +197,18 @@ export async function serveFile(
     if (shown) ({ entry, node } = shown);
   }
 
+  // What is read only through a private group that is on ends when the session turns it off, and
+  // goes out with `no-store`, so the browser keeps nothing of it to show, by its address or
+  // offline, once the group is off.
+  const taken = await privateGroupsTaken(config.vfs, access, vfsPath);
+
   // A stream keeps no bytes: what is read of it is what its writer writes from now on. Its type
   // goes out as a file's does, so a stream a member writes cannot be a page that runs.
   if (node.type === NODE_TYPE_STREAM) {
     setFileHeaders(responseHeaders, node.attrs.mimetype);
-    return await streamBodyResponse(config, access, entry, responseHeaders.get('Content-Type') ?? undefined, responseHeaders, req.method === 'HEAD');
+    const head = req.method === 'HEAD';
+    const ends = head ? undefined : responseSignal(req, sessionPath, taken);
+    return await streamBodyResponse(config, access, entry, responseHeaders.get('Content-Type') ?? undefined, responseHeaders, head, ends);
   }
 
   // Two shapes of a rendition nobody finished writing, both answered as absent and both
@@ -261,7 +271,7 @@ export async function serveFile(
     responseHeaders.set('Cache-Control', 'private, max-age=31536000, immutable');
   }
 
-  if (await throughPrivateGroup(config, access, vfsPath)) {
+  if (taken.length > 0) {
     responseHeaders.set('Cache-Control', 'no-store');
   }
 
@@ -295,7 +305,8 @@ export async function serveFile(
     }
 
     const fh = await config.vfs.open(access, entry, { mode: 'r' });
-    return new Response(fileBody(fh, size, req.signal), { headers: responseHeaders });
+    const { signal, release } = responseSignal(req, sessionPath, taken);
+    return new Response(fileBody(fh, size, signal, release), { headers: responseHeaders });
   }
 
   const length = range.end - range.start + 1;
@@ -309,9 +320,10 @@ export async function serveFile(
   const fh = await config.vfs.open(access, entry, { mode: 'r' });
   try {
     await fh.seek(range.start, ResourceSeekMode.Start);
-    return new Response(fileBody(fh, length, req.signal), { status: 206, headers: responseHeaders });
   } catch (error) {
     await fh.close();
     throw error;
   }
+  const { signal, release } = responseSignal(req, sessionPath, taken);
+  return new Response(fileBody(fh, length, signal, release), { status: 206, headers: responseHeaders });
 }

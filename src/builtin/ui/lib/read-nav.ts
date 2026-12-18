@@ -5,7 +5,7 @@
  */
 
 import type { Command } from '../../../client/mod.ts';
-import { isAdmin, isVisitor } from '../../../lib/access/verify-access.ts';
+import { isAdmin, isVisitor, withoutShowAs } from '../../../lib/access/verify-access.ts';
 import { NodeNotFoundError } from '../../../vfs/errors.ts';
 import { GROUP_HOMES_PATH, groupHomePath, HOME_UI_NAV_D, HOME_UI_NAV_FILE, UI_NAV_D_PATH, UI_NAV_PATH } from '@ein/paths';
 import { toText } from '@std/streams/to-text';
@@ -32,9 +32,9 @@ const groupsNamed = async (cmd: Command, layers: NamedLayer[]): Promise<string[]
 };
 
 /** A file's JSON, `undefined` when it is not there, a warning when it is not JSON. */
-const readLayer = async (cmd: Command, path: string, warnings: string[]): Promise<NavLayer | undefined> => {
+const readLayer = async (cmd: Command, path: string, warnings: string[], access = cmd.access): Promise<NavLayer | undefined> => {
   try {
-    const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'r' });
+    const handle = await cmd.sys.vfs.open(access, path, { mode: 'r' });
     try {
       return JSON.parse(await toText(handle.readable)) as NavLayer;
     } finally {
@@ -83,10 +83,14 @@ export const readUiNav = async (cmd: Command): Promise<UiNav> => {
   const overlays: NamedLayer[] = [];
   const home = cmd.env.HOME;
   const groupOverlays = groups.map((name) => `${groupHomePath(name)}/${HOME_UI_NAV_FILE}`);
-  for (const path of [UI_NAV_PATH, ...groupOverlays, ...(home ? [`${home}/${HOME_UI_NAV_FILE}`] : [])]) {
+  for (const path of [UI_NAV_PATH, ...groupOverlays]) {
     const layer = await readLayer(cmd, path, warnings);
     if (layer) overlays.push({ source: path, layer });
   }
+  // The account's own arrangement, kept by a sign-in that shows things as a group (`Access.showAs`).
+  const own = home ? `${home}/${HOME_UI_NAV_FILE}` : undefined;
+  const ownLayer = own ? await readLayer(cmd, own, warnings, withoutShowAs(cmd.access)) : undefined;
+  if (own && ownLayer) overlays.push({ source: own, layer: ownLayer });
 
   const memberOf = await groupsNamed(cmd, [...fragments, ...overlays]);
   const nav = resolveNav(fragments, overlays, { admin: isAdmin(cmd.access), guest: isVisitor(cmd.access), groups: memberOf });

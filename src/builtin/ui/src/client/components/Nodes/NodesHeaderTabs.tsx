@@ -1,4 +1,4 @@
-import { IconBraces, IconEye, IconShare } from '@tabler/icons-react';
+import { IconBraces, IconEye, IconLockAccess } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { Fragment, type ReactNode } from 'react';
 import { activeTabOf, type NodeTool, type PaneIndex } from '../../lib/nodes-workspace.ts';
@@ -15,7 +15,7 @@ const toolTabs = (): ToolTab[] => [
   { value: 'preview', label: 'Preview', icon: <IconEye size={16} /> },
   { value: 'attributes', label: 'Attributes', icon: <IconBraces size={16} /> },
   ...panelsOf('nodes.tools').map((panel) => ({ value: panel.id, label: panel.label, icon: <TablerIcon name={panel.icon ?? 'puzzle'} size={16} /> })),
-  { value: 'sharing', label: 'Sharing', icon: <IconShare size={16} /> },
+  { value: 'access', label: 'Access', icon: <IconLockAccess size={16} /> },
 ];
 
 /**

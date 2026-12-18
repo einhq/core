@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { shq } from '../lib/shquote.ts';
 import { execCommand } from '../signals/shell-client.ts';
-import type { ShareInfo } from './useShare.ts';
+import type { AccessInfo } from './useShare.ts';
 
 /** What `stat -L` returns: the node itself, links included. */
 export type StatNode = {
@@ -22,10 +22,10 @@ export type StatNode = {
   attrs: Record<string, unknown>;
 };
 
-export type NodeStat = { node: StatNode; share: ShareInfo | null };
+export type NodeStat = { node: StatNode; access: AccessInfo | null };
 
 /**
- * A node's full record for the properties panel, plus what `share-info`
+ * A node's full record for the properties panel, plus what `access-info`
  * adds: names for the ids, and the server's own answer to "may I edit this",
  * which sees access-list grants the client-side check cannot.
  */
@@ -49,10 +49,10 @@ export function useNodeStat(
     setLoading(true);
     Promise.all([
       execCommand<StatNode>(`stat -L ${shq(path)}`),
-      execCommand<ShareInfo>(`share-info ${shq(path)}`).catch(() => null),
-    ]).then(([node, share]) => {
+      execCommand<AccessInfo>(`access-info ${shq(path)}`).catch(() => null),
+    ]).then(([node, access]) => {
       if (cancelled) return;
-      setStat({ node, share });
+      setStat({ node, access });
       setStatPath(path);
       setError(null);
     }).catch((err) => {

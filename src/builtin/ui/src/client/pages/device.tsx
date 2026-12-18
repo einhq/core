@@ -325,7 +325,7 @@ export default function DevicePage() {
         pattern='device'
         flowContent
         actions={{
-          share: info.path,
+          access: info.path,
           edit: member ? () => setEditing(true) : undefined,
           items: member ? [{ label: 'Forget', icon: 'trash', color: 'red', onClick: () => void forget() }] : undefined,
         }}

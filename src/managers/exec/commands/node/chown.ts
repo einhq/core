@@ -7,7 +7,7 @@ import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { applySubtree } from './share/walk.ts';
+import { applySubtree } from './access/walk.ts';
 
 export const chown = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {

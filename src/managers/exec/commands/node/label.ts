@@ -7,6 +7,8 @@
 
 import { basename, resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
+import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
+import { matchLinkAccess } from '../../../../lib/access/private-links.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
@@ -54,11 +56,13 @@ const labelAdd = async (cmd: Command, path: string, labels: string[]): Promise<n
   const merged = [...current, ...labels.filter((l) => !current.includes(l))];
   await cmd.sys.vfs.update(cmd.access, path, { attrs: { labels: merged } });
 
+  let linked = false;
   for (const label of labels) {
     const tagDir = await ensureTagDir(cmd, label);
     if (await findTagLink(cmd, tagDir, path)) continue;
 
-    const children = await cmd.sys.vfs.children(cmd.access, tagDir);
+    // Every name taken, a link to private media the caller does not see included.
+    const children = await cmd.sys.vfs.children(ADMIN_ACCESS, tagDir);
     const usedNames = new Set(children.map((c) => c.name));
     let name = basename(path);
     for (let i = 2; usedNames.has(name); i++) {
@@ -67,7 +71,10 @@ const labelAdd = async (cmd: Command, path: string, labels: string[]): Promise<n
     await cmd.sys.vfs.create(cmd.access, NODE_TYPE_SOFTLINK, tagDir, name, {
       props: { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o777, softlink: path },
     });
+    linked = true;
   }
+  // A tag's link to private media is listed only to whoever may read it.
+  if (linked) await matchLinkAccess(cmd.sys.vfs, [path]);
 
   if (cmd.json) {
     await cmd.writeJSON({ ok: true, labels: merged });

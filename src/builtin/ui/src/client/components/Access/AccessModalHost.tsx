@@ -1,15 +1,15 @@
 import { useSignals } from '@preact/signals-react/runtime';
-import { closeShareModal, type ShareLinkOptions, shareModalLink, shareModalPath } from '@ein/ui/signals';
+import { accessModalLink, accessModalPath, closeAccessModal, type ShareLinkOptions } from '@ein/ui/signals';
 import { useEffect, useState } from 'react';
-import { ShareModal } from './ShareModal.tsx';
+import { AccessModal } from './AccessModal.tsx';
 
 /** The node the dialog is drawing, how its links open it, and which opening of it this is. */
 type Session = { path: string; link: ShareLinkOptions | null; opening: number };
 
 /**
- * The one sharing dialog, mounted at the app root.
+ * The one access dialog, mounted at the app root.
  *
- * `ShareButton` only asks for it, because the button is normally a `Menu.Item`
+ * `AccessButton` only asks for it, because the button is normally a `Menu.Item`
  * and a dialog rendered inside a menu dropdown is unmounted the moment the menu
  * closes.
  *
@@ -18,16 +18,16 @@ type Session = { path: string; link: ShareLinkOptions | null; opening: number };
  * gets a fresh one, so a draft abandoned with Cancel is never what the next
  * opening shows while it reads the node again.
  */
-export function ShareModalHost() {
+export function AccessModalHost() {
   useSignals();
-  const path = shareModalPath.value;
+  const path = accessModalPath.value;
   const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
-    if (path !== null) setSession((current) => ({ path, link: shareModalLink.value, opening: (current?.opening ?? 0) + 1 }));
+    if (path !== null) setSession((current) => ({ path, link: accessModalLink.value, opening: (current?.opening ?? 0) + 1 }));
   }, [path]);
 
   if (!session) return null;
 
-  return <ShareModal key={session.opening} path={session.path} link={session.link ?? undefined} opened={path !== null} onClose={closeShareModal} />;
+  return <AccessModal key={session.opening} path={session.path} link={session.link ?? undefined} opened={path !== null} onClose={closeAccessModal} />;
 }

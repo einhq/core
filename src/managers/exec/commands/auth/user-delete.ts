@@ -13,7 +13,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { stillNamed } from './home.ts';
 import { endSessionsOf } from './sessions.ts';
-import { removeLinksShownAs } from '../node/share/links.ts';
+import { removeLinksShownAs } from '../node/access/links.ts';
 
 export const userDelete = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {

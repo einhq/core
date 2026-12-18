@@ -1,12 +1,41 @@
-import { ETC_PATH } from '../../../../lib/paths.ts';
+import { ETC_PATH, HOMES_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
-import { bashrcSourceLines, environmentPath, isSecretKey, quoteRcValue, withLinesLast } from '../../../../lib/config/mod.ts';
+import {
+  bashrcSourceLines,
+  environmentPath,
+  isSecretKey,
+  quoteRcValue,
+  RENAMED_SETTINGS,
+  renameRcEntry,
+  systemConfigPath,
+  userConfigPath,
+  withLinesLast,
+} from '../../../../lib/config/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { readLayer, writeLayer } from './store.ts';
 
 /** Settings: everything with the CFG_ prefix, except a secret, which no shell may be given. */
 const isSettingKey = (key: string): boolean => key.startsWith('CFG_') && !isSecretKey(key);
+
+/**
+ * Write what the administrator's settings and every home's hold under a setting's former name
+ * (`RENAMED_SETTINGS`) under its name, an empty value too. Answers the files it changed.
+ */
+const moveRenamedSettings = async (cmd: Command, etcPath: string): Promise<string[]> => {
+  const homesPath = cmd.env.HOMES_PATH || HOMES_PATH;
+  const homes = await cmd.sys.vfs.children(cmd.access, homesPath).catch(() => []);
+  const changed: string[] = [];
+  for (const path of [systemConfigPath(etcPath), ...homes.map((home) => userConfigPath(join(homesPath, home.name)))]) {
+    const text = await readLayer(cmd, path);
+    const next = RENAMED_SETTINGS.reduce((current, [from, to]) => renameRcEntry(current, from, to), text);
+    if (next === text) continue;
+    // The file is there, so the props a new one would be made with go unused.
+    await writeLayer(cmd, path, next, { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o600 });
+    changed.push(path);
+  }
+  return changed;
+};
 
 /**
  * Copy the settings this process was started with into `/etc/environment`, which
@@ -45,10 +74,13 @@ export const configPublish = async (cmd: Command): CmdReturn => {
     const next = withLinesLast(rc, bashrcSourceLines(etcPath));
     if (next !== rc) await writeLayer(cmd, rcPath, next, props);
 
+    const renamed = await moveRenamedSettings(cmd, etcPath);
+
     if (cmd.json) {
-      await cmd.writeJSON({ ok: true, published });
-    } else if (published.length > 0) {
-      await cmd.write(`Published to ${envPath}: ${published.join(', ')}\n`);
+      await cmd.writeJSON({ ok: true, published, renamed });
+    } else {
+      if (published.length > 0) await cmd.write(`Published to ${envPath}: ${published.join(', ')}\n`);
+      if (renamed.length > 0) await cmd.write(`Renamed settings moved to their names in: ${renamed.join(', ')}\n`);
     }
 
     return 0;
@@ -62,6 +94,6 @@ export const configPublish = async (cmd: Command): CmdReturn => {
 configPublish.spec = {
   name: 'config-publish',
   effect: 'write' as const,
-  description: "Copy settings from this process's environment into /etc/environment",
+  description: "Copy settings from this process's environment into /etc/environment, and move values saved under a setting's former name to its name",
   args: [],
 };

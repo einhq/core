@@ -6,6 +6,9 @@ import { CmdFunction, CmdOpts, CmdSpec, CmdState } from './types.ts';
 
 export type ExecutionManagerConfig = SystemCore;
 
+/** A running command as `signalUid`'s `where` sees it: its id, and the TTY it runs on, when it has one. */
+export type RunningCommand = { id: string; tty?: string };
+
 export type SignalOpts = {
   /** Include background (forground=false) commands, not just the foreground one. */
   includeBackground?: boolean;
@@ -49,9 +52,9 @@ export interface ExecutionManager extends ManagerIf {
    * Deliver a signal to every running command acting as `uid` — foreground,
    * background and detached alike, on any TTY — or with `elevated`, only to
    * those it started as an elevated sign-in (`user-elevate`), and with `where`
-   * only to those whose access it accepts. Returns how many it reached.
+   * only to those whose access, id and TTY it accepts. Returns how many it reached.
    */
-  signalUid(uid: number, signal: Signal, opts?: { elevated?: boolean; where?: (access: Access) => boolean }): Promise<number>;
+  signalUid(uid: number, signal: Signal, opts?: { elevated?: boolean; where?: (access: Access, command: RunningCommand) => boolean }): Promise<number>;
 
   /** SIGINT to the foreground command(s) on a TTY. Returns how many it reached. */
   interrupt(tty: string): Promise<number>;

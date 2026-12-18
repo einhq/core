@@ -57,8 +57,8 @@ export const resolveGrantee = async (cmd: Command, kind: GranteeKind, name: stri
  * Read `-b`, `-x` and `-m` into one edit, its names resolved once however many nodes it is
  * applied to.
  *
- * Shared by `acl` and `share-set` so the spec syntax has one parser: the
- * sharing dialog sends `-b` plus the full set of `-m` it wants, which is the
+ * Shared by `acl` and `access-set` so the spec syntax has one parser: the
+ * access dialog sends `-b` plus the full set of `-m` it wants, which is the
  * same operation the command line spells out by hand.
  */
 export const resolveAclEdit = async (cmd: Command, edit: AclEdit): Promise<ResolvedAclEdit> => {

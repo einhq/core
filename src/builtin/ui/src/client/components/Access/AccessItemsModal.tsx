@@ -1,8 +1,8 @@
 import { Alert, Button, Group, Radio, Stack, Text } from '@mantine/core';
-import { IconAlertCircle, IconEye, IconEyeOff, IconShare } from '@tabler/icons-react';
+import { IconAlertCircle, IconEye, IconEyeOff, IconLockAccess } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { useEffect, useState } from 'react';
-import type { ShareInfo, ShareSetResult } from '@ein/api';
+import type { AccessInfo, AccessSetResult } from '@ein/api';
 import type { MediaSelection } from '../../hooks/useMediaSelection.ts';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { useShare } from '../../hooks/useShare.ts';
@@ -18,7 +18,7 @@ import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 import { SelectionActionButton } from '../MediaGrid/SelectionActionButton.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
-import { ShareSection } from './ShareModal.tsx';
+import { AccessSection } from './AccessModal.tsx';
 
 /** What the selection is called: photos, videos, or items when it mixes kinds. */
 const nounFor = (items: MediaItem[], count: number): string => {
@@ -27,28 +27,28 @@ const nounFor = (items: MediaItem[], count: number): string => {
   return countOf(count, one, many);
 };
 
-/** Only the owner: what "their own sharing" starts from for media that had none. */
+/** Only the owner: what "their own access" starts from for media that had none. */
 const PRIVATE: ShareDraft = { mode: 0o700, grants: [] };
 
 type Choice = 'album' | 'own';
 
-type ShareItemsModalProps = {
+type AccessItemsModalProps = {
   opened: boolean;
   onClose: () => void;
-  /** The album the media is in, whose sharing they take or leave. */
+  /** The album the media is in, whose access they take or leave. */
   album: { path: string; title: string };
   items: MediaItem[];
   onSaved?: () => void;
 };
 
 /**
- * Chosen media inside an album, shared like the album or with sharing of their own: then they keep
- * it when the album's changes, and the album's link does not open them (`share-set --pin
- * --drop-links`). The album's own dialog lists what keeps its own sharing, to put back.
+ * Chosen media inside an album, with the album's access or with access of their own: then they keep
+ * it when the album's changes, and the album's link does not open them (`access-set --pin
+ * --drop-links`). The album's own dialog lists what has its own access, to put back.
  */
-function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsModalProps) {
+function AccessItemsModal({ opened, onClose, album, items, onSaved }: AccessItemsModalProps) {
   const access = useAccessIds();
-  // The album's sharing: whom the editor can add, and what "like the album" means.
+  // The album's access: whom the editor can add, and what "the same access as the album" means.
   const { info, loading, error } = useShare(album.path, opened);
   const paths = items.map((item) => item.path);
   const noun = nounFor(items, items.length);
@@ -58,7 +58,7 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
-  // Opened on media that all keep their own sharing, the editor starts from the first one's.
+  // Opened on media that all have their own access, the editor starts from the first one's.
   useEffect(() => {
     if (!opened || !info || paths.length === 0) return;
     if (!items.every((item) => item.pinned)) {
@@ -67,7 +67,7 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
       return;
     }
     setChoice('own');
-    execCommand<ShareInfo>(`share-info ${shq(paths[0])}`)
+    execCommand<AccessInfo>(`access-info ${shq(paths[0])}`)
       .then((first) => setDraft(openingDraft(first)))
       .catch(() => setDraft(PRIVATE));
   }, [opened, info, paths.join('\n')]);
@@ -81,13 +81,15 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
     setFailure(null);
     try {
       const command = choice === 'album' ? buildReferenceCommand(paths, album.path) : buildShareCommand(paths, draft, { pin: true, dropLinks: true });
-      const result = await execCommand<ShareSetResult>(command);
+      const result = await execCommand<AccessSetResult>(command);
       noteSharingChanged(album.path);
       if (result.failed > 0) {
         setFailure(`${countOf(result.failed, 'item', 'items')} were left as they were: you cannot change them.`);
         return;
       }
-      notify({ message: choice === 'album' ? `${noun} shared like the album` : `${noun} now ${one ? 'keeps its' : 'keep their'} own sharing` });
+      notify({
+        message: choice === 'album' ? `${noun} now ${one ? 'has' : 'have'} the same access as the album` : `${noun} now ${one ? 'has its' : 'have their'} own access`,
+      });
       onSaved?.();
       onClose();
     } catch (err) {
@@ -102,7 +104,7 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
   const one = items.length === 1;
 
   return (
-    <Dialog opened={opened} onClose={onClose} title={`Share ${noun}`} subtitle={`In “${album.title}”`} icon='share' pattern='media' size='lg'>
+    <Dialog opened={opened} onClose={onClose} title={`Access to ${noun}`} subtitle={`In “${album.title}”`} icon='lock-access' pattern='media' size='lg'>
       {loading && !info && <PageLoader />}
       {error && (
         <Alert color='red' icon={<IconAlertCircle size={16} />}>
@@ -117,10 +119,10 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
                 <Group wrap='nowrap' align='flex-start'>
                   <Radio.Indicator />
                   <Stack gap={2}>
-                    <Text size='sm' fw={500}>Like the album</Text>
+                    <Text size='sm' fw={500}>Same access as the album</Text>
                     <Text size='xs' c='dimmed'>
                       Whoever can see “{album.title}” can see {one ? 'it' : 'them'}
-                      {viaLink ? ', and so can anyone with its link' : ''}. When the album's sharing changes, {one ? 'it changes' : 'they change'} with it.
+                      {viaLink ? ', and so can anyone with its link' : ''}. When the album's access changes, {one ? 'it changes' : 'they change'} with it.
                     </Text>
                   </Stack>
                 </Group>
@@ -129,9 +131,9 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
                 <Group wrap='nowrap' align='flex-start'>
                   <Radio.Indicator />
                   <Stack gap={2}>
-                    <Text size='sm' fw={500}>{one ? 'Its' : 'Their'} own sharing</Text>
+                    <Text size='sm' fw={500}>{one ? 'Its' : 'Their'} own access</Text>
                     <Text size='xs' c='dimmed'>
-                      Only those you choose below. {one ? 'It keeps' : 'They keep'} this when the album's sharing changes, and the album's link does not open{' '}
+                      Only those you choose below. {one ? 'It keeps' : 'They keep'} this when the album's access changes, and the album's link does not open{' '}
                       {one ? 'it' : 'them'}.
                     </Text>
                   </Stack>
@@ -141,7 +143,7 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
           </Radio.Group>
 
           {choice === 'own' && (
-            <ShareSection title='People with access'>
+            <AccessSection title='People with access'>
               <PeopleEditor
                 draft={draft}
                 onChange={setDraft}
@@ -151,7 +153,7 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
                 showMembers={access?.admin === true}
                 lockedKey={lockedPrivateGrant(draft, info.groups)}
               />
-            </ShareSection>
+            </AccessSection>
           )}
 
           {failure && (
@@ -170,21 +172,21 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
 }
 
 /**
- * The selection bar's Share: chosen media in an album, shared like it or kept apart. Offered only for
- * media that lives in the album; a picture filed here by a link lives in another, whose sharing it
+ * The selection bar's Access: chosen media in an album, with its access or apart. Offered only for
+ * media that lives in the album; a picture filed here by a link lives in another, whose access it
  * has.
  */
-export function ShareSelectionAction({ selection, items, album }: { selection: MediaSelection; items: MediaItem[]; album: { path: string; title: string } }) {
+export function AccessSelectionAction({ selection, items, album }: { selection: MediaSelection; items: MediaItem[]; album: { path: string; title: string } }) {
   const [opened, setOpened] = useState(false);
   const selected = items.filter((item) => selection.selected.has(item.path));
   const inside = selected.length > 0 && selected.every((item) => !item.memberPath && item.path.startsWith(`${album.path}/`));
 
   return (
     <>
-      <SelectionActionButton icon={<IconShare size={14} />} onClick={() => setOpened(true)} disabled={!inside}>
-        Share
+      <SelectionActionButton icon={<IconLockAccess size={14} />} onClick={() => setOpened(true)} disabled={!inside}>
+        Access
       </SelectionActionButton>
-      <ShareItemsModal opened={opened} onClose={() => setOpened(false)} album={album} items={selected} onSaved={selection.clear} />
+      <AccessItemsModal opened={opened} onClose={() => setOpened(false)} album={album} items={selected} onSaved={selection.clear} />
     </>
   );
 }

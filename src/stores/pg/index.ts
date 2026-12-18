@@ -88,7 +88,7 @@ import { attrRefOf, NAME_LANGUAGES, type NodeQueryCollation, type NodeQueryOrder
 /**
  * Core's own attr indexes, in the shape a module declares its own (`mod.json` `indexes`): names in
  * the order search sorts them by, one per language the archive can be in, the nodes whose
- * sharing is pinned, which `share info` lists, the unlisted directories, which library views
+ * sharing is pinned, which `access info` lists, the unlisted directories, which library views
  * leave out (`src/lib/search/unlisted.ts`), and the directories that say which processing they
  * want, which every pipeline trigger naming a family asks (`src/lib/processing.ts`), and the
  * labelled nodes, which `search --tag` and `--has labels=…` ask for by time and by id.
@@ -1639,6 +1639,27 @@ export class PgStore implements NodeStore {
         ${tx ? 'FOR UPDATE OF n' : ''}
       `,
       values: [exact, prefixes, prefixes.map((prefix) => prefixUpperBound(prefix)!), limit],
+    };
+
+    return (await this.runParameterized(sql, tx)).map((row) => this.rowToNode(row));
+  }
+
+  /**
+   * The links whose target does not start with `/`: in byte order, those below `/` and those from
+   * `0`, the character after it, on. Two range scans of the `C`-collated index.
+   */
+  async findRelativeSoftlinks(limit: number, tx?: Transaction): Promise<Node[]> {
+    if (limit <= 0) return [];
+
+    const sql: SqlQuery = {
+      text: `
+        SELECT ${LINK_COLUMNS}
+        FROM ${this.nodesTable} n
+        LEFT JOIN ${this.attrsTable} a ON a.node_id = n.id
+        WHERE n.softlink IS NOT NULL AND (n.softlink COLLATE "C" < '/' OR n.softlink COLLATE "C" >= '0')
+        LIMIT $1
+      `,
+      values: [limit],
     };
 
     return (await this.runParameterized(sql, tx)).map((row) => this.rowToNode(row));

@@ -1,6 +1,6 @@
 import { Box, Checkbox } from '@mantine/core';
 import { useLongPress } from '@mantine/hooks';
-import { IconEyeOff, IconFileText, IconHeartFilled, IconLock, IconMusic, IconPhoto, IconPlayerPlay, IconStack2 } from '@tabler/icons-react';
+import { IconEyeOff, IconFileText, IconHeartFilled, IconMusic, IconPhoto, IconPinned, IconPlayerPlay, IconStack2 } from '@tabler/icons-react';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../../signals/album.ts';
 import { gridFallbackUrl, gridSrcSet, gridUrl } from '../../lib/derivatives.ts';
@@ -52,7 +52,7 @@ type MediaTileProps = {
   version: number;
   /** In the reader's favourites; a prop for the same reason as `version`. */
   starred: boolean;
-  /** Marked as keeping its own sharing; the grid decides whether the reader is shown that. */
+  /** Marked as having its own access; the grid decides whether the reader is shown that. */
   pinned: boolean;
   onOpen: () => void;
   onToggle: (mods: { range: boolean; additive: boolean }) => void;
@@ -276,7 +276,7 @@ export function MediaTile({
       // The filename on hover, and what the lock means. A grid is thousands of tiles, so
       // this is the native tooltip rather than a rendered one — no extra element per tile,
       // and it costs nothing until the pointer stops.
-      title={privateMark ? `${media.name}\n${privateMark}` : pinned ? `${media.name}\nKeeps its own sharing` : media.name}
+      title={privateMark ? `${media.name}\n${privateMark}` : pinned ? `${media.name}\nHas its own access` : media.name}
       aria-label={media.name}
       aria-pressed={selectable ? selected : undefined}
       onClick={handleClick}
@@ -468,8 +468,8 @@ export function MediaTile({
             </Box>
           )}
           {pinned && !privateMark && (
-            <Box className='mrx-tile-lock' data-media-pinned aria-label='Keeps its own sharing' title='Keeps its own sharing'>
-              <IconLock size={16} />
+            <Box className='mrx-tile-lock' data-media-pinned aria-label='Has its own access' title='Has its own access'>
+              <IconPinned size={16} />
             </Box>
           )}
           {overlay}

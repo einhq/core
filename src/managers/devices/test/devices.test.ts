@@ -179,7 +179,7 @@ Deno.test({ name: 'devices', sanitizeResources: false, sanitizeOps: false }, asy
       assertEquals((await bo.execJson<DeviceSummary[]>('devices')).map((device) => device.name), []);
       await testCommands(bo).shouldFailWith('device-history lamp/power', 'denied');
 
-      await anna.execString('share-set -m u:bo:rx /dev/lamp');
+      await anna.execString('access-set -m u:bo:rx /dev/lamp');
       assertEquals((await bo.execJson<DeviceSummary[]>('devices')).map((device) => [device.name, device.writable]), [['lamp', false]]);
       assertEquals((await bo.execJson<DeviceHistory>('device-history lamp/power')).readings.map((reading) => reading.value), [41.8, 40.5]);
       await devices.ensureEndpoint(ADMIN_ACCESS, 'lamp', 'motion', 'log', { label: 'Motion', deviceClass: 'motion' });
@@ -188,10 +188,10 @@ Deno.test({ name: 'devices', sanitizeResources: false, sanitizeOps: false }, asy
       await testCommands(bo).shouldFailWith('echo on > /dev/lamp/switch', 'denied');
 
       // An endpoint narrowed further is left out of the device for them, not an error.
-      await anna.execString('share-set -x u:bo /dev/lamp/motion');
+      await anna.execString('access-set -x u:bo /dev/lamp/motion');
       assertEquals((await bo.execJson<DeviceInfo>('device-show lamp')).endpointList.map((endpoint) => endpoint.name), ['button', 'power', 'switch']);
 
-      await anna.execString('share-set -m u:bo:rwx /dev/lamp');
+      await anna.execString('access-set -m u:bo:rwx /dev/lamp');
       assertEquals((await bo.execJson<DeviceSummary[]>('devices')).map((device) => [device.name, device.writable]), [['lamp', true]]);
     });
 
@@ -230,6 +230,13 @@ Deno.test({ name: 'devices', sanitizeResources: false, sanitizeOps: false }, asy
       assertStringIncludes(await bo.execString('cat /dev/lamp/switch'), 'true');
       await bo.execString('echo toggle > /dev/lamp/switch');
       assertEquals(writes.at(-1)?.value, false);
+
+      // A state the driver refused is on its way nowhere: the request before it is put back.
+      refuse = 'the lamp is unplugged';
+      await testCommands(bo).shouldFailWith('echo on > /dev/lamp/switch', 'the lamp is unplugged');
+      const switched = await admin.execJson<{ attrs: { requested?: { value: unknown } } }>('stat /dev/lamp/switch');
+      assertEquals(switched.attrs.requested?.value, false);
+      refuse = undefined;
 
       // A press is recorded once the driver took it, not when it refused it.
       await devices.ensureEndpoint(ADMIN_ACCESS, 'lamp', 'chime', 'control', { label: 'Chime', schema: { type: 'momentary' } });

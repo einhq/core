@@ -1,7 +1,7 @@
 import { ActionIcon, Alert, Button, Group, Menu, Select, Stack, Text, TextInput, ThemeIcon, Tooltip } from '@mantine/core';
 import { IconAlertTriangle, IconCheck, IconChevronDown, IconCopy, IconDeviceTv, IconLink, IconTrash } from '@tabler/icons-react';
 import { useRef, useState } from 'react';
-import type { ShareInfo, ShareLink } from '@ein/api';
+import type { AccessInfo, ShareLink } from '@ein/api';
 import { copyText } from '../../lib/clipboard.ts';
 import { expiryText, LINK_EXPIRIES, openedText } from '../../lib/share-link.ts';
 import type { LinkExpiry } from '../../hooks/useShare.ts';
@@ -128,14 +128,14 @@ type LinkSectionProps = {
   editable: boolean;
   /** What the node is called in a sentence: `album`. */
   noun: string;
-  /** Nodes inside it that keep their own sharing, which no link of its opens. */
+  /** Nodes inside it that have their own access, which no link of its opens. */
   exceptions: number;
   /**
    * What a new link shows: the node alone, or the node as an account sees it (a display link),
    * which the person sharing picks from `accounts`.
    */
   shows: 'node' | 'account';
-  accounts: ShareInfo['displayAccounts'];
+  accounts: AccessInfo['displayAccounts'];
   onCreate: (expiry?: LinkExpiry, as?: string) => Promise<void>;
   onExpiry: (id: string, expiry: LinkExpiry) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
@@ -147,7 +147,7 @@ type LinkSectionProps = {
  */
 function NewDisplayLink({ noun, accounts, busy, onCreate }: {
   noun: string;
-  accounts: ShareInfo['displayAccounts'];
+  accounts: AccessInfo['displayAccounts'];
   busy: boolean;
   onCreate: (expiry: LinkExpiry, as: string) => void;
 }) {
@@ -276,7 +276,7 @@ export function LinkSection({ links, editable, noun, exceptions, shows, accounts
           onRemove={() => run(`remove:${link.id}`, () => onRemove(link.id))}
         />
       ))}
-      {exceptions > 0 && <Text size='xs' c='dimmed'>The link does not open what keeps its own sharing, listed below.</Text>}
+      {exceptions > 0 && <Text size='xs' c='dimmed'>The link does not open what has its own access, listed below.</Text>}
     </Stack>
   );
 }

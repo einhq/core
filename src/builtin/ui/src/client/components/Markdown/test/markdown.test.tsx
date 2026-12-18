@@ -22,9 +22,9 @@ Deno.test('a marker alone on its line leaves no empty paragraph', () => {
 });
 
 Deno.test('headings get the anchors GitHub gives them, a repeat numbered', () => {
-  const html = render('# Sign in\n\n## The `share set` command\n\n## Notes\n\n## Notes\n\n### `CFG_TRASH_RETENTION_DAYS`');
+  const html = render('# Sign in\n\n## The `access set` command\n\n## Notes\n\n## Notes\n\n### `CFG_TRASH_RETENTION_DAYS`');
   assertMatch(html, /<h1 id="sign-in">/);
-  assertMatch(html, /<h2 id="the-share-set-command">/);
+  assertMatch(html, /<h2 id="the-access-set-command">/);
   assertMatch(html, /<h2 id="notes">/);
   assertMatch(html, /<h2 id="notes-1">/);
   assertMatch(html, /<h3 id="cfg_trash_retention_days">/);

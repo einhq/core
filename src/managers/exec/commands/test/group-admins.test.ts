@@ -2,13 +2,13 @@
  * A group's admins (EIN-2038): they edit what the group may read, but not what the administrator
  * owns; they add and remove the group's members and name its admins, where its membership is not
  * the administrator's alone, and never take the role from its last admin; the group list and the
- * sharing dialog's answer name them. Run on the memory store,
+ * access dialog's answer name them. Run on the memory store,
  * and on PostgreSQL when EIN_TEST_PG is set.
  */
 
 import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
 import { type Access, ADMIN_ACCESS, storedAccess, verifyAccess } from '../../../../lib/access/mod.ts';
-import type { GroupEntry, GroupInfo, GroupMember, MembershipChanged, ShareInfo, UserEntry, Whoami } from '../../../../lib/api/mod.ts';
+import type { AccessInfo, GroupEntry, GroupInfo, GroupMember, MembershipChanged, UserEntry, Whoami } from '../../../../lib/api/mod.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
 import { writeModuleGroups } from '../../../../modules/audience.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
@@ -177,9 +177,9 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals((await cmd.shouldSucceed('ls /etc/groups/family/admins')).data, []);
     });
 
-    await t.step('share-info names who edits as an admin, and why', async () => {
+    await t.step('access-info names who edits as an admin, and why', async () => {
       await cmd.shouldSucceed('group-add-member family cecilia --admin');
-      const info = await admin.execJson<ShareInfo>('share-info /share/summer');
+      const info = await admin.execJson<AccessInfo>('access-info /share/summer');
       const cecilia = info.effective.find((entry) => entry.username === 'cecilia');
       assertEquals([cecilia?.level, cecilia?.via, cecilia?.viaGroup], ['edit', 'group-admin', 'family']);
       assertEquals(info.effective.find((entry) => entry.username === 'bo')?.via, 'owner');
@@ -187,7 +187,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       // The dialog names them under any grant to the group, an unsaved one too.
       assertEquals(info.groups.find((group) => group.groupname === 'family')?.admins, [{ username: 'cecilia', title: 'cecilia' }]);
       assertEquals(info.groups.find((group) => group.groupname === 'users')?.admins, undefined);
-      const system = await admin.execJson<ShareInfo>('share-info /share/system');
+      const system = await admin.execJson<AccessInfo>('access-info /share/system');
       assertEquals(system.grants.find((grant) => grant.name === 'family')?.admins, undefined);
       assertEquals(system.effective.find((entry) => entry.username === 'cecilia')?.level, 'view');
     });

@@ -10,7 +10,7 @@ import { Access, AccessLevel } from '../lib/access/types.ts';
 import { ADMIN_ACCESS, modeUnder } from '../lib/access/constants.ts';
 import { DEV_PATH, isTrashPath } from '../lib/paths.ts';
 import type { RelationAttrs } from '../lib/api/relation.ts';
-import { isAdmin, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
+import { isAdmin, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
 import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype } from '../lib/media/mime.ts';
@@ -96,7 +96,7 @@ import type {
   Transaction,
 } from './node-store.ts';
 import type { NodeVFS } from './node-vfs.ts';
-import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
+import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeProps, NodeType } from './node.ts';
 import {
   type AggregateBucket,
   compareAggregateKeys,
@@ -230,6 +230,12 @@ const QUERY_BATCH_MAX = 1000;
  */
 const RELINK_LIMIT = 100_000;
 
+/**
+ * Relative softlinks `findLinks` reads at most, every one of them each time, as none is found by
+ * its target. They are made by hand (`ln -s ../photo.jpg`); an archive holds a few dozen.
+ */
+const RELATIVE_LINK_LIMIT = 10_000;
+
 // Node types whose byte content is streamed on copy
 const CONTENT_COPY_TYPES = new Set<NodeType>(['file', 'embedding']);
 
@@ -360,6 +366,13 @@ const changedAttrNames = (before: NodeAttrs, after: NodeAttrs): string[] => {
 
   return changed;
 };
+
+/** The props whose change alters who reads a node, which an `updated` event names when they moved. */
+const ACCESS_PROPS = ['mode', 'uid', 'gid', 'acl'] as const;
+
+/** Of `ACCESS_PROPS`, those whose value differs between two snapshots of one node. */
+const changedAccessProps = (before: NodeProps, after: NodeProps): string[] =>
+  ACCESS_PROPS.filter((name) => JSON.stringify(before[name] ?? null) !== JSON.stringify(after[name] ?? null));
 
 type LocalNodeVfsOptions = {
   /**
@@ -532,6 +545,7 @@ export class LocalNodeVFS implements NodeVFS {
   /** Put one event on the queues. Nothing here may throw — see `deliverEvents`. */
   private async publish(event: NodeEvent): Promise<void> {
     if (event.unpublished) return;
+    const changedProps = event.previousNode ? changedAccessProps(event.previousNode.props, event.node.props) : [];
 
     // Published on `system.vfs.<nodeType>.<eventType>`, granular enough that a
     // consumer binds only the handful it can act on and never pays to store,
@@ -554,8 +568,10 @@ export class LocalNodeVFS implements NodeVFS {
           uid: event.uid,
           ...(event.auditId ? { auditId: event.auditId } : {}),
           // What a consumer cannot recover by reading the node fresh.
-          // Which attrs an `updated` event changed, by name.
+          // Which attrs an `updated` event changed, by name, and which of the props that say who
+          // reads the node (a node made private, say), when any did.
           ...(event.previousNode ? { changedAttrs: changedAttrNames(event.previousNode.attrs, event.node.attrs) } : {}),
+          ...(changedProps.length > 0 ? { changedProps } : {}),
           // What a deleted node was: by the time a consumer reads, it is gone.
           ...(event.type === 'deleted' ? { attrs: event.node.attrs } : {}),
           // Where a moved node came from, which its new path no longer says.
@@ -1764,6 +1780,23 @@ export class LocalNodeVFS implements NodeVFS {
       }
     }
 
+    // A relative link points wherever its directory says, so it is resolved against each path it
+    // has here, and found by what it resolves to.
+    const relative = this.store.findRelativeSoftlinks
+      ? (await this.store.findRelativeSoftlinks(RELATIVE_LINK_LIMIT)).filter((link) => link.props.softlink && verifyAccess(access, link.props, 'r'))
+      : [];
+    if (relative.length > 0) {
+      const exact = new Set(wanted);
+      const points = (target: NodePath) => under ? wanted.some((path) => isPathWithin(target, path)) : exact.has(target);
+      const resolved = await this.resolveIdEntries(access, relative.map((link) => link.id));
+      for (const link of relative) {
+        for (const entry of resolved.get(link.id) ?? []) {
+          const target = join(dirname(entry.path), link.props.softlink!);
+          if (points(target)) entries.push({ id: link.id, absPath: entry.path, parentId: entry.parentId, target, node: link });
+        }
+      }
+    }
+
     // Targets are passed down unchanged: a softlink stores whatever path was
     // given to it, and mounted stores hold links written in their own terms.
     for (const mount of this.mountpoints) {
@@ -2137,10 +2170,10 @@ export class LocalNodeVFS implements NodeVFS {
         throw new NodeInvalidOperationError('a page of children cannot be filtered by name');
       }
 
-      // Check read and execute access to the parent directory
+      // Check read and execute access to the parent directory; its children are each judged as `access`.
       const parent = await this.store.getNode(entry.id);
-      assertAccess(access, parent, 'r');
-      assertAccess(access, parent, 'x');
+      assertAccess(listingAccess(access), parent, 'r');
+      assertAccess(listingAccess(access), parent, 'x');
 
       let result = await this.readableChildren<T>(access, entry.id, opts);
 
@@ -2224,8 +2257,8 @@ export class LocalNodeVFS implements NodeVFS {
           if (!directory) {
             throw new NodeNotFoundError(named.get(id)!);
           }
-          assertAccess(access, directory, 'r');
-          assertAccess(access, directory, 'x');
+          assertAccess(listingAccess(access), directory, 'r');
+          assertAccess(listingAccess(access), directory, 'x');
         } catch (error) {
           refused.set(id, error);
         }
@@ -4793,13 +4826,13 @@ export class LocalNodeVFS implements NodeVFS {
    * part-way, or what the caller does not see: private media hidden from them (`hidesPrivate`),
    * under any root, or a folder of the walk they may not empty — one they may not write and enter,
    * or a sticky one that keeps a node from them. Either names the root, as a hidden folder's own
-   * path would give it away; a folder the caller sees is named itself. `walked` holds the ownership
+   * path would give it away; a folder the caller sees is named itself. `walked` holds the props
    * of every node the walk met. An administrator is refused nothing.
    */
-  private async assertReapable(access: Access, roots: NodeEntry[], levels: (PlannedUnlink & { childId: NodeId })[][], walked: Map<NodeId, Ownership>): Promise<void> {
+  private async assertReapable(access: Access, roots: NodeEntry[], levels: (PlannedUnlink & { childId: NodeId })[][], walked: Map<NodeId, NodeProps>): Promise<void> {
     if (bypassesAccess(access)) return;
     const owners = [...await this.readNodes(roots.map((root) => root.id))].map(([id, node]) => [id, node.props] as const);
-    const nodes = new Map<NodeId, { props: Ownership }>([...owners, ...walked].map(([id, props]) => [id, { props }]));
+    const nodes = new Map<NodeId, { props: NodeProps }>([...owners, ...walked].map(([id, props]) => [id, { props }]));
     const named = (entry: NodeEntry) => entry.absPath || entry.vfsAbsPath;
     for (const root of roots) {
       const node = nodes.get(root.id);
@@ -4865,7 +4898,7 @@ export class LocalNodeVFS implements NodeVFS {
     for (;;) {
       const levels: (PlannedUnlink & { childId: NodeId })[][] = [];
       const links = new Map<NodeId, number>();
-      const walked = new Map<NodeId, Ownership>();
+      const walked = new Map<NodeId, NodeProps>();
       const checked = removed === undefined && !bypassesAccess(access);
       let frontier = roots;
       while (frontier.length > 0) {

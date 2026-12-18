@@ -327,12 +327,12 @@ Deno.test({
       await cmd.shouldSucceed('group-add-member sailors vera');
       await cmd.shouldSucceed('echo hi > /home/vera/note.txt && chown vera:vera /home/vera/note.txt');
       await cmd.shouldSucceed('ln -s /home/vera/note.txt /shared/veras-note');
-      await cmd.shouldSucceed('config-set CFG_DEFAULT_SHARE_OWNER vera');
+      await cmd.shouldSucceed('config-set CFG_DEFAULT_ACCESS_OWNER vera');
 
       const vera = await testCtx.server.createShellClient({ username: 'vera', password: 'hunter2' });
       try {
         const renamed = await client.execJson<{ from: string; username: string; uid: number; settings: string[] }>('user-rename vera vera.lind');
-        assertEquals([renamed.from, renamed.username, renamed.uid, renamed.settings], ['vera', 'vera.lind', 3200, ['CFG_DEFAULT_SHARE_OWNER']]);
+        assertEquals([renamed.from, renamed.username, renamed.uid, renamed.settings], ['vera', 'vera.lind', 3200, ['CFG_DEFAULT_ACCESS_OWNER']]);
         // Their open sessions end: what they hold is the old home.
         assertEquals((await vera.exec('user-whoami')).success, false);
       } finally {
@@ -343,8 +343,8 @@ Deno.test({
       await cmd.shouldFail('group-exists vera');
       assertEquals((await client.exec('cat /shared/veras-note')).data, 'hi\n');
       assertEquals((await client.execJson<{ uid: number }>('props /home/vera.lind/note.txt')).uid, 3200);
-      assertEquals((await client.execJson<{ value: string }>('config-get CFG_DEFAULT_SHARE_OWNER')).value, 'vera.lind');
-      await cmd.shouldSucceed('config-unset CFG_DEFAULT_SHARE_OWNER');
+      assertEquals((await client.execJson<{ value: string }>('config-get CFG_DEFAULT_ACCESS_OWNER')).value, 'vera.lind');
+      await cmd.shouldSucceed('config-unset CFG_DEFAULT_ACCESS_OWNER');
       // Made without a name of its own, it is shown by its username.
       const entry = (await client.execJson<{ username: string; title?: string }[]>('user-list')).find((user) => user.username === 'vera.lind');
       assertEquals(entry?.title, 'vera.lind');

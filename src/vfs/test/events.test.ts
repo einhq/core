@@ -73,14 +73,27 @@ Deno.test('VFS events', async (t) => {
       );
     });
 
-    // The published form is slim — identity only — except for the one thing a
-    // subscriber cannot recover by reading the node fresh: which attrs moved.
+    // The published form is slim — identity only — except for what a subscriber
+    // cannot recover by reading the node fresh: which attrs moved, and which access props.
     await t.step('the published updated event names the attrs that changed', async () => {
       await waitFor(() => routed.some((r) => r.routingKey === 'system.vfs.file.updated' && (r.payload as { changedAttrs?: string[] }).changedAttrs?.includes('mimetype')));
 
       const payload = routed.find((r) => r.routingKey === 'system.vfs.file.updated' && (r.payload as { changedAttrs?: string[] }).changedAttrs?.includes('mimetype'))!
         .payload as { changedAttrs: string[] };
       assertEquals(payload.changedAttrs, ['mimetype']);
+      assertEquals((payload as { changedProps?: string[] }).changedProps, undefined);
+    });
+
+    await t.step('the published updated event names the access props that changed', async () => {
+      await vfs.update(ADMIN_ACCESS, '/watched/f.txt', { props: { mode: 0o070, gid: 4242 } });
+
+      const changed = (r: { routingKey: string; payload: unknown }) =>
+        r.routingKey === 'system.vfs.file.updated' && (r.payload as { changedProps?: string[] }).changedProps !== undefined;
+      await waitFor(() => routed.some(changed));
+      const payload = routed.find(changed)!.payload as { changedAttrs: string[]; changedProps: string[] };
+      assertEquals(payload.changedProps, ['mode', 'gid']);
+      assertEquals(payload.changedAttrs, []);
+      await vfs.update(ADMIN_ACCESS, '/watched/f.txt', { props: { mode: 0o644, gid: 0 } });
     });
 
     await t.step('mv across parents emits child-detached on the old parent and child-attached on the new', async () => {

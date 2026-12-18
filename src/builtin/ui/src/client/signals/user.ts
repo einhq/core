@@ -5,8 +5,8 @@ import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
 import { shareLinkUrl } from '../lib/share-link.ts';
-import { announceSignInChange } from './sign-in-channel.ts';
-import type { HeldShareLink, PrivateGroupUse, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, UserElevated, Whoami } from '@ein/api';
+import { announceSignInChange, reloadWithoutPrivate } from './sign-in-channel.ts';
+import type { HeldShareLink, PrivateGroupUse, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, SignInShownAs, UserElevated, Whoami } from '@ein/api';
 
 /**
  * Current authenticated user as `user-whoami` answers (null if not logged in)
@@ -104,16 +104,38 @@ export async function checkAuth(): Promise<void> {
 /**
  * Take up the cookie of the session's new secret, which a sign-in, an elevation and a sign-out each
  * give it, so a cookie someone planted in this browser before is left behind (`POST /__session`).
- * Until then the browser's cookie names the session under its old secret, which signs in nothing.
+ * Until then the browser's cookie names the session under its old secret, which signs in nothing. Answers whether the token was taken.
  */
-async function takeHandover({ handover }: SessionHandover): Promise<void> {
-  if (!handover) return;
-  await fetch('/__session', {
+async function takeHandover({ handover }: SessionHandover): Promise<boolean> {
+  if (!handover) return false;
+  const answer = await fetch('/__session', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ handover }),
     cache: 'no-store',
   });
+  await answer.body?.cancel();
+  return answer.ok;
+}
+
+/**
+ * Take up the session's new secret that a command in one of this browser's terminals gave it
+ * (`login --session`, `user-elevate --session`, `group-use --session`, `show-as --session`…), whose text answer carries
+ * no token, then load the page again as the account menu does after the same change. A private
+ * group that went off has every other tab of the browser load again too, without what it held.
+ */
+export async function takeTerminalHandover(handover: string): Promise<void> {
+  const wasOn = privateGroups.value.filter((group) => group.on);
+  // Only a token the session holds is taken: terminal output that merely looks like one changes nothing.
+  if (!await takeHandover({ handover })) return;
+  const nowOn = new Set((await execCommand<PrivateGroupUse[]>('group-use').catch(() => [])).filter((group) => group.on).map((group) => group.gid));
+  const off = wasOn.find((group) => !nowOn.has(group.gid));
+  if (!off) {
+    globalThis.location.reload();
+    return;
+  }
+  announceSignInChange({ privateGroupOff: off.groupname });
+  reloadWithoutPrivate();
 }
 
 /**
@@ -175,6 +197,23 @@ export async function privateGroupOn(groupname: string, password: string): Promi
 export async function privateGroupOff(groupname: string): Promise<void> {
   await takeHandover(await execCommand<PrivateGroupUse & SessionHandover>(`group-use --off --session ${shq(groupname)}`));
   announceSignInChange({ privateGroupOff: groupname });
+}
+
+/**
+ * Make this session's sign-in show things as the group `groupname` (`show-as --session`): every page
+ * and terminal of it reads only what the group may read too, and writes nothing, until it is stopped
+ * with the password. The caller then loads the page again, which reads what the group sees.
+ */
+export async function showAsGroup(groupname: string): Promise<void> {
+  await takeHandover(await execCommand<SignInShownAs & SessionHandover>(`show-as --session ${shq(groupname)}`));
+}
+
+/**
+ * Make this session's sign-in show all the account may see again, with its `password`
+ * (`show-as --off --session`). The caller then loads the page again.
+ */
+export async function stopShowingAs(password: string): Promise<void> {
+  await takeHandover(await execCommand<SignInShownAs & SessionHandover>('show-as --off --session --password=-', { stdin: password }));
 }
 
 export async function updateUser(username: string, name: string, description: string): Promise<void> {

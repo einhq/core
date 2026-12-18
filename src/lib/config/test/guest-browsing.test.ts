@@ -62,7 +62,7 @@ Deno.test({
 
     await t.step("the guest's shell reaches no file by itself either, until visitors may browse", async () => {
       await cmd.shouldSucceed('mkdir /visitors && echo hello > /visitors/note.txt');
-      await cmd.shouldSucceed("share-set /visitors --mode 0700 -m 'g:guest:rx'");
+      await cmd.shouldSucceed("access-set /visitors --mode 0700 -m 'g:guest:rx'");
       const guest = await testCtx.server.createShellClient({ login: false });
       try {
         // A builtin or a command by its path is refused as such.

@@ -42,7 +42,7 @@ export type MediaRef = {
   hasDerivatives?: boolean;
   /** Who may change the file; a search hit carries it. */
   ownership?: NodeOwnership;
-  /** It keeps its own sharing; a search hit says so. */
+  /** It has its own access; a search hit says so. */
   pinned?: boolean;
 };
 

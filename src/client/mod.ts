@@ -136,7 +136,7 @@ export { readFormerUsers } from '../lib/auth/former-users.ts';
 /** The first number past every uid and gid an account or group has had, deleted ones too: `nextAccountId(vfs, access, usersPath, groupsPath)`. */
 export { nextAccountId } from '../lib/auth/issued-ids.ts';
 export { type DefaultOwnership, resolveDefaultOwnership } from '../lib/access/default-ownership.ts';
-export { applySharePreference, type SharePreference } from '../lib/access/share-preference.ts';
+export { type AccessPreference, applyAccessPreference } from '../lib/access/access-preference.ts';
 
 /* Settings, read as policy rather than from this shell's environment snapshot */
 export { guestMayBrowse, readSettings, readSystemSettings, serviceKey, type SettingsContext } from '../lib/config/read-settings.ts';
@@ -146,6 +146,8 @@ export type { GroupId, Mode, UserId } from '../lib/mode/mod.ts';
  * everyone, as a cover, a count or a span is, leaves such a node out (EIN-2042).
  */
 export { isPrivateMediaMode } from '../lib/mode/level.ts';
+/** Give the softlinks to private media, or into it, its access, so they name it to nobody else (EIN-2075). */
+export { matchLinkAccess } from '../lib/access/private-links.ts';
 /** An access with every private group off (`group-use`): what a screen, a link or work done for everyone reads as. */
 export { privateGidsOn, withPrivateGroupsOff } from '../lib/auth/private-groups.ts';
 

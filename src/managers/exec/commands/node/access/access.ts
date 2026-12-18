@@ -2,12 +2,13 @@ import { dispatchSubcommand } from '../../dispatch.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 
-export const share = (cmd: Command): CmdReturn => dispatchSubcommand(cmd, 'share');
+/** `access info` and `access set` for who has access to a node, `access log` for who used it. */
+export const access = (cmd: Command): CmdReturn => dispatchSubcommand(cmd, 'access');
 
-share.spec = {
-  name: 'share',
+access.spec = {
+  name: 'access',
   json: false,
-  description: 'Show and set who has access to a node',
+  description: 'Show and set who has access to a node, and read the access log',
   args: [
     {
       name: 'subcommand',

@@ -6,7 +6,7 @@ import type { TrashPutResult } from '@ein/api';
 import { useShowNearby } from '../../hooks/useShowNearby.ts';
 import { shq } from '../../lib/shquote.ts';
 import { notify } from '../../signals/notify.ts';
-import { openShareModal } from '../../signals/share.ts';
+import { openAccessModal } from '../../signals/share.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import type { ShowOnTarget } from '../../signals/show-on.ts';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
@@ -22,7 +22,7 @@ export type PageAction = {
   disabled?: boolean;
   /** A button in the header's corner, after Edit, rather than an item under ⋮. */
   button?: boolean;
-  /** A button in the header's corner before Share, where Upload stands: the page's own way of adding to it. */
+  /** A button in the header's corner before Access, where Upload stands: the page's own way of adding to it. */
   lead?: boolean;
   /** As a button, its icon alone, the label its tooltip. */
   iconOnly?: boolean;
@@ -44,8 +44,8 @@ export type PageAction = {
 export type PageActions = {
   /** Files into a directory: Upload, and a drop target over the window. */
   upload?: UploadDropzoneProps;
-  /** The node Share opens the sharing dialog for. */
-  share?: string;
+  /** The node the Share button opens the access dialog for. */
+  access?: string;
   /** Opens the edit dialog. */
   edit?: () => void;
   /** What the cast icon shows on a screen near the browser (`useShowNearby`); none where it cannot go to one. */
@@ -70,7 +70,7 @@ export function useActionGroups(actions: PageActions | undefined, openUpload: Re
   const location = useLocation();
   const nearby = useShowNearby(actions?.nearby);
   if (!actions) return [[], [], []];
-  const { upload, share, edit, items = [], trash } = actions;
+  const { upload, access, edit, items = [], trash } = actions;
 
   const moveToTrash = async (target: NonNullable<PageActions['trash']>) => {
     const back = `${location.pathname}${location.search}`;
@@ -92,7 +92,7 @@ export function useActionGroups(actions: PageActions | undefined, openUpload: Re
   const buttons: PageAction[] = [
     ...(upload ? [{ label: 'Upload', icon: 'upload', disabled: upload.disabled, onClick: () => openUpload.current?.() }] : []),
     ...items.filter((item) => item.lead),
-    ...(share ? [{ label: 'Share', icon: 'share', onClick: () => openShareModal(share) }] : []),
+    ...(access ? [{ label: 'Access', icon: 'lock-access', onClick: () => openAccessModal(access) }] : []),
     ...(edit ? [{ label: 'Edit', icon: 'pencil', onClick: edit }] : []),
     ...items.filter((item) => item.button && !item.lead),
     ...(nearby ? [{ ...nearby, iconOnly: true, stays: true }] : []),

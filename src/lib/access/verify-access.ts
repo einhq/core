@@ -31,6 +31,13 @@ export const withoutShowAs = (access: Access): Access => {
   return own;
 };
 
+/**
+ * The access a folder's listing is judged by: `access` itself, but for one showing things as a group
+ * (`showAs`) its account alone, so it lists a folder its account may list — `/archive/albums`, which
+ * only lets others through — and sees in it only what both its parts may read, as each entry is judged.
+ */
+export const listingAccess = (access: Access): Access => access.showAs === undefined ? access : withoutShowAs(access);
+
 /** A stored `link` value as the link it is, or undefined when it is not a well-formed one. */
 const heldLink = (value: unknown): HeldLink | undefined => {
   const { id, uid, expiresAt, route } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
@@ -189,5 +196,5 @@ export const nodeOwnership = ({ props }: { props: Ownership }): NodeOwnership =>
   ...(props.acl?.length ? { acl: props.acl } : {}),
 });
 
-/** True when the node holds its own access against changes made further up (`share-set --pin`). */
+/** True when the node holds its own access against changes made further up (`access-set --pin`). */
 export const isPinned = (node: { attrs?: Record<string, unknown> }): boolean => node.attrs?.[ACCESS_PINNED_ATTR] === true;

@@ -5,7 +5,7 @@
 
 import { assert, assertEquals, assertMatch } from '@std/assert';
 import { ADMIN_ACCESS, GUEST_GID, GUEST_UID, LINK_UID_BASE } from '../../../../../../lib/access/mod.ts';
-import type { ShareInfo, ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../../lib/api/share.ts';
+import type { AccessInfo, ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../../lib/api/access.ts';
 import { LINKS_PATH, SESSIONS_PATH } from '../../../../../../lib/paths.ts';
 import { createTestContext, testCommands } from '../../../../../../testing/mod.ts';
 import type { SessionAttrs } from '../../../../../../vfs/types/session.ts';
@@ -40,13 +40,13 @@ Deno.test({
       await cmd.shouldSucceed('echo "from the album" > /alb/files/a.txt');
       await cmd.shouldSucceed('mkfile /alb/files/sub/b.txt');
       await cmd.shouldSucceed('mkfile /alb/files/secret.txt');
-      await cmd.shouldSucceed('share-set /alb --mode 0750 -b');
-      await cmd.shouldSucceed('share-set /alb/files/secret.txt --mode 0700 --pin');
+      await cmd.shouldSucceed('access-set /alb --mode 0750 -b');
+      await cmd.shouldSucceed('access-set /alb/files/secret.txt --mode 0700 --pin');
       // The guest may pass through to the album, as through the archive roots.
       await cmd.shouldSucceed('chmod 0755 /');
     });
 
-    await t.step('create gives the album and what is below it the link, but not what keeps its own sharing', async () => {
+    await t.step('create gives the album and what is below it the link, but not what has its own access', async () => {
       created = await admin.execJson<ShareLinkCreated>('share-link create /alb');
 
       assertMatch(link().token!, /^[A-Za-z0-9]{22}$/);
@@ -88,7 +88,7 @@ Deno.test({
         assertEquals((await guest.exec('cat /alb/files/secret.txt')).success, false);
         assertEquals((await guest.exec('mkfile /alb/files/new.txt')).success, false);
         // Who else has access is not the visitor's to learn.
-        assertEquals((await guest.exec('share-info /alb')).success, false);
+        assertEquals((await guest.exec('access-info /alb')).success, false);
 
         // What is added to the album later is opened too.
         await cmd.shouldSucceed('mkfile /alb/files/later.txt');
@@ -114,7 +114,7 @@ Deno.test({
     await t.step('a visitor holds one link: opening another lets go of the first', async () => {
       await cmd.shouldSucceed('mkdir -p /second');
       await cmd.shouldSucceed('mkfile /second/c.txt');
-      await cmd.shouldSucceed('share-set /second --mode 0750 -b');
+      await cmd.shouldSucceed('access-set /second --mode 0750 -b');
       const second = await admin.execJson<ShareLinkCreated>('share-link create /second');
 
       const guest = await testCtx.server.createShellClient({ login: false });
@@ -134,7 +134,7 @@ Deno.test({
 
     await t.step('where visitors may browse, a visitor holding a link sees only what the link opens', async () => {
       await cmd.shouldSucceed('mkdir /visitors && echo hello > /visitors/note.txt');
-      await cmd.shouldSucceed("share-set /visitors --mode 0700 -b -m 'g:guest:rx'");
+      await cmd.shouldSucceed("access-set /visitors --mode 0700 -b -m 'g:guest:rx'");
       await cmd.shouldSucceed('config set CFG_GUEST_BROWSING true');
       const guest = await testCtx.server.createShellClient({ login: false });
       try {
@@ -152,8 +152,8 @@ Deno.test({
       await cmd.shouldSucceed('rm -r /visitors');
     });
 
-    await t.step('share-info lists the link, its token only for someone who may change the album, and what keeps its own sharing', async () => {
-      const info = await admin.execJson<ShareInfo>('share-info /alb');
+    await t.step('access-info lists the link, its token only for someone who may change the album, and what has its own access', async () => {
+      const info = await admin.execJson<AccessInfo>('access-info /alb');
       assertEquals(info.links.map((each) => [each.id, each.token]), [[link().id, link().token]]);
       assertEquals(info.exceptions.map((each) => [each.path, each.preset]), [['/alb/files/secret.txt', 'private']]);
       assertEquals(info.exceptionCount, 1);
@@ -163,10 +163,10 @@ Deno.test({
 
       await cmd.shouldSucceed('user-create reader');
       await cmd.shouldSucceed('user-passwd reader --new-password secret1');
-      await cmd.shouldSucceed('share-set /alb -m u:reader:rx');
+      await cmd.shouldSucceed('access-set /alb -m u:reader:rx');
       const reader = await testCtx.server.createShellClient({ username: 'reader', password: 'secret1' });
       try {
-        const seen = await reader.execJson<ShareInfo>('share-info /alb');
+        const seen = await reader.execJson<AccessInfo>('access-info /alb');
         assertEquals(seen.links.map((each) => [each.id, each.token]), [[link().id, undefined]]);
         // Whom to add is for someone who may add anybody.
         assertEquals([seen.canEdit, seen.users, seen.groups], [false, [], []]);
@@ -182,15 +182,15 @@ Deno.test({
     });
 
     await t.step('re-sharing the album from the dialog keeps the link', async () => {
-      await cmd.shouldSucceed('share-set /alb --mode 0750 -b -m u:reader:rx');
+      await cmd.shouldSucceed('access-set /alb --mode 0750 -b -m u:reader:rx');
       assertEquals((await props('/alb/files/a.txt')).acl?.some((entry) => entry.uid === linkUid), true);
     });
 
     await t.step("a photo given sharing of its own leaves the link, and takes it back with the album's", async () => {
-      await cmd.shouldSucceed('share-set /alb/files/a.txt --mode 0700 -b --drop-links --pin');
+      await cmd.shouldSucceed('access-set /alb/files/a.txt --mode 0700 -b --drop-links --pin');
       assertEquals((await props('/alb/files/a.txt')).acl ?? [], []);
 
-      await cmd.shouldSucceed('share-set /alb/files/a.txt --reference /alb --unpin');
+      await cmd.shouldSucceed('access-set /alb/files/a.txt --reference /alb --unpin');
       assertEquals((await props('/alb/files/a.txt')).acl?.some((entry) => entry.uid === linkUid), true);
     });
 

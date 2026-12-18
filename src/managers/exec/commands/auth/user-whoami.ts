@@ -1,11 +1,13 @@
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
+import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
+import { GROUPS_PATH } from '../../../../lib/paths.ts';
 import { ADMIN_ACCESS, ADMIN_UID, GUEST_UID, isAdmin, isVisitor, SUDO_GROUPNAME } from '../../../../lib/access/mod.ts';
 import { isMemberOf } from '../../../../lib/auth/member-gids.ts';
 import { guestMayBrowse, publicUrl } from '../../../../lib/config/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 import type { Whoami } from '../../../../lib/api/mod.ts';
-import { heldShareLinks } from '../node/share/links.ts';
+import { heldShareLinks } from '../node/access/links.ts';
 
 export const userWhoami = async (cmd: Command): CmdReturn => {
   const uid = cmd.access.uid;
@@ -31,9 +33,13 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
     const links = await heldShareLinks(cmd);
 
     // Read as the administrator: someone added to `sudo` since signing in may not list it yet.
-    const mayElevate = !isVisitor(cmd.access) && uid !== ADMIN_UID && !cmd.access.admin &&
+    // A sign-in that shows things as a group is not elevated until it shows everything again.
+    const mayElevate = !isVisitor(cmd.access) && uid !== ADMIN_UID && !cmd.access.admin && cmd.access.showAs === undefined &&
       await isMemberOf(cmd.sys.vfs, ADMIN_ACCESS, SUDO_GROUPNAME, userEntry.name, userEntry.node);
 
+    // The group the sign-in shows things as, so the Web UI says so and keeps nothing of it with the account's.
+    const groups = cmd.access.showAs === undefined ? [] : await cmd.sys.vfs.children<GroupAttrs>(ADMIN_ACCESS, GROUPS_PATH);
+    const shownAs = groups.find((entry) => isGroupNode(entry.node) && entry.node.attrs.gid === cmd.access.showAs);
     const shownAt = await publicUrl(cmd.sys.vfs);
     if (cmd.json) {
       await cmd.write(
@@ -52,6 +58,7 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
             privateGids: cmd.access.privateGids ?? [],
             elevated: cmd.access.elevated === true,
             mayElevate,
+            ...(shownAs ? { showAs: { groupname: shownAs.name, gid: shownAs.node.attrs.gid, ...(shownAs.node.attrs.title ? { title: shownAs.node.attrs.title } : {}) } } : {}),
             // Whether visitors who have not signed in browse: the Web UI lets the guest in on it, and
             // tells a signed-in reader whether what visitors are granted is public.
             guestBrowsing: await guestMayBrowse(cmd.sys.vfs),

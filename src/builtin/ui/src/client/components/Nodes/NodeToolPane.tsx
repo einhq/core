@@ -11,7 +11,7 @@ import type { NodeTool } from '../../lib/nodes-workspace.ts';
 import { panelRoute, panelsOf } from '../../signals/nav.ts';
 import { listingVersion, type NodesCurrent } from '../../signals/nodes.ts';
 import { RoutePanel } from '../Surface/SurfaceRouter.tsx';
-import { SharePanel } from '../Share/ShareModal.tsx';
+import { AccessPanel } from '../Access/AccessModal.tsx';
 import { NodeAttributes } from './NodeAttributes.tsx';
 import { NodeIcon } from './NodeIcon.tsx';
 import { NodePreview } from './NodePreview.tsx';
@@ -64,7 +64,7 @@ export function NodeToolPane({ path, current, tool, names, onProperties, childre
 
   // A module's tool is its route, given the row's path; one that is gone shows the preview.
   const panel = panelsOf('nodes.tools').find((each) => each.id === tool);
-  const shown = panel || ['attributes', 'sharing'].includes(tool) ? tool : 'preview';
+  const shown = panel || ['attributes', 'access'].includes(tool) ? tool : 'preview';
 
   const showProperties = () => onProperties(settled);
   const custom = children?.(settled, entry);
@@ -103,7 +103,7 @@ export function NodeToolPane({ path, current, tool, names, onProperties, childre
         }
         {own && shown === 'attributes' && <NodeAttributes key={settled} path={settled} stat={statPath === settled ? stat : null} refetch={refetch} />}
         {own && panel && <RoutePanel path={panelRoute(panel, settled)} />}
-        {own && shown === 'sharing' && <SharePanel path={settled} enabled />}
+        {own && shown === 'access' && <AccessPanel path={settled} enabled />}
       </Stack>
     </div>
   );

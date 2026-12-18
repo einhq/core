@@ -226,20 +226,27 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     const by = await this.nameOf(access.uid);
     // The request is the control's attr, written as the writer: the audit's record of who switched what.
     // A state's is written before the driver runs, since the device may report the new state before
-    // the driver returns; a press has no state to wait for, so it is written once the driver took it.
+    // the driver returns, and the one before it is put back when the driver refuses it (a path a
+    // screen is not given, say), as nothing is then on its way to the device; a press has no state
+    // to wait for, so it is written once the driver took it.
     const request = async () => await this.sys.vfs.update(own, path, { attrs: { requested: { value, at: new Date().toISOString(), by } } });
     const momentary = node.attrs.schema?.type === 'momentary';
     if (!momentary) await request();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     let said: { message?: string } | void;
     try {
       said = await Promise.race([
         driver.write({ device, endpoint, path, attrs: deviceNode.attrs, endpointAttrs: node.attrs, value, by, access }),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new DeviceError(`${device} did not answer within ${WRITE_TIMEOUT_MS / 1000} s`)), WRITE_TIMEOUT_MS);
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new DeviceError(`${device} did not answer within ${WRITE_TIMEOUT_MS / 1000} s`));
+          }, WRITE_TIMEOUT_MS);
         }),
       ]);
     } catch (error) {
+      if (!momentary && !timedOut) await this.sys.vfs.update(own, path, { attrs: { requested: node.attrs.requested ?? null } }).catch(() => {});
       throw error instanceof DeviceError ? error : new DeviceError(`${device}/${endpoint}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       clearTimeout(timer);

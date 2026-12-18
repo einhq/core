@@ -39,9 +39,9 @@ Deno.test({
       await cmd.shouldSucceed('chmod 700 /elsewhere/target.jpg');
     });
 
-    await t.step('share-set reaches every node below the album', async () => {
+    await t.step('access-set reaches every node below the album', async () => {
       const result = await client.execJson<{ ok: boolean; updated: number; failed: number }>(
-        'share-set /alb --mode 0750',
+        'access-set /alb --mode 0750',
       );
 
       assertEquals(result.ok, true);
@@ -60,11 +60,11 @@ Deno.test({
     });
 
     await t.step('a pinned node and its subtree are left alone', async () => {
-      await cmd.shouldSucceed('share-set /alb/files/sub --mode 0700 --pin');
+      await cmd.shouldSucceed('access-set /alb/files/sub --mode 0700 --pin');
       // The pin is the subject of that call, so its own subtree still moved.
       assertEquals((await props('/alb/files/sub/b.jpg')).mode & 0o777, 0o700);
 
-      const result = await client.execJson<{ updated: number; pinned: number }>('share-set /alb --mode 0755');
+      const result = await client.execJson<{ updated: number; pinned: number }>('access-set /alb --mode 0755');
 
       // /alb, files, a.jpg, link.jpg — sub and everything under it skipped.
       assertEquals(result.updated, 4);
@@ -77,36 +77,36 @@ Deno.test({
     });
 
     await t.step('a pinned node aimed at directly still changes', async () => {
-      await cmd.shouldSucceed('share-set /alb/files/sub --mode 0770');
+      await cmd.shouldSucceed('access-set /alb/files/sub --mode 0770');
       assertEquals((await props('/alb/files/sub')).mode & 0o777, 0o770);
       // Still pinned: the change came from here, not from above.
-      const info = await client.execJson<{ pinned: boolean }>('share-info /alb/files/sub');
+      const info = await client.execJson<{ pinned: boolean }>('access-info /alb/files/sub');
       assertEquals(info.pinned, true);
     });
 
     await t.step('--unpin lets changes from above through again', async () => {
-      await cmd.shouldSucceed('share-set /alb/files/sub --unpin');
-      assertEquals((await client.execJson<{ pinned: boolean }>('share-info /alb/files/sub')).pinned, false);
+      await cmd.shouldSucceed('access-set /alb/files/sub --unpin');
+      assertEquals((await client.execJson<{ pinned: boolean }>('access-info /alb/files/sub')).pinned, false);
 
-      const result = await client.execJson<{ pinned: number; updated: number }>('share-set /alb --mode 0755');
+      const result = await client.execJson<{ pinned: number; updated: number }>('access-set /alb --mode 0755');
       assertEquals(result.pinned, 0);
       assertEquals(result.updated, 7);
       assertEquals((await props('/alb/files/sub/b.jpg')).mode & 0o777, 0o755);
     });
 
     await t.step('the pin is written to the root only', async () => {
-      await cmd.shouldSucceed('share-set /alb --mode 0750 --pin');
-      assertEquals((await client.execJson<{ pinned: boolean }>('share-info /alb')).pinned, true);
-      assertEquals((await client.execJson<{ pinned: boolean }>('share-info /alb/files/a.jpg')).pinned, false);
-      await cmd.shouldSucceed('share-set /alb --unpin');
+      await cmd.shouldSucceed('access-set /alb --mode 0750 --pin');
+      assertEquals((await client.execJson<{ pinned: boolean }>('access-info /alb')).pinned, true);
+      assertEquals((await client.execJson<{ pinned: boolean }>('access-info /alb/files/a.jpg')).pinned, false);
+      await cmd.shouldSucceed('access-set /alb --unpin');
     });
 
-    await t.step('share-set writes mode and the whole acl in one pass', async () => {
+    await t.step('access-set writes mode and the whole acl in one pass', async () => {
       // Explicit gid, so the grant names a number nothing else in the test holds.
       await cmd.shouldSucceed('group-create friends --gid 7100');
       await cmd.shouldSucceed('user-create anna');
 
-      await cmd.shouldSucceed('share-set /alb --mode 0750 -b -m g:friends:rx -m u:anna:rwx');
+      await cmd.shouldSucceed('access-set /alb --mode 0750 -b -m g:friends:rx -m u:anna:rwx');
 
       const album = await props('/alb');
       assertEquals(album.acl?.length, 2);
@@ -120,10 +120,10 @@ Deno.test({
     await t.step('--reference shares a subtree as another node is, owner aside', async () => {
       await cmd.shouldSucceed('mkdir -p /ref /loose/inner');
       await cmd.shouldSucceed('mkfile /loose/inner/c.jpg');
-      await cmd.shouldSucceed('share-set /ref --owner anna --group friends --mode 0750 -b -m u:anna:rwx');
+      await cmd.shouldSucceed('access-set /ref --owner anna --group friends --mode 0750 -b -m u:anna:rwx');
       const owner = (await props('/loose')).uid;
 
-      await cmd.shouldSucceed('share-set /loose --reference /ref');
+      await cmd.shouldSucceed('access-set /loose --reference /ref');
 
       const ref = await props('/ref');
       const leaf = await props('/loose/inner/c.jpg');
@@ -131,10 +131,10 @@ Deno.test({
       assertEquals(leaf.mode & 0o777, 0o750);
       assertEquals(leaf.acl, ref.acl);
       assertEquals(leaf.uid, owner);
-      await cmd.shouldFail('share-set /loose --reference /ref --mode 0700');
+      await cmd.shouldFail('access-set /loose --reference /ref --mode 0700');
     });
 
-    await t.step('share-info reports the grants and who they reach', async () => {
+    await t.step('access-info reports the grants and who they reach', async () => {
       const info = await client.execJson<{
         preset: string;
         owner: { username?: string; path?: string; level: string };
@@ -142,7 +142,7 @@ Deno.test({
         grants: { kind: string; name: string; path?: string; level: string; source: string }[];
         effective: { username: string; path: string; level: string; via: string }[];
         users: { username: string; gids: number[]; admin: boolean }[];
-      }>('share-info /alb');
+      }>('access-info /alb');
 
       assertEquals(info.preset, 'shared');
       assertEquals(info.owner.username, 'admin');
@@ -170,7 +170,7 @@ Deno.test({
       assert(info.users.find((user) => user.username === 'anna')?.gids.length);
     });
 
-    await t.step('share-info names the person an account is, whose picture stands for it', async () => {
+    await t.step('access-info names the person an account is, whose picture stands for it', async () => {
       await cmd.shouldSucceed('mkdir -p /people/anna-andersson');
       await cmd.shouldSucceed('ln -s /people/anna-andersson /etc/users/anna/person');
 
@@ -178,7 +178,7 @@ Deno.test({
         owner: { personPath?: string };
         grants: { name: string; personPath?: string }[];
         users: { username: string; personPath?: string }[];
-      }>('share-info /alb');
+      }>('access-info /alb');
 
       assertEquals(info.grants.find((grant) => grant.name === 'anna')?.personPath, '/people/anna-andersson');
       assertEquals(info.users.find((user) => user.username === 'anna')?.personPath, '/people/anna-andersson');
@@ -186,14 +186,14 @@ Deno.test({
       assertEquals(info.owner.personPath, undefined);
     });
 
-    await t.step('share-info withholds group membership from non-admin callers', async () => {
+    await t.step('access-info withholds group membership from non-admin callers', async () => {
       await cmd.shouldSucceed('user-passwd anna --new-password secret1');
       const anna = await testCtx.server.createShellClient({ username: 'anna', password: 'secret1' });
       try {
         const info = await anna.execJson<{
           effective: unknown[];
           users: { username: string; gids?: number[]; admin?: boolean }[];
-        }>('share-info /alb');
+        }>('access-info /alb');
 
         assertEquals(info.effective, []);
         assertEquals(info.users.every((user) => user.gids === undefined && user.admin === undefined), true);
@@ -203,7 +203,7 @@ Deno.test({
       }
     });
 
-    await t.step("share-info counts an account by the groups it signs in with, not its node's group", async () => {
+    await t.step("access-info counts an account by the groups it signs in with, not its node's group", async () => {
       // The user node is owned by gid 0 (`admin`) on a real install; that says who may edit the account,
       // not what it signs in with, so it must not put the account in the admin group.
       await cmd.shouldSucceed('chown :0 /etc/users/anna');
@@ -214,7 +214,7 @@ Deno.test({
       const info = await client.execJson<{
         effective: { username: string }[];
         users: { username: string; gids: number[] }[];
-      }>('share-info /adm');
+      }>('access-info /adm');
       const anna = await testCtx.server.createShellClient({ username: 'anna', password: 'secret1' });
       try {
         const whoami = await anna.execJson<{ gids: number[] }>('user-whoami');
@@ -242,10 +242,10 @@ Deno.test({
 
       await cmd.shouldSucceed('mkdir -p /corpus');
       await cmd.shouldSucceed('chown :users /corpus');
-      await cmd.shouldSucceed('share-set /corpus --mode 0750 -b -m g:editors:rwx');
+      await cmd.shouldSucceed('access-set /corpus --mode 0750 -b -m g:editors:rwx');
 
       const info = await client.execJson<{ effective: { username: string; level: string; via: string; viaGroup?: string }[] }>(
-        'share-info /corpus',
+        'access-info /corpus',
       );
 
       const anna = info.effective.find((entry) => entry.username === 'anna');
@@ -260,14 +260,14 @@ Deno.test({
     });
 
     await t.step('everyone is a grant to visitors, shared counts the other bits, private is the owner alone', async () => {
-      await cmd.shouldSucceed('share-set /alb --mode 0700 -b -m g:1001:rx');
-      assertEquals((await client.execJson<{ preset: string }>('share-info /alb')).preset, 'everyone');
+      await cmd.shouldSucceed('access-set /alb --mode 0700 -b -m g:1001:rx');
+      assertEquals((await client.execJson<{ preset: string }>('access-info /alb')).preset, 'everyone');
 
-      await cmd.shouldSucceed('share-set /alb --mode 0705 -b');
-      assertEquals((await client.execJson<{ preset: string }>('share-info /alb')).preset, 'shared');
+      await cmd.shouldSucceed('access-set /alb --mode 0705 -b');
+      assertEquals((await client.execJson<{ preset: string }>('access-info /alb')).preset, 'shared');
 
-      await cmd.shouldSucceed('share-set /alb --mode 0700 -b');
-      assertEquals((await client.execJson<{ preset: string }>('share-info /alb')).preset, 'private');
+      await cmd.shouldSucceed('access-set /alb --mode 0700 -b');
+      assertEquals((await client.execJson<{ preset: string }>('access-info /alb')).preset, 'private');
     });
 
     await t.step('a node the caller cannot write is counted, not fatal', async () => {
@@ -291,7 +291,7 @@ Deno.test({
         // — applied the other way round she would lock herself out of her own
         // operation after the first node and silently change nothing else.
         const result = await eve.execJson<{ updated: number; failed: number; failures: { path: string }[] }>(
-          'share-set /shared --mode 0770',
+          'access-set /shared --mode 0770',
         );
 
         // /shared and ok.txt — `mine` refused, and refusing `mine` did not hide the writable file
@@ -307,8 +307,8 @@ Deno.test({
 
     await t.step('--default-owner reaches only the nodes the caller could write', async () => {
       const anna = (await props('/ref')).uid;
-      await cmd.shouldSucceed('config set CFG_DEFAULT_SHARE_OWNER anna');
-      await cmd.shouldSucceed('config set CFG_DEFAULT_SHARE_GROUP friends');
+      await cmd.shouldSucceed('config set CFG_DEFAULT_ACCESS_OWNER anna');
+      await cmd.shouldSucceed('config set CFG_DEFAULT_ACCESS_GROUP friends');
       await cmd.shouldSucceed('mkdir -p /given/open');
       await cmd.shouldSucceed('mkfile /given/open/photo.jpg');
       await cmd.shouldSucceed('mkfile /given/closed.jpg');
@@ -320,14 +320,14 @@ Deno.test({
       try {
         // The owner and group are the server's to give, so they are written with more authority
         // than eve has — and still land only where eve could have written herself.
-        const result = await eve.execJson<{ updated: number; failures: { path: string }[] }>('share-set /given --default-owner');
+        const result = await eve.execJson<{ updated: number; failures: { path: string }[] }>('access-set /given --default-owner');
 
         assertEquals(result.updated, 3);
         assertEquals(result.failures.map((failure) => failure.path), ['/given/closed.jpg']);
       } finally {
         eve.close();
-        await cmd.shouldSucceed('config unset CFG_DEFAULT_SHARE_OWNER');
-        await cmd.shouldSucceed('config unset CFG_DEFAULT_SHARE_GROUP');
+        await cmd.shouldSucceed('config unset CFG_DEFAULT_ACCESS_OWNER');
+        await cmd.shouldSucceed('config unset CFG_DEFAULT_ACCESS_GROUP');
       }
 
       const photo = await props('/given/open/photo.jpg');
@@ -340,7 +340,7 @@ Deno.test({
       await cmd.shouldSucceed('mkdir -p /r/keep');
       await cmd.shouldSucceed('mkfile /r/keep/deep.txt');
       await cmd.shouldSucceed('mkfile /r/plain.txt');
-      await cmd.shouldSucceed('share-set /r/keep --mode 0700 --pin');
+      await cmd.shouldSucceed('access-set /r/keep --mode 0700 --pin');
 
       await cmd.shouldSucceed('chmod -r 0755 /r');
       assertEquals((await props('/r')).mode & 0o777, 0o755);
@@ -378,30 +378,30 @@ Deno.test({
       // The same node under two parents inside the same subtree.
       await cmd.shouldSucceed('ln /multi/a/shared.txt /multi/b/shared.txt');
 
-      const result = await client.execJson<{ updated: number }>('share-set /multi --mode 0750');
+      const result = await client.execJson<{ updated: number }>('access-set /multi --mode 0750');
 
       // /multi, a, b, shared.txt — counted once however many ways in there are.
       assertEquals(result.updated, 4);
       assertEquals((await props('/multi/b/shared.txt')).mode & 0o777, 0o750);
     });
 
-    await t.step('share-set refuses an empty change and contradictory pins', async () => {
-      await cmd.shouldFail('share-set /r');
-      await cmd.shouldFail('share-set /r --pin --unpin');
+    await t.step('access-set refuses an empty change and contradictory pins', async () => {
+      await cmd.shouldFail('access-set /r');
+      await cmd.shouldFail('access-set /r --pin --unpin');
     });
 
     await t.step('each node edits its own list: what a folder inside lists beyond the edit stays', async () => {
       await cmd.shouldSucceed('mkdir -p /own/inner /own/other');
-      await cmd.shouldSucceed('share-set /own/inner -m u:anna:rx');
+      await cmd.shouldSucceed('access-set /own/inner -m u:anna:rx');
 
-      await cmd.shouldSucceed('share-set /own -m g:friends:rx');
+      await cmd.shouldSucceed('access-set /own -m g:friends:rx');
 
       assertEquals((await props('/own')).acl, [{ gid: 7100, mode: 0o5 }]);
       assertEquals((await props('/own/other')).acl, [{ gid: 7100, mode: 0o5 }]);
       assertEquals((await props('/own/inner')).acl, [{ uid: (await props('/home/anna')).uid, mode: 0o5 }, { gid: 7100, mode: 0o5 }]);
 
       // -b clears what each node lists for users and groups before the new list goes on.
-      await cmd.shouldSucceed('share-set /own -b -m g:editors:rwx');
+      await cmd.shouldSucceed('access-set /own -b -m g:editors:rwx');
       assertEquals((await props('/own/inner')).acl, [{ gid: 7900, mode: 0o7 }]);
     });
 
@@ -410,40 +410,40 @@ Deno.test({
       await cmd.shouldSucceed('mkfile /many/a/one.jpg');
       await cmd.shouldSucceed('chmod 0700 /many/b');
 
-      const result = await client.execJson<{ updated: number; failed: number }>('share-set /many/a /many/b --mode 0750 --pin');
+      const result = await client.execJson<{ updated: number; failed: number }>('access-set /many/a /many/b --mode 0750 --pin');
       assertEquals(result.updated, 3);
-      assertEquals((await client.execJson<{ pinned: boolean }>('share-info /many/b')).pinned, true);
+      assertEquals((await client.execJson<{ pinned: boolean }>('access-info /many/b')).pinned, true);
 
       const eve = await testCtx.server.createShellClient({ username: 'eve', password: 'secret1' });
       try {
         await cmd.shouldSucceed('chmod 0777 /many/a');
         const partly = await eve.execJson<{ updated: number; failed: number; failures: { path: string }[] }>(
-          'share-set /many/a /many/b --mode 0777 --no-recursive',
+          'access-set /many/a /many/b --mode 0777 --no-recursive',
         );
         assertEquals(partly.failed, 1);
         assertEquals(partly.failures.map((failure) => failure.path), ['/many/b']);
         // Refused on every node it names: nothing changed, and the command fails.
-        assertEquals((await eve.exec('share-set /many/b --mode 0777')).success, false);
+        assertEquals((await eve.exec('access-set /many/b --mode 0777')).success, false);
       } finally {
         eve.close();
       }
     });
 
-    await t.step('--pinned-below changes every pinned node below, past the ones share-info lists, and nothing else', async () => {
-      await cmd.shouldSucceed('mkdir -p /exc/sub && share-set /exc --mode 0750');
+    await t.step('--pinned-below changes every pinned node below, past the ones access-info lists, and nothing else', async () => {
+      await cmd.shouldSucceed('mkdir -p /exc/sub && access-set /exc --mode 0750');
       const pinned = Array.from({ length: 52 }, (_, i) => `/exc/sub/${i}.jpg`);
-      for (const path of pinned) await cmd.shouldSucceed(`mkfile ${path} && share-set ${path} --mode 0700 --pin`);
+      for (const path of pinned) await cmd.shouldSucceed(`mkfile ${path} && access-set ${path} --mode 0700 --pin`);
       await cmd.shouldSucceed('mkfile /exc/plain.jpg && chmod 0700 /exc/plain.jpg');
-      assertEquals((await client.execJson<{ exceptionCount: number; exceptions: unknown[] }>('share-info /exc')).exceptions.length, 50);
+      assertEquals((await client.execJson<{ exceptionCount: number; exceptions: unknown[] }>('access-info /exc')).exceptions.length, 50);
 
-      const result = await client.execJson<{ updated: number; failed: number }>('share-set /exc --pinned-below --reference /exc --unpin');
+      const result = await client.execJson<{ updated: number; failed: number }>('access-set /exc --pinned-below --reference /exc --unpin');
       assertEquals(result, { ...result, updated: 52, failed: 0 });
-      assertEquals((await client.execJson<{ exceptionCount: number }>('share-info /exc')).exceptionCount, 0);
+      assertEquals((await client.execJson<{ exceptionCount: number }>('access-info /exc')).exceptionCount, 0);
       assertEquals((await props('/exc/sub/51.jpg')).mode & 0o777, 0o750);
       assertEquals((await props('/exc/plain.jpg')).mode & 0o777, 0o700);
 
       // With none left there is nothing to change, which is not a failure.
-      assertEquals((await client.execJson<{ updated: number }>('share-set /exc --pinned-below --reference /exc --unpin')).updated, 0);
+      assertEquals((await client.execJson<{ updated: number }>('access-set /exc --pinned-below --reference /exc --unpin')).updated, 0);
     });
   } finally {
     client.close();

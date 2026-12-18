@@ -64,6 +64,23 @@ Deno.test({
       assertEquals(bashrc.includes('CFG_SESSION_EXPIRES_SEC'), false, bashrc);
     });
 
+    await t.step("a value saved under a setting's former name is moved to its name at boot", async () => {
+      await admin.exec("user create carol --title 'Carol'");
+      await admin.exec(`echo "export CFG_DEFAULT_SHARE_GROUP=''" >> /etc/config`);
+      await admin.exec(`echo "export CFG_USER_DEFAULT_SHARE='private'" > /home/carol/.config`);
+      const published = await admin.execJson<{ renamed: string[] }>('config publish');
+      assertEquals(published.renamed.sort(), ['/etc/config', '/home/carol/.config']);
+
+      const system = await admin.execString('cat /etc/config');
+      assertEquals(system.includes('SHARE'), false, system);
+      const group = await admin.execJson<ConfigEntry>('config get CFG_DEFAULT_ACCESS_GROUP');
+      assertEquals([group.value, group.source], ['', 'system']);
+      assertEquals((await admin.execString('cat /home/carol/.config')).trim(), "export CFG_USER_DEFAULT_ACCESS='private'");
+
+      assertEquals((await admin.execJson<{ renamed: string[] }>('config publish')).renamed, []);
+      await admin.exec('config unset CFG_DEFAULT_ACCESS_GROUP');
+    });
+
     await t.step('a setting overrides what the deployment supplied', async () => {
       await admin.exec('config set CFG_SESSION_EXPIRES_SEC 7200');
       const entry = await admin.execJson<ConfigEntry>('config get CFG_SESSION_EXPIRES_SEC');
@@ -93,20 +110,20 @@ Deno.test({
       const show = (key: string) => `echo "value=\${${key}:-unset}"`;
       try {
         assertEquals((await open.execString(show('CFG_SESSION_EXPIRES_SEC'))).trim(), `value=${DEPLOYED_EXPIRY}`);
-        assertEquals((await open.execString(show('CFG_DEFAULT_SHARE_MODE'))).trim(), 'value=unset');
+        assertEquals((await open.execString(show('CFG_DEFAULT_ACCESS_MODE'))).trim(), 'value=unset');
 
         await admin.exec('config set CFG_SESSION_EXPIRES_SEC 7200');
-        await admin.exec('config set CFG_DEFAULT_SHARE_MODE 0700');
+        await admin.exec('config set CFG_DEFAULT_ACCESS_MODE 0700');
         assertEquals((await open.execString(show('CFG_SESSION_EXPIRES_SEC'))).trim(), 'value=7200');
-        assertEquals((await open.execString(show('CFG_DEFAULT_SHARE_MODE'))).trim(), 'value=0700');
-        assertEquals((await admin.execString(show('CFG_DEFAULT_SHARE_MODE'))).trim(), 'value=0700');
+        assertEquals((await open.execString(show('CFG_DEFAULT_ACCESS_MODE'))).trim(), 'value=0700');
+        assertEquals((await admin.execString(show('CFG_DEFAULT_ACCESS_MODE'))).trim(), 'value=0700');
 
         // A cleared setting falls back as in a new shell: to the deployment's
         // value where it supplies one, and to nothing where it does not.
         await admin.exec('config unset CFG_SESSION_EXPIRES_SEC');
-        await admin.exec('config unset CFG_DEFAULT_SHARE_MODE');
+        await admin.exec('config unset CFG_DEFAULT_ACCESS_MODE');
         assertEquals((await open.execString(show('CFG_SESSION_EXPIRES_SEC'))).trim(), `value=${DEPLOYED_EXPIRY}`);
-        assertEquals((await open.execString(show('CFG_DEFAULT_SHARE_MODE'))).trim(), 'value=unset');
+        assertEquals((await open.execString(show('CFG_DEFAULT_ACCESS_MODE'))).trim(), 'value=unset');
       } finally {
         open.close();
       }
@@ -144,39 +161,39 @@ Deno.test({
     await t.step('setting the same key twice leaves one line', async () => {
       // Deliberately an option no service reads: this is about the file, and
       // bouncing the pipeline engine twice to find out would only add seconds.
-      await admin.exec('config set CFG_DEFAULT_SHARE_MODE 0750');
-      await admin.exec('config set CFG_DEFAULT_SHARE_MODE 0770');
+      await admin.exec('config set CFG_DEFAULT_ACCESS_MODE 0750');
+      await admin.exec('config set CFG_DEFAULT_ACCESS_MODE 0770');
 
       const file = await admin.execString('cat /etc/config');
-      const occurrences = file.split('\n').filter((line) => line.includes('CFG_DEFAULT_SHARE_MODE')).length;
+      const occurrences = file.split('\n').filter((line) => line.includes('CFG_DEFAULT_ACCESS_MODE')).length;
       assertEquals(occurrences, 1, file);
-      assertEquals((await admin.execJson<ConfigEntry>('config get CFG_DEFAULT_SHARE_MODE')).value, '0770');
+      assertEquals((await admin.execJson<ConfigEntry>('config get CFG_DEFAULT_ACCESS_MODE')).value, '0770');
     });
 
     await t.step('unset reverts to the default', async () => {
-      await admin.exec('config unset CFG_DEFAULT_SHARE_MODE');
-      const entry = await admin.execJson<ConfigEntry>('config get CFG_DEFAULT_SHARE_MODE');
+      await admin.exec('config unset CFG_DEFAULT_ACCESS_MODE');
+      const entry = await admin.execJson<ConfigEntry>('config get CFG_DEFAULT_ACCESS_MODE');
       assertEquals(entry.value, '0750');
       assertEquals(entry.source, 'default');
     });
 
     await t.step('several settings are set and unset in one call', async () => {
-      const set = await admin.execJson<ConfigWriteAnswer>("config set CFG_TRASH_RETENTION_DAYS=60 'CFG_DEFAULT_SHARE_MODE=0700' CFG_MODULE_SOURCES_KEY=k3y");
+      const set = await admin.execJson<ConfigWriteAnswer>("config set CFG_TRASH_RETENTION_DAYS=60 'CFG_DEFAULT_ACCESS_MODE=0700' CFG_MODULE_SOURCES_KEY=k3y");
       assertEquals(set.settings.map(({ key, value, source }) => [key, value, source]), [
         ['CFG_TRASH_RETENTION_DAYS', '60', 'system'],
-        ['CFG_DEFAULT_SHARE_MODE', '0700', 'system'],
+        ['CFG_DEFAULT_ACCESS_MODE', '0700', 'system'],
         // A key is never said back.
         ['CFG_MODULE_SOURCES_KEY', '', 'system'],
       ]);
       const file = await admin.execString('cat /etc/config');
       assertStringIncludes(file, "export CFG_TRASH_RETENTION_DAYS='60'");
-      assertStringIncludes(file, "export CFG_DEFAULT_SHARE_MODE='0700'");
+      assertStringIncludes(file, "export CFG_DEFAULT_ACCESS_MODE='0700'");
       assert(!file.includes('k3y'), file);
 
-      const unset = await admin.execJson<ConfigWriteAnswer>('config unset CFG_TRASH_RETENTION_DAYS CFG_DEFAULT_SHARE_MODE CFG_MODULE_SOURCES_KEY');
+      const unset = await admin.execJson<ConfigWriteAnswer>('config unset CFG_TRASH_RETENTION_DAYS CFG_DEFAULT_ACCESS_MODE CFG_MODULE_SOURCES_KEY');
       assertEquals(unset.settings.map(({ key, source }) => [key, source]), [
         ['CFG_TRASH_RETENTION_DAYS', 'default'],
-        ['CFG_DEFAULT_SHARE_MODE', 'default'],
+        ['CFG_DEFAULT_ACCESS_MODE', 'default'],
         ['CFG_MODULE_SOURCES_KEY', 'default'],
       ]);
     });
@@ -211,11 +228,11 @@ Deno.test({
       assertEquals(number.success, false);
       assertStringIncludes(number.error ?? '', 'expected a number');
 
-      const mode = await admin.exec('config set CFG_DEFAULT_SHARE_MODE rwxr-xr-x');
+      const mode = await admin.exec('config set CFG_DEFAULT_ACCESS_MODE rwxr-xr-x');
       assertEquals(mode.success, false);
       assertStringIncludes(mode.error ?? '', 'octal mode');
 
-      const choice = await admin.exec('config set CFG_USER_DEFAULT_SHARE loud');
+      const choice = await admin.exec('config set CFG_USER_DEFAULT_ACCESS loud');
       assertEquals(choice.success, false);
       assertStringIncludes(choice.error ?? '', 'expected one of');
     });
@@ -231,9 +248,9 @@ Deno.test({
       assertEquals(refused.success, false);
 
       // The default owner is whoever creates it, which is what empty means.
-      const allowed = await admin.exec("config set CFG_DEFAULT_SHARE_OWNER ''");
+      const allowed = await admin.exec("config set CFG_DEFAULT_ACCESS_OWNER ''");
       assertEquals(allowed.success, true);
-      await admin.exec('config unset CFG_DEFAULT_SHARE_OWNER');
+      await admin.exec('config unset CFG_DEFAULT_ACCESS_OWNER');
 
       // No default groups: a new account is in its own group alone.
       assertEquals((await admin.exec("config set CFG_DEFAULT_USER_GROUPS ''")).success, true);
@@ -266,24 +283,24 @@ Deno.test({
       const alice = await testCtx.server.createShellClient({ username: 'alice', password: 'secret' });
       const bob = await testCtx.server.createShellClient({ username: 'bob', password: 'secret' });
       try {
-        assertEquals((await alice.exec('config set CFG_USER_DEFAULT_SHARE private')).success, true);
+        assertEquals((await alice.exec('config set CFG_USER_DEFAULT_ACCESS private')).success, true);
 
-        assertEquals((await alice.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_SHARE')).value, 'private');
-        assertEquals((await bob.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_SHARE')).value, 'default');
+        assertEquals((await alice.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_ACCESS')).value, 'private');
+        assertEquals((await bob.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_ACCESS')).value, 'default');
 
         // And it is in alice's environment, not bob's — the login re-source is
         // what puts it there, since both shells opened as guest.
         // Read through a marker: an unset variable echoes an empty line, which
         // the API shell hands back as null rather than as ''.
-        const show = 'echo "share=${CFG_USER_DEFAULT_SHARE:-unset}"';
+        const show = 'echo "access=${CFG_USER_DEFAULT_ACCESS:-unset}"';
 
         const freshAlice = await testCtx.server.createShellClient({ username: 'alice', password: 'secret' });
         try {
-          assertEquals((await freshAlice.execString(show)).trim(), 'share=private');
+          assertEquals((await freshAlice.execString(show)).trim(), 'access=private');
         } finally {
           freshAlice.close();
         }
-        assertEquals((await bob.execString(show)).trim(), 'share=unset');
+        assertEquals((await bob.execString(show)).trim(), 'access=unset');
       } finally {
         alice.close();
         bob.close();

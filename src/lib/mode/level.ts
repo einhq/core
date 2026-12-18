@@ -1,8 +1,8 @@
 import { GUEST_GID } from '../access/constants.ts';
 import { MaskACL, MaskGroup, MaskOther, MaskOwner } from './constants.ts';
 import type { Mode, ModeMask, Ownership } from './types.ts';
-import type { ShareLevel, SharePreset } from '../api/share.ts';
-export type { ShareLevel, SharePreset } from '../api/share.ts';
+import type { AccessPreset, GrantLevel } from '../api/access.ts';
+export type { AccessPreset, GrantLevel } from '../api/access.ts';
 
 /**
  * Read `mode` as a level for one class of grantee.
@@ -11,7 +11,7 @@ export type { ShareLevel, SharePreset } from '../api/share.ts';
  * can change a node can read it back, and reporting that as "no access" would
  * be a lie an effective-access preview then repeats.
  */
-export const levelFromMode = (mode: Mode, mask: ModeMask): ShareLevel => {
+export const levelFromMode = (mode: Mode, mask: ModeMask): GrantLevel => {
   if (mode & mask.WRITE) return 'edit';
   if (mode & mask.READ) return 'view';
   return 'none';
@@ -20,7 +20,7 @@ export const levelFromMode = (mode: Mode, mask: ModeMask): ShareLevel => {
 /**
  * Whether a node sits exactly on the configured default.
  *
- * Kept apart from `sharePreset`, which stays derived from the bits alone. The
+ * Kept apart from `accessPreset`, which stays derived from the bits alone. The
  * default is a whole ownership triple, not a shape of the mode, so it cannot be
  * read off a node in isolation — and folding it in would mean that changing the
  * system default silently relabels every node that already matches the new
@@ -30,7 +30,7 @@ export const levelFromMode = (mode: Mode, mask: ModeMask): ShareLevel => {
  * Only the permission bits are compared, not the file-type bits a mode may
  * carry above them.
  */
-export const isDefaultShare = (
+export const isDefaultAccess = (
   ownership: Pick<Ownership, 'mode' | 'uid' | 'gid'>,
   fallback: { mode: Mode; uid: number; gid: number },
 ): boolean =>
@@ -42,7 +42,7 @@ export const isDefaultShare = (
  * `everyone` when visitors are granted it, through the guest's group (`GUEST_GID`). The other bits are the
  * system's: on content they reach the accounts and no one else, so they count as shared.
  */
-export const sharePreset = (ownership: Ownership): SharePreset => {
+export const accessPreset = (ownership: Ownership): AccessPreset => {
   const acl = ownership.acl ?? [];
   if (acl.some((entry) => entry.gid === GUEST_GID && levelFromMode(entry.mode, MaskACL) !== 'none')) {
     return 'everyone';

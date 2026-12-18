@@ -2,13 +2,14 @@
  * Showing things as a group (`show-as`, EIN-2043): an access that reads only what the chosen group
  * alone may read and its account may too, and writes nothing. A command line run so lists, finds and
  * counts only that; a screen's page signed in so and a file ticket made so read only that; a device
- * written with `as=` is written as the account and handed the narrowed access. Run on the memory
+ * written with `as=` is written as the account and handed the narrowed access; a whole sign-in shown
+ * so (`show-as --session`) shows every page and terminal of it so until the password stops it. Run on the memory
  * store, and on PostgreSQL when EIN_TEST_PG is set.
  */
 
 import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
 import { type Access, ADMIN_ACCESS, storedAccess } from '../../../../lib/access/mod.ts';
-import type { LabelEntry } from '../../../../lib/api/mod.ts';
+import type { LabelEntry, SessionHandover, SignInShownAs, Whoami } from '../../../../lib/api/mod.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
 import { showAsGroup } from '../../../../lib/auth/show-as.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
@@ -84,6 +85,18 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       // Its error output may go to /dev/null, which changes nothing.
       const quiet = await anna.exec("show-as family 'ls /share/mine 2>/dev/null; echo done'");
       assertEquals([quiet.success, quiet.error ?? ''], [true, '']);
+    });
+
+    await t.step('a folder the account may list but others only pass through lists what the group may read', async () => {
+      await own(0, USERS, 0o771, '/share');
+      try {
+        const anna = await signIn('anna');
+        assertEquals(await listed(anna, 'ls /share'), ['everyone', 'mine', 'party', 'summer']);
+        assertEquals(await listed(anna, 'show-as family ls /share'), ['summer']);
+        assertEquals(await listed(anna, 'show-as friends ls /share'), ['party']);
+      } finally {
+        await own(0, 0, 0o755, '/share');
+      }
     });
 
     await t.step('what a query and a count find shown as a group is what the group may read', async () => {
@@ -178,6 +191,47 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       } finally {
         unregister();
       }
+    });
+
+    await t.step('a sign-in shown as a group shows every page and terminal of it so, until the password stops it', async () => {
+      const anna = await accessOf('anna');
+      await cmd.shouldSucceed('group-create helpers --gid 7710 && group-add-member helpers anna && group-set-role helpers anna admin');
+      const { cookie, sessionPath } = await harness.createHttpSession({ ...anna, gids: [...anna.gids, 7710], adminGids: [7710], sid: crypto.randomUUID() });
+      const page = await ShellClient.connect(baseUrl, cookie);
+      const terminal = await ShellClient.connect(baseUrl, cookie);
+      shells.push(page, terminal);
+      const before = (await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath)).attrs.secret;
+
+      assertEquals(await page.execJson<SignInShownAs>('show-as --session'), { showAs: null });
+      const shown = await page.execJson<SignInShownAs & SessionHandover>('show-as --session family');
+      assertEquals(shown.showAs, { groupname: 'family', gid: FAMILY });
+      const after = await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath);
+      assert(after.attrs.secret !== before && after.attrs.handover?.token === shown.handover);
+      const stored = storedAccess(after.attrs.access);
+      assertEquals([stored.showAs, stored.adminGids], [FAMILY, undefined]);
+
+      // Every shell of the session reads as the family, and writes nothing.
+      for (const shell of [page, terminal]) assertEquals(await listed(shell, 'find /share -type f'), ['/share/summer/beach.jpg']);
+      const whoami = await terminal.execJson<Whoami>('user-whoami');
+      assertEquals([whoami.showAs?.groupname, whoami.adminGids, whoami.mayElevate], ['family', [], false]);
+      await testCommands(terminal).shouldFail('touch /share/summer/new.jpg');
+      await testCommands(terminal).shouldFailWith('show-as friends ls /', 'already shows things as another group');
+      await testCommands(terminal).shouldFailWith('group-use --session hidden --password=hunter2', 'shows things as a group');
+      // A line shown as the same group runs as it is.
+      assertEquals(await listed(terminal, 'show-as family ls /share/summer'), ['beach.jpg']);
+
+      // Stopping asks for the password, as signing in does; a wrong one changes nothing.
+      await testCommands(page).shouldFailWith('show-as --off --session --password=wrong', 'authentication failed');
+      assertEquals(storedAccess((await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath)).attrs.access).showAs, FAMILY);
+      const back = await page.execJson<SignInShownAs & SessionHandover>('show-as --off --session --password=-', { stdin: 'hunter2' });
+      assertEquals(back.showAs, null);
+      assert(back.handover);
+      const restored = storedAccess((await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath)).attrs.access);
+      // The admin role in a group comes back as the group has it now.
+      assertEquals([restored.showAs, restored.adminGids], [undefined, [7710]]);
+      for (const shell of [page, terminal]) assertEquals((await listed(shell, 'find /share -type f')).length, 5);
+      const log = await admin.execJson<{ event: string }[]>('access-log --event show-as --event show-as-stop --event show-as-stop-failed');
+      assertEquals(log.slice(0, 3).map((entry) => entry.event), ['show-as-stop', 'show-as-stop-failed', 'show-as']);
     });
   } finally {
     for (const shell of shells) shell.close();

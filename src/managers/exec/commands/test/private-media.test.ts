@@ -4,13 +4,16 @@
  * nothing of it goes first; a recursive delete that would stop part-way stops before anything goes.
  * A file read only through a private group that is on is not kept by the browser. A screen never
  * reads with a private group. Labels count only what the reader may read, and a share link's or a
- * screen's session loses a group made private. Run on the memory store, and on PostgreSQL when
- * EIN_TEST_PG is set.
+ * screen's session loses a group made private. A softlink to private media, or into a private
+ * album, is listed only to whoever may read what it leads to (EIN-2075). Run on the memory store,
+ * and on PostgreSQL when EIN_TEST_PG is set.
  */
 
 import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
+import { dirname } from '@std/path';
 import { type Access, ADMIN_ACCESS, storedAccess } from '../../../../lib/access/mod.ts';
-import type { LabelEntry } from '../../../../lib/api/mod.ts';
+import { TAGS_ROOT } from '../../../../lib/paths.ts';
+import type { LabelEntry, StarEntry } from '../../../../lib/api/mod.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
 import { ShellClient, testCommands } from '../../../../testing/mod.ts';
@@ -22,7 +25,7 @@ const FAMILY = 7600;
 const HIDDEN = 7601;
 
 /** What hides a node from everyone but the private group's members while the group is on. */
-const MAKE_PRIVATE = `share-set --group hidden --mode 0070 -b --drop-links --pin`;
+const MAKE_PRIVATE = `access-set --group hidden --mode 0070 -b --drop-links --pin`;
 
 const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => {
   const harness = new SystemTestHarness({ ssh: false, boot: true, ...options });
@@ -163,6 +166,69 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals(await labels(anna), [{ label: 'harbour', count: 1 }, { label: 'sailboat', count: 2 }]);
       assertEquals(await labels(await signIn('bo')), [{ label: 'harbour', count: 1 }, { label: 'sailboat', count: 1 }]);
       assertEquals(await labels(await signIn('anna')), [{ label: 'harbour', count: 1 }, { label: 'sailboat', count: 1 }]);
+    });
+
+    await t.step('a link to media made private is listed only to whoever may read it, and to everyone once it is not', async () => {
+      await photo('/share/album', 'harbour.jpg');
+      const anna = testCommands(await signIn('anna'));
+      await anna.shouldSucceed('label add /share/album/harbour.jpg lighthouse');
+      await anna.shouldSucceed('ln -s /share/album/harbour.jpg /share/other/absolute && ln -s ../album/harbour.jpg /share/other/relative');
+      const links = [`${TAGS_ROOT}/lighthouse/harbour.jpg`, '/share/other/absolute', '/share/other/relative'].sort();
+      const listed = async (access: Access) =>
+        [
+          ...(await vfs.children(access, `${TAGS_ROOT}/lighthouse`)).map((entry) => `${TAGS_ROOT}/lighthouse/${entry.name}`),
+          ...(await vfs.children(access, '/share/other')).map((entry) => `/share/other/${entry.name}`),
+        ].filter((path) => links.includes(path)).sort();
+      assertEquals(await listed(await accessOf('bo')), links);
+
+      await anna.shouldSucceed(`${MAKE_PRIVATE} /share/album/harbour.jpg`);
+      for (const link of links) {
+        const { props } = await vfs.get(ADMIN_ACCESS, link, { readlink: true });
+        assertEquals([props.gid, props.mode], [HIDDEN, 0o070], link);
+      }
+      assertEquals(await listed(await accessOf('bo')), []);
+      assertEquals(await listed(await accessOf('anna')), []);
+      assertEquals(await listed(await withHidden('anna')), links);
+
+      // Shared with the family again: anyone's links once more.
+      const on = testCommands(await signIn('anna'));
+      await on.shouldSucceed('group-use hidden --password=hunter2');
+      await on.shouldSucceed('access-set --group family --mode 0770 --unpin /share/album/harbour.jpg');
+      assertEquals(await listed(await accessOf('bo')), links);
+      for (const link of links) {
+        const { props } = await vfs.get(ADMIN_ACCESS, link, { readlink: true });
+        assertEquals(props.mode, 0o777, link);
+        assertEquals(props.gid, (await vfs.get(ADMIN_ACCESS, dirname(link))).props.gid, link);
+      }
+    });
+
+    await t.step('a link into an album made private is hidden with it, and one made to private media from the start', async () => {
+      await cmd.shouldSucceed('mkdir /share/trip');
+      await own((await accessOf('anna')).uid, FAMILY, 0o770, '/share/trip');
+      await photo('/share/trip', 'pier.jpg');
+      const bo = testCommands(await signIn('bo'));
+      await bo.shouldSucceed('ln -s /share/trip/pier.jpg /share/other/pier && mkdir /share/bo && ln -s /share/trip/pier.jpg /share/bo/pier');
+      await testCommands(await signIn('anna')).shouldSucceed(`${MAKE_PRIVATE} --no-recursive /share/trip`);
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, 0o070);
+      assertFalse((await vfs.children(await accessOf('bo'), '/share/other')).some((entry) => entry.name === 'pier'));
+
+      // A folder's access changed from above leaves the hidden link as it is; a link holds no
+      // private media, so its folder goes as any other.
+      await cmd.shouldSucceed('access-set --mode 0775 /share/other');
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, 0o070);
+      await bo.shouldSucceed('rm -r /share/bo');
+      assertFalse(await vfs.exists(ADMIN_ACCESS, '/share/bo'));
+
+      const shell = await signIn('anna');
+      const on = testCommands(shell);
+      await on.shouldSucceed('group-use hidden --password=hunter2');
+      await on.shouldSucceed('label add /share/album/secret.jpg lighthouse && star /share/album/secret.jpg');
+      const tagged = await vfs.children(ADMIN_ACCESS, `${TAGS_ROOT}/lighthouse`);
+      const secret = tagged.find((entry) => entry.node.props.softlink === '/share/album/secret.jpg');
+      assertEquals([secret?.node.props.gid, secret?.node.props.mode], [HIDDEN, 0o070]);
+      assertFalse((await vfs.children(await accessOf('bo'), `${TAGS_ROOT}/lighthouse`)).some((entry) => entry.name === secret?.name));
+      assertEquals((await shell.execJson<StarEntry[]>('star list')).map((star) => star.target), ['/share/album/secret.jpg']);
+      assertEquals(await (await signIn('anna')).execJson<StarEntry[]>('star list'), []);
     });
 
     await t.step("a share link's session showing things as an account loses a group made private", async () => {

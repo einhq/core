@@ -6,8 +6,8 @@ import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { editAcl, resolveAclEdit } from './share/acl-entries.ts';
-import { applySubtree } from './share/walk.ts';
+import { editAcl, resolveAclEdit } from './access/acl-entries.ts';
+import { applySubtree } from './access/walk.ts';
 
 export const acl = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {

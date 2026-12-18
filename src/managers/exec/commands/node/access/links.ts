@@ -1,7 +1,7 @@
 import { encodeHex } from '@std/encoding';
 import { basename, join } from '@std/path';
 import { type Access, ADMIN_ACCESS, ADMIN_UID, GUEST_ACCESS, type HeldLink, LINK_UID_BASE, linkLive } from '../../../../../lib/access/mod.ts';
-import type { HeldShareLink, ShareLink } from '../../../../../lib/api/share.ts';
+import type { HeldShareLink, ShareLink } from '../../../../../lib/api/access.ts';
 import { accountOfUid, displayAccess, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { readFormerUsers } from '../../../../../lib/auth/former-users.ts';
 import { lastIssuedId, raiseLastIssuedId } from '../../../../../lib/auth/issued-ids.ts';

@@ -1,24 +1,24 @@
 import { Button, Group, Menu, Select, Stack, Text, ThemeIcon } from '@mantine/core';
 import { IconCheck, IconChevronDown, IconLock, IconUserPlus, IconWorld } from '@tabler/icons-react';
 import { useMemo } from 'react';
-import type { ShareInfo, ShareLevel } from '@ein/api';
+import type { AccessInfo, GrantLevel } from '@ein/api';
 import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withGrantLevel, withoutGrant, withVisitors } from '../../lib/share.ts';
-import { GrantIdentity, OwnerIdentity } from './ShareIdentity.tsx';
+import { GrantIdentity, OwnerIdentity } from './AccessIdentity.tsx';
 
-const LEVELS: { level: Exclude<ShareLevel, 'none'>; label: string; detail: string }[] = [
+const LEVELS: { level: Exclude<GrantLevel, 'none'>; label: string; detail: string }[] = [
   { level: 'view', label: 'Can view', detail: 'See it and download it' },
   { level: 'edit', label: 'Can edit', detail: 'Also add to it, change it and delete from it' },
 ];
 
-const levelLabel = (level: ShareLevel): string => LEVELS.find((each) => each.level === level)?.label ?? 'No access';
+const levelLabel = (level: GrantLevel): string => LEVELS.find((each) => each.level === level)?.label ?? 'No access';
 
 /** What one row allows, and the menu that changes it when the reader may. */
 function LevelControl({ level, editable, label, onLevel, onRemove }: {
-  level: Exclude<ShareLevel, 'none'>;
+  level: Exclude<GrantLevel, 'none'>;
   editable: boolean;
   /** Who the row is, for a screen reader. */
   label: string;
-  onLevel: (level: Exclude<ShareLevel, 'none'>) => void;
+  onLevel: (level: Exclude<GrantLevel, 'none'>) => void;
   onRemove: () => void;
 }) {
   if (!editable) return <Text size='sm' c='dimmed' style={{ flex: 'none' }}>{levelLabel(level)}</Text>;
@@ -54,7 +54,7 @@ function LevelControl({ level, editable, label, onLevel, onRemove }: {
 type PeopleEditorProps = {
   draft: ShareDraft;
   onChange: (draft: ShareDraft) => void;
-  info: Pick<ShareInfo, 'groups' | 'users' | 'guestBrowsing'>;
+  info: Pick<AccessInfo, 'groups' | 'users' | 'guestBrowsing'>;
   /** The node's owner; absent for several nodes, each with its own. */
   owner?: { uid: number; name: string; username?: string; path?: string; personPath?: string; you: boolean };
   /** How many nodes it edits, for the words that stand in for their owners. */
@@ -151,7 +151,7 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
           <Group key={grantKey(grant)} gap='sm' wrap='nowrap'>
             <GrantIdentity grant={grant} showMembers={showMembers} admins={adminsWhoEdit(grant, info.groups, owner?.uid)} />
             <LevelControl
-              level={grant.level as Exclude<ShareLevel, 'none'>}
+              level={grant.level as Exclude<GrantLevel, 'none'>}
               editable={editable && grantKey(grant) !== lockedKey}
               label={grant.title ?? grant.name}
               onLevel={(level) => onChange(withGrantLevel(draft, grantKey(grant), level))}

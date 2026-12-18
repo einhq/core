@@ -9,9 +9,9 @@ import { readSettings } from '../config/read-settings.ts';
 import { ADMIN_ACCESS } from './constants.ts';
 import type { Access } from './types.ts';
 
-const MODE_KEY = 'CFG_DEFAULT_SHARE_MODE';
-const OWNER_KEY = 'CFG_DEFAULT_SHARE_OWNER';
-const GROUP_KEY = 'CFG_DEFAULT_SHARE_GROUP';
+const MODE_KEY = 'CFG_DEFAULT_ACCESS_MODE';
+const OWNER_KEY = 'CFG_DEFAULT_ACCESS_OWNER';
+const GROUP_KEY = 'CFG_DEFAULT_ACCESS_GROUP';
 
 /** The value `src/lib/config/options.ts` declares for a setting no file holds. */
 const declaredDefault = (key: string): string => CORE_OPTIONS.find((option) => option.key === key)?.default ?? '';
@@ -55,7 +55,7 @@ type OwnershipContext = {
  *
  * The settings come from `/etc/config` rather than from the shell's own
  * environment, so an administrator who changes the default and then opens a
- * sharing dialog in the same session is shown what they just set.
+ * access dialog in the same session is shown what they just set.
  */
 export const resolveDefaultOwnership = async (ctx: OwnershipContext, creator: Access): Promise<DefaultOwnership> => {
   const vfs = ctx.sys.vfs;

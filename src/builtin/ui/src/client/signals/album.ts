@@ -67,7 +67,7 @@ export type MediaItem = {
   /** Who may change the file, when the list it came from said: a search hit does. */
   ownership?: NodeOwnership;
   /**
-   * It keeps its own sharing (`share-set --pin`), so a change to the album's does not reach it,
+   * It has its own access (`access-set --pin`), so a change to the album's does not reach it,
    * when the list it came from said: a search hit does.
    */
   pinned?: boolean;
@@ -81,7 +81,7 @@ export type DirectoryEntry = {
   title: string;
   path: string;
   childCount: number;
-  /** It keeps its own sharing, and everything in it with it. */
+  /** It has its own access, and everything in it with it. */
   pinned?: boolean;
 };
 

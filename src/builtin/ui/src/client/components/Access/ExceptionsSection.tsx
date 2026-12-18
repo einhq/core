@@ -1,21 +1,21 @@
 import { Avatar, Button, Group, Stack, Text } from '@mantine/core';
-import { IconFile, IconFolder, IconLockAccess } from '@tabler/icons-react';
+import { IconFile, IconFolder, IconPinned } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { ShareException, SharePreset } from '@ein/api';
+import type { AccessException, AccessPreset } from '@ein/api';
 import { thumbnailUrl } from '../../lib/derivatives.ts';
 import { typeFromPath } from '../../lib/node-entry.ts';
 
 /** How many are listed before "Show all". */
 const FIRST = 5;
 
-const REACH: Record<SharePreset, string> = {
+const REACH: Record<AccessPreset, string> = {
   private: 'Private',
-  shared: 'Shared differently',
+  shared: 'Different access',
   everyone: 'Open to visitors',
 };
 
 /** A picture's thumbnail, or the icon of what it is. */
-function ExceptionThumb({ exception }: { exception: ShareException }) {
+function ExceptionThumb({ exception }: { exception: AccessException }) {
   const media = exception.type === 'file' && typeFromPath(exception.path) !== undefined;
   return (
     <Avatar size={36} radius='sm' src={media ? thumbnailUrl(exception.path, true) : undefined} alt='' style={{ flex: 'none' }}>
@@ -25,22 +25,22 @@ function ExceptionThumb({ exception }: { exception: ShareException }) {
 }
 
 type ExceptionsSectionProps = {
-  exceptions: ShareException[];
+  exceptions: AccessException[];
   /** All of them the reader can see, of which `exceptions` is the first part. */
   count: number;
   /** What the node is called in a sentence: `album`. */
   noun: string;
   editable: boolean;
-  /** Share these as the node is, and let its changes reach them again. */
+  /** Give these the node's access, and let its changes reach them again. */
   onFollow: (paths: string[]) => Promise<void>;
   /** The same for every one of them, those not in `exceptions` too. */
   onFollowAll: () => Promise<void>;
 };
 
 /**
- * What inside the node keeps its own sharing: the photos someone shared apart in a shared album.
- * The node's sharing, and its links, do not reach them until they are shared like it again. Private
- * media says the private group it is in, and sharing all of them like the node leaves it alone.
+ * What inside the node has its own access: the photos someone shared apart in a shared album.
+ * The node's access, and its links, do not reach them until they are given its access again. Private
+ * media says the private group it is in, and giving all of them the node's access leaves it alone.
  */
 export function ExceptionsSection({ exceptions, count, noun, editable, onFollow, onFollowAll }: ExceptionsSectionProps) {
   const [all, setAll] = useState(false);
@@ -59,9 +59,9 @@ export function ExceptionsSection({ exceptions, count, noun, editable, onFollow,
   return (
     <Stack gap='xs'>
       <Group gap='sm' wrap='nowrap'>
-        <IconLockAccess size={18} style={{ flex: 'none' }} />
+        <IconPinned size={18} style={{ flex: 'none' }} />
         <Text size='xs' c='dimmed' style={{ flex: 1 }}>
-          {count === 1 ? 'This keeps' : 'These keep'} {count === 1 ? 'its' : 'their'} own sharing: changes to the {noun}'s sharing, and its link, do not reach{' '}
+          {count === 1 ? 'This has' : 'These have'} {count === 1 ? 'its' : 'their'} own access: changes to the {noun}'s access, and its link, do not reach{' '}
           {count === 1 ? 'it' : 'them'}.
         </Text>
         {editable && count > 1 && !exceptions.every((exception) => exception.privateIn) && (
@@ -73,7 +73,7 @@ export function ExceptionsSection({ exceptions, count, noun, editable, onFollow,
             onClick={() => follow('*', onFollowAll)}
             style={{ flex: 'none' }}
           >
-            Share all like the {noun}
+            All with the {noun}'s access
           </Button>
         )}
       </Group>
@@ -97,7 +97,7 @@ export function ExceptionsSection({ exceptions, count, noun, editable, onFollow,
                 onClick={() => follow(exception.path, () => onFollow([exception.path]))}
                 style={{ flex: 'none' }}
               >
-                Share like the {noun}
+                Same access as the {noun}
               </Button>
             )}
           </Group>

@@ -54,10 +54,10 @@ import { httpServer } from './http-server.ts';
 import { login } from './login.ts';
 import { logout } from './logout.ts';
 import { acl } from './node/acl.ts';
-import { share } from './node/share/share.ts';
-import { shareInfo } from './node/share/share-info.ts';
-import { shareLink } from './node/share/share-link.ts';
-import { shareSet } from './node/share/share-set.ts';
+import { access } from './node/access/access.ts';
+import { accessInfo } from './node/access/access-info.ts';
+import { shareLink } from './node/access/share-link.ts';
+import { accessSet } from './node/access/access-set.ts';
 import { attrs } from './node/attrs.ts';
 import { cat } from './node/cat.ts';
 import { chmod } from './node/chmod.ts';
@@ -346,10 +346,10 @@ export const COMMAND_NAMES: CmdFunction[] = [
   chmod,
   chown,
   acl,
-  share,
-  shareInfo,
+  access,
+  accessInfo,
   shareLink,
-  shareSet,
+  accessSet,
   stat,
   mknode,
   logAppend,

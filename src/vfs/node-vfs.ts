@@ -553,7 +553,8 @@ export interface ModuleVFS {
    * to me?" without walking the tree. Results are
    * access-filtered and resolved to absolute paths, and each carries the id of
    * the directory the link sits in — usually the node the caller actually
-   * wants.
+   * wants. A relative link (`../photo.jpg`) is found by the path it resolves
+   * to from its directory.
    */
   findLinks(
     access: Access,
