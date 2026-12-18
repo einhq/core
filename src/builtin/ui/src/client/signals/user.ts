@@ -5,7 +5,8 @@ import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
 import { shareLinkUrl } from '../lib/share-link.ts';
-import type { HeldShareLink, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, UserElevated, Whoami } from '@ein/api';
+import { announceSignInChange } from './sign-in-channel.ts';
+import type { HeldShareLink, PrivateGroupUse, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, UserElevated, Whoami } from '@ein/api';
 
 /**
  * Current authenticated user as `user-whoami` answers (null if not logged in)
@@ -14,6 +15,16 @@ export const currentUser = signal<Whoami | null>(null);
 
 /** Whether someone is signed in, rather than the guest. */
 export const isAuthenticated = computed(() => currentUser.value !== null);
+
+/**
+ * The private groups of the signed-in account (`group-use`), each with whether it is on in this
+ * sign-in: off at sign-in, so what they hold shows only once turned on with the password. Empty for
+ * an account in none, and for the guest.
+ */
+export const privateGroups = signal<PrivateGroupUse[]>([]);
+
+/** The private group with the gid `gid` the signed-in account is in, if it is one: what holds private media. */
+export const privateGroupOf = (gid: number | undefined): PrivateGroupUse | undefined => gid === undefined ? undefined : privateGroups.value.find((group) => group.gid === gid);
 
 /**
  * Whether the administrator opens the archive to the guest (`CFG_GUEST_BROWSING`): a visitor who
@@ -78,9 +89,11 @@ export async function checkAuth(): Promise<void> {
     guestBrowsing.value = result.guestBrowsing === true;
     publicUrl.value = result.publicUrl;
     heldLinks.value = result.links ?? [];
+    privateGroups.value = (result.privateGids ?? []).length > 0 ? await execCommand<PrivateGroupUse[]>('group-use').catch(() => []) : [];
     void keepFor(readerOf(result));
   } catch (error) {
     currentUser.value = null;
+    privateGroups.value = [];
     guestBrowsing.value = false;
     publicUrl.value = undefined;
     heldLinks.value = [];
@@ -145,6 +158,23 @@ export async function elevate(password: string): Promise<void> {
 /** Make this session's sign-in no longer an administrator's; the caller loads the page again, as after `elevate`. */
 export async function leaveElevation(): Promise<void> {
   await takeHandover(await execCommand<UserElevated & SessionHandover>('user-elevate --off --session'));
+}
+
+/**
+ * Turn the private group `groupname` on in this session's sign-in, with the account's `password`
+ * again (`group-use --session`). The caller then loads the page again, which reads what it holds.
+ */
+export async function privateGroupOn(groupname: string, password: string): Promise<void> {
+  await takeHandover(await execCommand<PrivateGroupUse & SessionHandover>(`group-use --session ${shq(groupname)} --password=-`, { stdin: password }));
+}
+
+/**
+ * Turn the private group `groupname` off in this session's sign-in, which needs no password, and
+ * have every other tab of it load again. The caller then loads the page again too.
+ */
+export async function privateGroupOff(groupname: string): Promise<void> {
+  await takeHandover(await execCommand<PrivateGroupUse & SessionHandover>(`group-use --off --session ${shq(groupname)}`));
+  announceSignInChange({ privateGroupOff: groupname });
 }
 
 export async function updateUser(username: string, name: string, description: string): Promise<void> {

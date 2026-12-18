@@ -3,6 +3,8 @@ import { useSignals } from '@preact/signals-react/runtime';
 import {
   IconArrowsMove,
   IconDots,
+  IconEye,
+  IconEyeOff,
   IconInfoCircle,
   IconKeyboard,
   IconLogin2,
@@ -22,6 +24,8 @@ import {
   logout,
   openDialog,
   openRoute,
+  privateGroupOff,
+  privateGroups,
   type ResolvedTopbarEntry,
   routeBase,
   runNavAction,
@@ -34,6 +38,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { loginUrlFor } from '../../lib/login-return.ts';
 import { HeaderSearch } from './HeaderSearch.tsx';
 import { ElevateDialog } from './ElevateDialog.tsx';
+import { PrivateGroupDialog } from './PrivateGroupDialog.tsx';
+import { privateGroupName } from '../../signals/private-media.ts';
+import { reloadWithoutPrivate } from '../../signals/sign-in-channel.ts';
+import type { PrivateGroupUse } from '@ein/api';
 import { EinMark } from './EinMark.tsx';
 import { UploadIndicator } from '../Upload/UploadIndicator.tsx';
 import { OfflineBadge } from './OfflineBadge.tsx';
@@ -316,6 +324,14 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
       .then(() => globalThis.location.reload())
       .catch((error) => console.error('leaving admin mode failed', error));
 
+  // Each private group of the account is turned on with the password and off with a click; either
+  // way the page loads again, and turning one off loads every other tab of the sign-in again too.
+  const [showing, setShowing] = useState<PrivateGroupUse | null>(null);
+  const hide = (group: PrivateGroupUse) =>
+    void privateGroupOff(group.groupname)
+      .then(reloadWithoutPrivate)
+      .catch((error) => console.error(`hiding ${group.groupname} failed`, error));
+
   return (
     <Group h='100%' px={phone ? 'sm' : 'md'} gap={phone ? 'xs' : 'md'} justify='space-between' wrap='nowrap'>
       {/* Left: Logo, sized to the sidebar so the search box lands on the content edge */}
@@ -499,6 +515,19 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
                     About EiN
                   </Menu.Item>
                   <Menu.Divider />
+                  {privateGroups.value.map((group) =>
+                    group.on
+                      ? (
+                        <Menu.Item key={group.groupname} leftSection={<IconEyeOff size={14} />} onClick={() => hide(group)}>
+                          Hide {privateGroupName(group)}
+                        </Menu.Item>
+                      )
+                      : (
+                        <Menu.Item key={group.groupname} leftSection={<IconEye size={14} />} onClick={() => setShowing(group)}>
+                          Show {privateGroupName(group)}…
+                        </Menu.Item>
+                      )
+                  )}
                   {mayElevate && (
                     <Menu.Item leftSection={<IconShieldUp size={14} />} onClick={() => setElevateOpen(true)}>
                       Administer…
@@ -527,6 +556,7 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
           </Menu>
         )}
         {signedIn && <ElevateDialog opened={elevateOpen} onClose={() => setElevateOpen(false)} />}
+        {signedIn && <PrivateGroupDialog group={showing} onClose={() => setShowing(null)} />}
       </Group>
     </Group>
   );

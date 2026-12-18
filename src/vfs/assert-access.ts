@@ -1,7 +1,7 @@
 import { Access, AccessLevel, ADMIN_UID, isAdmin, verifyAccess } from '../lib/access/mod.ts';
-import { MODE_STICKY } from '../lib/mode/mod.ts';
-import type { GroupId, Ownership, UserId } from '../lib/mode/mod.ts';
-import { NodeAccessDeniedError, NodeInvalidOperationError } from './errors.ts';
+import { isPrivateMediaMode, mergeAcl, MODE_STICKY } from '../lib/mode/mod.ts';
+import type { GroupId, ModeACL, Ownership, UserId } from '../lib/mode/mod.ts';
+import { NodeAccessDeniedError, NodeHoldsPrivateError, NodeInvalidOperationError } from './errors.ts';
 import type { NodeAttrs, NodeId, NodeType } from './node.ts';
 import type { NodeAttrsUpdate, NodePropsUpdate } from './types.ts';
 import { PROCESSING_ATTR, UNLISTED_ATTR } from './types/directory.ts';
@@ -39,14 +39,31 @@ export const assertStickyAllows = (access: Access, dir: { props: Ownership }, no
 };
 
 /**
+ * Whether `node` is private media `access` cannot see now: its mode gives the owner nothing and a
+ * group something (`isPrivateMediaMode`), and `access` may not read it — its owner while their
+ * private group is off, or anyone outside that group. An administrator sees it.
+ */
+export const hidesPrivate = (access: Access, node: { props: Ownership }): boolean => isPrivateMediaMode(node.props.mode) && !verifyAccess(access, node.props, 'r');
+
+/**
+ * Assert that `node` may be unlinked by `access` as far as private media goes: not when it is
+ * private media `access` cannot see now (`hidesPrivate`), as write on its folder would otherwise
+ * let anyone who may write there, its owner with the group off among them, remove it unseen.
+ */
+export const assertNotHiddenPrivate = (access: Access, node: { props: Ownership }, path: string) => {
+  if (hidesPrivate(access, node)) throw new NodeHoldsPrivateError(path, 'remove', true);
+};
+
+/**
  * Assert that `access` may give a node the owner and group in `props`. `current` is what the node
  * carries without them: its present owner and group, or, for a new node, its creator and its
  * parent's group.
  *
  * As on Linux, only the administrator gives a node to another user, and anyone else may move it
  * only into a group they are in: otherwise a user could make what they wrote read as someone
- * else's, or file it in a group they are not in. A configured default owner is applied by the
- * server, not under this rule (`share-set --default-owner`).
+ * else's, or file it in a group they are not in. A private group of theirs counts while it is off
+ * too (`Access.privateGids`), so hiding something needs no password. A configured default owner is
+ * applied by the server, not under this rule (`share-set --default-owner`).
  */
 export const assertOwnershipAllowed = (
   access: Access,
@@ -58,7 +75,10 @@ export const assertOwnershipAllowed = (
   if (props.uid !== undefined && props.uid !== current.uid) {
     throw new NodeAccessDeniedError(node, 'change uid');
   }
-  if (props.gid !== undefined && props.gid !== current.gid && props.gid !== access.gid && !access.gids.includes(props.gid)) {
+  if (
+    props.gid !== undefined && props.gid !== current.gid && props.gid !== access.gid && !access.gids.includes(props.gid) &&
+    !access.privateGids?.includes(props.gid)
+  ) {
     throw new NodeAccessDeniedError(node, 'change gid');
   }
 };
@@ -94,11 +114,16 @@ export const assertModeAllowed = (
 };
 
 /**
- * `props` with the setuid and setgid bits taken off its mode. EiN has neither, so they are never
- * stored, whether a caller names them or a host file's mode carries them in.
+ * `props` as a node keeps them. Its mode without the setuid and setgid bits: EiN has neither, so
+ * they are never stored, whether a caller names them or a host file's mode carries them in. Its
+ * access list with one entry per grantee (`mergeAcl`), however the caller built it or whatever
+ * list a new node takes from its parent.
  */
-export const withoutSetid = <P extends { mode?: number }>(props: P | undefined): P | undefined =>
-  props?.mode !== undefined && props.mode & MODE_SETID ? { ...props, mode: props.mode & ~MODE_SETID } : props;
+export const storedProps = <P extends { mode?: number; acl?: ModeACL[] }>(props: P): P => {
+  const mode = props.mode !== undefined && props.mode & MODE_SETID ? { mode: props.mode & ~MODE_SETID } : {};
+  const acl = props.acl && mergeAcl(props.acl);
+  return { ...props, ...mode, ...(acl !== props.acl ? { acl } : {}) };
+};
 
 /**
  * Assert that a write by `access` may go through the softlink at `path`, which `owner` owns: an

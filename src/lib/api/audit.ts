@@ -92,7 +92,8 @@ export type AuditEntry = AuditRecord & { username?: string };
 
 /**
  * What happened. `download` is an original file's contents sent to someone, saved or shown;
- * `download-archive` a selection sent as one zip; `link-open` a share link opened.
+ * `download-archive` a selection sent as one zip; `link-open` a share link opened; `group-on` a
+ * private group turned on with the password (`group-use`).
  */
 export type AccessEvent =
   | 'sign-in'
@@ -100,6 +101,8 @@ export type AccessEvent =
   | 'sign-out'
   | 'elevate'
   | 'elevate-failed'
+  | 'group-on'
+  | 'group-on-failed'
   | 'link-open'
   | 'download'
   | 'download-archive';
@@ -110,6 +113,8 @@ export const ACCESS_EVENTS: readonly AccessEvent[] = [
   'sign-out',
   'elevate',
   'elevate-failed',
+  'group-on',
+  'group-on-failed',
   'link-open',
   'download',
   'download-archive',
@@ -146,11 +151,14 @@ export type AccessRecord = {
    * a pairing code when it is paired, and with its token when it opens a session.
    */
   method?: 'password' | 'publickey' | 'pairing' | 'token';
-  /** A failed sign-in or elevation: why, as the client was told. */
+  /** A failed sign-in, elevation or `group-on`: why, as the client was told. */
   reason?: string;
   /** `link-open`, and a download made through a share link: the link's id. */
   linkId?: string;
-  /** `link-open`: what the link opens. `download`: the file. `download-archive`: the folder holding the selection. */
+  /**
+   * `link-open`: what the link opens. `download`: the file. `download-archive`: the folder holding
+   * the selection. `group-on`: the group.
+   */
   path?: NodePath;
   /** `download-archive`: how many files the zip holds. */
   count?: number;

@@ -2,7 +2,7 @@ import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { UserRenamed } from '../../../../lib/api/users.ts';
 import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
-import { isMembership } from '../../../../lib/auth/member-gids.ts';
+import { ADMINS_DIR, isMembership, MEMBERS_DIR } from '../../../../lib/auth/member-gids.ts';
 import { userRole } from '../../../../lib/auth/roles.ts';
 import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
@@ -35,13 +35,15 @@ export const userRename = async (cmd: Command): CmdReturn => {
     const problem = await newNameProblem(cmd, to);
     if (problem) return await fail(problem);
 
-    // A membership counts only while its link is named after the account it points at.
+    // A membership, and an admin's role, counts only while its link is named after the account it points at.
     const moves = [];
     const groups = (await vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH)).filter((entry) => isGroupNode(entry.node));
     for (const group of groups) {
-      const members = join(cmd.env.GROUPS_PATH, group.name, 'users');
-      const link = await vfs.get(ADMIN_ACCESS, join(members, from), { follow: false }).catch(() => undefined);
-      if (link && isMembership(members, from, link)) moves.push({ from: join(members, from), to: join(members, to) });
+      for (const dir of [MEMBERS_DIR, ADMINS_DIR]) {
+        const members = join(cmd.env.GROUPS_PATH, group.name, dir);
+        const link = await vfs.get(ADMIN_ACCESS, join(members, from), { follow: false }).catch(() => undefined);
+        if (link && isMembership(members, from, link)) moves.push({ from: join(members, from), to: join(members, to) });
+      }
     }
     moves.push({ from: userPath, to: join(cmd.env.USERS_PATH, to) });
     const home = join(cmd.env.HOMES_PATH, from);

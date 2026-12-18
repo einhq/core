@@ -25,6 +25,7 @@ import {
 import { thumbnailUrl } from '../../lib/derivatives.ts';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
 import { Dialog } from '../Surface/Dialog.tsx';
+import { ShowAsSelect } from './ShowAsSelect.tsx';
 
 /** A time in seconds as m:ss, or h:mm:ss from an hour. */
 const clock = (seconds: number): string => {
@@ -209,6 +210,7 @@ function Playing({ shown }: { shown: ShowOnTarget }) {
  * The dialog of the screen near the browser, mounted at the app root and opened by the cast icon
  * (`openNearby`): the stream being made, then "Choose the screen", which opens the browser's
  * picker from a tap of its own, and what a screen plays, to pause, move in, step through or stop.
+ * Before anything is shown, and when it failed, "Show as" chooses whose view goes to the screen.
  */
 export function NearbyHost() {
   useSignals();
@@ -246,6 +248,7 @@ export function NearbyHost() {
       {stream?.step === 'failed' && (
         <Stack gap='md'>
           <Text c='red'>{stream.problem}</Text>
+          <ShowAsSelect />
           <Button variant='default' leftSection={<TablerIcon name='refresh' size={16} />} onClick={() => void startNearby(shown)}>Try again</Button>
         </Stack>
       )}
@@ -253,6 +256,7 @@ export function NearbyHost() {
       {!stream && !screen && (
         <Stack gap='md'>
           {nearbyCast.value && <Text>A screen near you is connected, and plays nothing from here.</Text>}
+          {shown.path && <ShowAsSelect />}
           {shown.path && <Button leftSection={<TablerIcon name='cast' size={18} />} onClick={() => void startNearby(shown)}>Show “{shown.title}”</Button>}
           {nearbyCast.value && (
             <Button

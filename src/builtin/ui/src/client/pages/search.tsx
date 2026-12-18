@@ -27,7 +27,7 @@ import { useSearchParams } from 'react-router-dom';
 import { buildSearchCommand, hasAnyFilter, type SearchFilters, useLoadMoreSentinel, useNodeNames, useSearch, useSearchBox } from '@ein/ui/hooks';
 import { filtersFromParams, MENTION_KINDS, naturalSearchDetails, paramsFromFilters, type SearchKind, splitSubject, textFromFilters } from '@ein/ui/lib';
 import { SearchLanding } from '../components/Search/SearchLanding.tsx';
-import { forgetSearch, type RecentSearch, recentSearchesFrom, rememberSearch } from '../lib/recent-searches.ts';
+import { forgetSearch, RECENT_SEARCHES_KEY, type RecentSearch, recentSearchesFrom, rememberSearch } from '../lib/recent-searches.ts';
 
 /** A choice of what the page shows: every kind it finds, or one of them. */
 type KindFilter = { value: string; label: string; kinds: readonly SearchKind[] };
@@ -140,7 +140,7 @@ export default function SearchPage() {
   // Kept per browser, like a search engine's history: a shared link names its search, this list
   // only what this reader ran. Remembered once the answer is in, so a name the box resolved is in
   // its label; resolving later only relabels it.
-  const [recent, setRecent] = useLocalStorage<RecentSearch[]>({ key: 'ein.search.recent', defaultValue: [], deserialize: readRecent });
+  const [recent, setRecent] = useLocalStorage<RecentSearch[]>({ key: RECENT_SEARCHES_KEY, defaultValue: [], deserialize: readRecent });
   const paramsKey = paramsFromFilters(filters).toString();
   const label = searchLabel(filters, textFromFilters(filters, (kind, value) => kind === 'label' ? value : nameOf(kind, value)).text, kindChoices);
   useEffect(() => {

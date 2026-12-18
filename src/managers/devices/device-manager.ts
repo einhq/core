@@ -30,6 +30,7 @@ import {
 } from '../../lib/api/devices.ts';
 import { createLogger } from '../logger/mod.ts';
 import { groupGid } from '../../lib/auth/member-gids.ts';
+import { withPrivateGroupsOff } from '../../lib/auth/private-groups.ts';
 import { readTail } from '../../lib/metrics/read.ts';
 import { DEV_PATH, DEV_RESERVED_NAMES, DEVICE_SECRET_NAME, devicePath, USERS_PATH } from '../../lib/paths.ts';
 import { endAppSessions } from './app-tokens.ts';
@@ -37,7 +38,7 @@ import { readTrackerRequest, type TrackerStatus } from '../../lib/track/tracker-
 import { LogHandle } from '../../registries/log/log-handle.ts';
 import { TrackHandle } from '../../registries/track/track-handle.ts';
 import { assertAccess } from '../../vfs/assert-access.ts';
-import { isAdmin } from '../../lib/access/verify-access.ts';
+import { isAdmin, withoutShowAs } from '../../lib/access/verify-access.ts';
 import { NodeNotFoundError } from '../../vfs/errors.ts';
 import type { NodeVFS } from '../../vfs/node-vfs.ts';
 import type { DeviceSink } from '../../vfs/types.ts';
@@ -174,10 +175,15 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
 
   // ===== What is written to devices and controls =====
 
+  // What is written to a device or a control operates it, as its writer's account may: an access
+  // showing things as a group (`Access.showAs`) is judged as that account, and its driver is handed
+  // the access as it is, so what the device is given to show is read as the group sees it.
+
   async input(access: Access, path: string, raw: { bytes: Uint8Array; contentType?: string; query?: string; by?: string }): Promise<DriverAnswer> {
-    const node = await this.sys.vfs.get<DeviceNodeAttrs>(access, path);
+    const own = withoutShowAs(access);
+    const node = await this.sys.vfs.get<DeviceNodeAttrs>(own, path);
     if (node.type !== NODE_TYPE_DEVICE || dirname(path) !== DEV_PATH) throw new DeviceError(`${path}: not a device`);
-    assertAccess(access, node, 'w');
+    assertAccess(own, node, 'w');
     const device = basename(path);
     const name = node.attrs.driver;
     if (!name) throw new DeviceError(`${device} has no driver to read what is written to it: write to its endpoints`);
@@ -193,9 +199,10 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   }
 
   async command(access: Access, path: string, text: string): Promise<ControlAnswer> {
-    const node = await this.sys.vfs.get<ControlAttrs>(access, path);
+    const own = withoutShowAs(access);
+    const node = await this.sys.vfs.get<ControlAttrs>(own, path);
     if (node.type !== NODE_TYPE_CONTROL) throw new DeviceError(`${path}: not a control`);
-    assertAccess(access, node, 'w');
+    assertAccess(own, node, 'w');
     const devicePathOf = dirname(path);
     const deviceNode = await this.sys.vfs.get<DeviceNodeAttrs>(ADMIN_ACCESS, devicePathOf);
     if (deviceNode.type !== NODE_TYPE_DEVICE) throw new DeviceError(`${path}: not under a device`);
@@ -220,7 +227,7 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     // The request is the control's attr, written as the writer: the audit's record of who switched what.
     // A state's is written before the driver runs, since the device may report the new state before
     // the driver returns; a press has no state to wait for, so it is written once the driver took it.
-    const request = async () => await this.sys.vfs.update(access, path, { attrs: { requested: { value, at: new Date().toISOString(), by } } });
+    const request = async () => await this.sys.vfs.update(own, path, { attrs: { requested: { value, at: new Date().toISOString(), by } } });
     const momentary = node.attrs.schema?.type === 'momentary';
     if (!momentary) await request();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -262,10 +269,12 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   // ===== Tickets for a device to read a file with =====
 
   async fileTicket(access: Access, path: string): Promise<string> {
-    const node = await this.sys.vfs.get(access, path);
+    // A device is seen by whoever is in the room, so it reads with every private group off.
+    const screen = withPrivateGroupsOff(access);
+    const node = await this.sys.vfs.get(screen, path);
     if (node.type !== NODE_TYPE_FILE && node.type !== NODE_TYPE_STREAM) throw new DeviceError(`${path}: not a file or a stream`);
-    assertAccess(access, node, 'r');
-    return this.tickets.issue(path, access);
+    assertAccess(screen, node, 'r');
+    return this.tickets.issue(path, screen);
   }
 
   renewFileTicket(ticket: string): boolean {
@@ -287,7 +296,8 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     if (!isOwnPath(route)) throw new DeviceError(`${route}: a page is a path of this server`);
     // Whoever opens the page reads what its access reads, so it is never the administrator's.
     if (access.uid === ADMIN_UID || access.gids.includes(ADMIN_GID)) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member`);
-    return `${PAGE_PREFIX}${this.pageTickets.issue(access, route)}`;
+    // A screen is seen by whoever is in the room, so the page reads with every private group off.
+    return `${PAGE_PREFIX}${this.pageTickets.issue(withPrivateGroupsOff(access), route)}`;
   }
 
   /** What a page ticket opens, once; undefined when it has run out or was taken. */

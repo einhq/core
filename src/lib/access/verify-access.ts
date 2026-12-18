@@ -1,4 +1,4 @@
-import { checkMode, MaskACL, MaskGroup, MaskOther, MaskOwner, Ownership } from '../mode/mod.ts';
+import { checkMode, type GroupId, MaskACL, MaskGroup, MaskOther, MaskOwner, Ownership } from '../mode/mod.ts';
 import { ACCESS_PINNED_ATTR, ADMIN_GID, ADMIN_UID, GUEST_ACCESS, GUEST_UID, isLinkUid } from './constants.ts';
 import { Access, AccessLevel, HeldLink } from './types.ts';
 import type { NodeOwnership } from '../api/ids.ts';
@@ -8,7 +8,28 @@ import type { NodeOwnership } from '../api/ids.ts';
  * (`user-elevate`), or the admin user itself. A signed-in admin's session carries the uid without
  * either flag, so the uid alone counts. Nothing acting through a share link is one.
  */
-export const isAdmin = (access: Access): boolean => access.link === undefined && (access.admin === true || access.elevated === true || access.uid === ADMIN_UID);
+export const isAdmin = (access: Access): boolean =>
+  access.link === undefined && access.showAs === undefined && (access.admin === true || access.elevated === true || access.uid === ADMIN_UID);
+
+/** The uid of the part of a shown-as access that is its group alone: no account has it, so it owns nothing. */
+const NO_UID = -1;
+
+/**
+ * The two accesses that must both grant what an access showing things as a group (`showAs`) reads:
+ * the account itself, without its admin role or elevation, and the group alone, with no account
+ * and no other group. Undefined for any other access.
+ */
+export const showAsParts = (access: Access): { own: Access; group: Access } | undefined => {
+  if (access.showAs === undefined) return undefined;
+  const { showAs, admin: _, elevated: __, adminGids: ___, ...own } = access;
+  return { own, group: { uid: NO_UID, gid: showAs, gids: [showAs] } };
+};
+
+/** The access of the account `access` is, as it is when it shows nothing as a group: for what it made itself and writes on its own behalf. */
+export const withoutShowAs = (access: Access): Access => {
+  const { showAs: _, ...own } = access;
+  return own;
+};
 
 /** A stored `link` value as the link it is, or undefined when it is not a well-formed one. */
 const heldLink = (value: unknown): HeldLink | undefined => {
@@ -24,31 +45,39 @@ const heldLink = (value: unknown): HeldLink | undefined => {
 
 /**
  * An access read back from where it was stored — a session's — as the identity it may hold: uid,
- * gid, gids, whether the sign-in was elevated, the share link it acts as and the ids it acts
+ * gid, gids, the groups among them it is an admin of, the private groups it is in, whether the sign-in was elevated, the share link it acts as, the group it shows things as and the ids it acts
  * under. `admin` is granted by code for the length of a call and is never part of what a session
  * holds, so it is left behind, and neither the guest nor a link is ever elevated. A link's
  * principal is in no group; an account a link shows things as keeps its groups and the link.
  * Anything malformed — a link's uid without its link among it, a link that is there but not
- * well-formed — reads as the guest, never as the account signed in.
+ * well-formed, a group shown as that is not a number or held by no account — reads as the guest,
+ * never as the account signed in.
  */
 export const storedAccess = (value: unknown): Access => {
-  const { uid, gid, gids, elevated, sid, cause, link } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const { uid, gid, gids, adminGids, privateGids, showAs, elevated, sid, cause, link } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
   const guest = (): Access => ({ ...GUEST_ACCESS, gids: [...GUEST_ACCESS.gids] });
   if (typeof uid !== 'number' || typeof gid !== 'number' || !Array.isArray(gids) || !gids.every((id) => typeof id === 'number')) return guest();
+  if (showAs !== undefined && (typeof showAs !== 'number' || isLinkUid(uid) || uid === GUEST_UID)) return guest();
   const attribution = { ...(typeof sid === 'string' ? { sid } : {}), ...(typeof cause === 'string' ? { cause } : {}) };
+  const shown = typeof showAs === 'number' ? { showAs } : {};
   if (isLinkUid(uid)) {
     const held = heldLink(link);
     return held ? { uid, gid: uid, gids: [], link: held, ...attribution } : guest();
   }
   if (link !== undefined) {
     const held = heldLink(link);
-    return held ? { uid, gid, gids: [...gids], link: held, ...attribution } : guest();
+    return held ? { uid, gid, gids: [...gids], link: held, ...shown, ...attribution } : guest();
   }
+  const admins = uid === GUEST_UID || !Array.isArray(adminGids) ? [] : adminGids.filter((id) => typeof id === 'number' && gids.includes(id));
+  const privates = uid === GUEST_UID || !Array.isArray(privateGids) ? [] : privateGids.filter((id): id is number => typeof id === 'number');
   return {
     uid,
     gid,
     gids: [...gids],
+    ...(admins.length > 0 ? { adminGids: admins } : {}),
+    ...(privates.length > 0 ? { privateGids: privates } : {}),
     ...(elevated === true && uid !== GUEST_UID ? { elevated: true } : {}),
+    ...shown,
     ...attribution,
   };
 };
@@ -82,6 +111,21 @@ export const seesRunsOf = (viewer: Access, owner: Access): boolean => {
 };
 
 /**
+ * The group among `access.adminGids` through which it writes `ownership` as that group's admin:
+ * the node's own group when its bits grant the group read, else the first access-list entry naming
+ * one of them with read. Undefined when there is none, and always for what the administrator owns
+ * — the system's folders, `/etc/groups/<group>/users` among them, grant groups read but are never
+ * edited through the role. Only write is granted: an admin is a member, and passes where the group
+ * does.
+ */
+export const groupAdminGrant = (access: Pick<Access, 'adminGids' | 'link'>, ownership: Ownership): GroupId | undefined => {
+  const admins = access.adminGids;
+  if (!admins?.length || access.link !== undefined || ownership.uid === ADMIN_UID) return undefined;
+  if (admins.includes(ownership.gid) && checkMode(ownership.mode, 'r', MaskGroup)) return ownership.gid;
+  return ownership.acl?.find((entry) => entry.gid !== undefined && admins.includes(entry.gid) && checkMode(entry.mode, 'r', MaskACL))?.gid;
+};
+
+/**
  * @description Verify that the access has the required level for the ownership.
  *
  * Someone who has not signed in never writes, whatever the mode or access list says: the guest is
@@ -89,13 +133,18 @@ export const seesRunsOf = (viewer: Access, owner: Access): boolean => {
  * a grant to anyone, and a share link is whoever has the link. What a link grants — its own
  * entries, and the owner's, group's and entries' of the account it shows things as — stops once
  * it has expired, or when it holds the administrator's uid or group (`linkLive`); the other bits,
- * which are the system's, it keeps.
+ * which are the system's, it keeps. A group's admin also writes what the group may read
+ * (`groupAdminGrant`). An access showing things as a group never writes, and reads only where both
+ * its parts may (`showAsParts`).
  */
 export const verifyAccess = (
   access: Access,
   ownership: Ownership,
   level: AccessLevel,
 ) => {
+  const parts = showAsParts(access);
+  if (parts) return level !== 'w' && [parts.own, parts.group].every((part): boolean => verifyAccess(part, ownership, level));
+
   if (isAdmin(access)) {
     return true;
   }
@@ -129,7 +178,7 @@ export const verifyAccess = (
     }
   }
 
-  return false;
+  return level === 'w' && groupAdminGrant(access, ownership) !== undefined;
 };
 
 /** Who may change a node, as an answer carries it for a reader to judge: the access list only when it has entries. */

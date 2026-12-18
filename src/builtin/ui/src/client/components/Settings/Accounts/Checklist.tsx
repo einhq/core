@@ -22,6 +22,8 @@ export type ChecklistItem = {
   note?: string;
   /** Its change is under way: a loader beside it, and the box ignores clicks until it lands. */
   busy?: boolean;
+  /** At the row's end, beside the box: a control of its own, such as a member's role. */
+  aside?: ReactNode;
 };
 
 type ChecklistProps = {
@@ -132,6 +134,7 @@ function ChecklistRow({ item, disabled, onToggle }: { item: ChecklistItem; disab
             : {}),
         }}
       />
+      {item.aside && <Box style={{ flex: 'none', minHeight: lineHeight, display: 'flex', alignItems: 'center' }}>{item.aside}</Box>}
       <Box w={16} h={lineHeight} style={{ flex: 'none', display: 'flex', alignItems: 'center' }}>
         {item.busy && <Loader size={14} />}
       </Box>

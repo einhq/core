@@ -1,0 +1,198 @@
+/**
+ * Showing things as a group (`show-as`, EIN-2043): an access that reads only what the chosen group
+ * alone may read and its account may too, and writes nothing. A command line run so lists, finds and
+ * counts only that; a screen's page signed in so and a file ticket made so read only that; a device
+ * written with `as=` is written as the account and handed the narrowed access. Run on the memory
+ * store, and on PostgreSQL when EIN_TEST_PG is set.
+ */
+
+import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
+import { type Access, ADMIN_ACCESS, storedAccess } from '../../../../lib/access/mod.ts';
+import type { LabelEntry } from '../../../../lib/api/mod.ts';
+import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
+import { showAsGroup } from '../../../../lib/auth/show-as.ts';
+import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
+import { ShellClient, testCommands } from '../../../../testing/mod.ts';
+import { SystemTestHarness, type SystemTestOptions } from '../../../../testing/system-test-harness.ts';
+import type { SessionAttrs } from '../../../../vfs/types/session.ts';
+
+const FAMILY = 7700;
+const FRIENDS = 7701;
+const HIDDEN = 7702;
+const USERS = 1002;
+
+const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => {
+  const harness = new SystemTestHarness({ ssh: false, boot: true, ...options });
+  const { vfs, baseUrl, devices } = await harness.start();
+  const admin = await harness.createShellClient();
+  const cmd = testCommands(admin);
+  const shells: ShellClient[] = [];
+  const signIn = async (username: string) => {
+    const shell = await harness.createShellClient({ username, password: 'hunter2' });
+    shells.push(shell);
+    return shell;
+  };
+  const accessOf = (username: string): Promise<Access> => accessOfUser(vfs, ADMIN_ACCESS, username);
+  const own = async (uid: number, gid: number, mode: number, ...paths: string[]) => {
+    for (const path of paths) await vfs.update(ADMIN_ACCESS, path, { props: { uid, gid, mode } });
+  };
+  /** A picture of anna's at `path`, its group `gid`. */
+  const picture = async (path: string, gid: number, mode = 0o750) => {
+    await cmd.shouldSucceed(`echo ${path} > ${path}`);
+    await vfs.update(ADMIN_ACCESS, path, { attrs: { mimetype: 'image/jpeg' } });
+    await own((await accessOf('anna')).uid, gid, mode, path);
+  };
+  /** The names or paths a listing answers, sorted. */
+  const listed = async (shell: ShellClient, command: string): Promise<string[]> =>
+    (await shell.execJson<(string | { name?: string; path?: string })[]>(command)).map((each) => typeof each === 'string' ? each : each.path ?? each.name ?? '').sort();
+
+  try {
+    await t.step("setup: anna's albums, shared with the family, with friends, with every account and with no one", async () => {
+      await cmd.shouldSucceed(`group-create family --gid ${FAMILY} && group-create friends --gid ${FRIENDS} && group-create hidden --gid ${HIDDEN} --private`);
+      for (const name of ['anna', 'bo']) {
+        await cmd.shouldSucceed(`user-create ${name} && user-passwd ${name} --new-password hunter2 && group-add-member family ${name}`);
+      }
+      await cmd.shouldSucceed('group-add-member friends anna && group-add-member hidden anna');
+      await cmd.shouldSucceed('mkdir -p /share/summer /share/party /share/everyone /share/mine');
+      const anna = await accessOf('anna');
+      await own(anna.uid, FAMILY, 0o750, '/share/summer');
+      await own(anna.uid, FRIENDS, 0o750, '/share/party');
+      await own(anna.uid, USERS, 0o750, '/share/everyone');
+      await own(anna.uid, anna.gid, 0o700, '/share/mine');
+      await picture('/share/summer/beach.jpg', FAMILY);
+      // Left in the family's album, but given to friends alone: what nobody remembered to keep out.
+      await picture('/share/summer/forgotten.jpg', FRIENDS);
+      await picture('/share/party/dance.jpg', FRIENDS);
+      await picture('/share/everyone/view.jpg', USERS);
+      await picture('/share/mine/note.jpg', anna.gid, 0o700);
+    });
+
+    await t.step('a line shown as a group lists and reads only what the group may read', async () => {
+      const anna = await signIn('anna');
+      assertEquals(await listed(anna, 'ls /share/summer'), ['beach.jpg', 'forgotten.jpg']);
+      assertEquals(await listed(anna, 'show-as family ls /share/summer'), ['beach.jpg']);
+      assertEquals(await listed(anna, 'show-as family find /share -type f'), ['/share/summer/beach.jpg']);
+      // The friends' picture in the family's album is out of their reach: the album lets only the family in.
+      assertEquals(await listed(anna, 'show-as friends find /share -type f'), ['/share/party/dance.jpg']);
+      for (const path of ['/share/party/dance.jpg', '/share/everyone/view.jpg', '/share/mine/note.jpg', '/share/summer/forgotten.jpg']) {
+        await testCommands(anna).shouldFail(`show-as family cat ${path}`);
+      }
+      assert((await anna.execString('show-as family cat /share/summer/beach.jpg')).includes('/share/summer/beach.jpg'));
+      // It starts where the caller is, and what the group may not read there is refused.
+      assertEquals(await listed(anna, "cd /share/summer && show-as family 'ls'"), ['beach.jpg']);
+      await testCommands(anna).shouldFail("cd /share/mine && show-as family 'cat note.jpg'");
+      // Its error output may go to /dev/null, which changes nothing.
+      const quiet = await anna.exec("show-as family 'ls /share/mine 2>/dev/null; echo done'");
+      assertEquals([quiet.success, quiet.error ?? ''], [true, '']);
+    });
+
+    await t.step('what a query and a count find shown as a group is what the group may read', async () => {
+      const anna = await accessOf('anna');
+      const found = async (access: Access) =>
+        (await vfs.query(access, { types: ['file'], where: [{ ref: 'mimetype', op: 'eq', value: 'image/jpeg' }], limit: 100 })).map((entry) => entry.absPath).sort();
+      const all = ['/share/everyone/view.jpg', '/share/mine/note.jpg', '/share/party/dance.jpg', '/share/summer/beach.jpg', '/share/summer/forgotten.jpg'];
+      assertEquals(await found(anna), all);
+      assertEquals(await found(showAsGroup(anna, FAMILY)), ['/share/summer/beach.jpg']);
+      assertEquals(await found(showAsGroup(anna, FRIENDS)), ['/share/party/dance.jpg']);
+      // The same account's answers are kept apart for each group it shows things as.
+      assertEquals(await found(anna), all);
+      const annaShell = await signIn('anna');
+      await testCommands(annaShell).shouldSucceed('label add /share/summer/beach.jpg sailboat && label add /share/summer/forgotten.jpg sailboat');
+      assertEquals(await annaShell.execJson<LabelEntry[]>('label list'), [{ label: 'sailboat', count: 2 }]);
+      assertEquals(await annaShell.execJson<LabelEntry[]>('show-as family label list'), [{ label: 'sailboat', count: 1 }]);
+    });
+
+    await t.step('a line shown as a group writes nothing, not even what the account owns', async () => {
+      const anna = testCommands(await signIn('anna'));
+      await anna.shouldFail('show-as family touch /share/summer/new.jpg');
+      await anna.shouldFail('show-as family rm /share/summer/beach.jpg');
+      assert(await vfs.exists(ADMIN_ACCESS, '/share/summer/beach.jpg'));
+      assertFalse(await vfs.exists(ADMIN_ACCESS, '/share/summer/new.jpg'));
+    });
+
+    await t.step('only a group of the caller is shown as, and neither the administrators nor a private group', async () => {
+      const anna = testCommands(await signIn('anna'));
+      await anna.shouldFailWith('show-as admin ls /', "'admin' sees everything");
+      await anna.shouldFailWith('show-as hidden ls /', "'hidden' is a private group");
+      await anna.shouldFailWith('show-as nobody-here ls /', "no group 'nobody-here'");
+      await testCommands(await signIn('bo')).shouldFailWith('show-as friends ls /', "not in the group 'friends'");
+      await anna.shouldFailWith("show-as family 'show-as friends ls /'", 'already shows things as another group');
+    });
+
+    await t.step('a screen given a page or a file shown as a group reads only what the group may read', async () => {
+      const family = showAsGroup(await accessOf('anna'), FAMILY);
+      await assertRejects(() => devices.fileTicket(family, '/share/summer/forgotten.jpg'));
+      const ticket = await devices.fileTicket(family, '/share/summer/beach.jpg');
+      assertEquals(devices.fileTicketAccess(ticket, '/share/summer/beach.jpg')?.showAs, FAMILY);
+
+      const page = devices.pageSignIn(family, '/');
+      const res = await fetch(`${baseUrl}${page}`, { redirect: 'manual' });
+      await res.body?.cancel();
+      assertEquals(res.status, 303);
+      const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];
+      const sessions = await vfs.children<SessionAttrs>(ADMIN_ACCESS, '/var/sessions');
+      assertEquals(sessions.map((entry) => storedAccess(entry.node.attrs.access)).find((access) => access.link?.id === 'page')?.showAs, FAMILY);
+      const status = async (path: string) => {
+        const got = await fetch(`${baseUrl}/file${path}`, { headers: { cookie } });
+        await got.body?.cancel();
+        return got.status;
+      };
+      assertEquals(await status('/share/summer/beach.jpg'), 200);
+      for (const path of ['/share/summer/forgotten.jpg', '/share/everyone/view.jpg', '/share/mine/note.jpg']) assertFalse((await status(path)) === 200, path);
+      await devices.endPageSignIn(page);
+    });
+
+    await t.step("a device's show written with as= is written as the account and given what the group may see", async () => {
+      const given: Access[] = [];
+      const unregister = devices.registerDriver('screen', {
+        description: 'a screen for the test',
+        async write(command) {
+          given.push(command.access);
+          return { message: 'showing it' };
+        },
+      });
+      try {
+        const anna = await accessOf('anna');
+        await devices.ensureDevice(ADMIN_ACCESS, 'hall-tv', { label: 'Hall TV', driver: 'screen', class: 'media' });
+        await devices.ensureEndpoint(ADMIN_ACCESS, 'hall-tv', 'show', 'control', { label: 'Show', schema: { type: 'text', lines: true } });
+        // Only anna operates it: the family alone does not even reach it.
+        await own(anna.uid, anna.gid, 0o700, '/dev/hall-tv', '/dev/hall-tv/show');
+        const { cookie } = await harness.createHttpSession({ ...anna, sid: crypto.randomUUID() });
+        const show = async (query: string) => {
+          const res = await fetch(`${baseUrl}/file/dev/hall-tv/show${query}`, { method: 'POST', body: '/share/summer\n', headers: { cookie } });
+          return { status: res.status, text: await res.text() };
+        };
+        assertEquals((await show('?as=family')).status, 200);
+        assertEquals(given.at(-1)?.showAs, FAMILY);
+        assertEquals(given.at(-1)?.uid, anna.uid);
+        const control = await vfs.get<{ requested?: { by: string } }>(ADMIN_ACCESS, '/dev/hall-tv/show');
+        assertEquals(control.attrs.requested?.by, 'anna');
+        assertEquals((await show('')).status, 200);
+        assertEquals(given.at(-1)?.showAs, undefined);
+        // The same from the terminal: the line writes the show as anna, and the screen is given the family's view.
+        const shell = await signIn('anna');
+        await shell.execString("show-as family 'echo /share/summer > /dev/hall-tv/show'");
+        assertEquals([given.at(-1)?.showAs, given.at(-1)?.uid], [FAMILY, anna.uid]);
+        await testCommands(shell).shouldFail("show-as family 'echo note > /share/mine/note.jpg'");
+        assertEquals(await show('?as=hidden'), { status: 400, text: "'hidden' is a private group, what is kept from others: show things as one of your other groups" });
+      } finally {
+        unregister();
+      }
+    });
+  } finally {
+    for (const shell of shells) shell.close();
+    admin.close();
+    await harness.stop();
+  }
+};
+
+Deno.test({ name: 'show-as: memory store', sanitizeResources: false, sanitizeOps: false }, scenario({}));
+
+Deno.test({ name: 'show-as: PostgreSQL', ignore: !PG_URL, sanitizeResources: false, sanitizeOps: false }, async (t) => {
+  const pg = pgTestContext();
+  try {
+    await scenario({ pg: { pool: pg.pool, prefix: pg.prefix } })(t);
+  } finally {
+    await pg.teardown();
+  }
+});

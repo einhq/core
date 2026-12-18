@@ -1,6 +1,7 @@
 import { parseByteRange } from '../../../lib/utils/mod.ts';
 import { ResourceSeekMode } from '../../../registries/types.ts';
 import type { Access } from '../../../lib/access/mod.ts';
+import { privateGidsOn, withPrivateGroupsOff } from '../../../lib/auth/private-groups.ts';
 import type { AccessVia } from '../../../lib/api/mod.ts';
 import { type Node, type NodeEntry, NodeNotFoundError } from '../../../vfs/mod.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
@@ -120,6 +121,16 @@ async function shownRendition(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether `access` reads `vfsPath` only through a private group it has on (`group-use`): with every
+ * private group off it could not. Such a read goes out with `no-store`, so the browser keeps
+ * nothing of it to show, by its address or offline, once the group is off.
+ */
+async function throughPrivateGroup(config: HttpServerConfig, access: Access, vfsPath: string): Promise<boolean> {
+  if (privateGidsOn(access).length === 0) return false;
+  return await config.vfs.get(withPrivateGroupsOff(access), vfsPath).then(() => false, () => true);
 }
 
 export async function handleGetFile(config: HttpServerConfig, req: Request, url: URL, opts: GetFileOptions = {}): Promise<Response> {
@@ -248,6 +259,10 @@ export async function serveFile(
   // new bytes get a new name, so these never change.
   if (node.attrs.immutable === true) {
     responseHeaders.set('Cache-Control', 'private, max-age=31536000, immutable');
+  }
+
+  if (await throughPrivateGroup(config, access, vfsPath)) {
+    responseHeaders.set('Cache-Control', 'no-store');
   }
 
   // Conditional request. The headers go out with the 304 too: a revalidation that answers

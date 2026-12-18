@@ -1,14 +1,24 @@
 import { resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { ACCESS_PINNED_ATTR, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
+import { ACCESS_PINNED_ATTR, ADMIN_ACCESS, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
 import type { ShareSetResult } from '../../../../../lib/api/share.ts';
-import { chmodToMode } from '../../../../../lib/mode/mod.ts';
+import { chmodToMode, isPrivateMediaMode } from '../../../../../lib/mode/mod.ts';
+import { GROUPS_PATH } from '../../../../../lib/paths.ts';
+import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../../vfs/types/group.ts';
 import type { Node, NodeAttrsUpdate, NodePropsUpdate } from '../../../../../vfs/mod.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { editAcl, hasAclEdit, resolveAclEdit, type ResolvedAclEdit, resolveGrantee } from './acl-entries.ts';
 import { pinnedBelow } from './pinned.ts';
 import { applySubtree, applySubtrees, type SubtreeResult } from './walk.ts';
+
+/** The gids of the private groups (`GroupAttrs.private`), whatever the caller is in. */
+const privateGroupGids = async (cmd: Command): Promise<Set<number>> =>
+  new Set(
+    (await cmd.sys.vfs.children<GroupAttrs>(ADMIN_ACCESS, GROUPS_PATH))
+      .filter((entry) => isGroupNode(entry.node) && isPrivateGroup(entry.node))
+      .map((entry) => entry.node.attrs.gid),
+  );
 
 /** Refusals kept for the answer across every path; the counts stay exact past this. */
 const MAX_FAILURES = 20;
@@ -28,7 +38,9 @@ const MAX_FAILURES = 20;
  *
  * `--pinned-below` aims all of it at the nodes below each named one that hold their own access,
  * found by the pin's index, in place of the named node: `share-set <album> --pinned-below
- * --reference <album> --unpin` shares every exception in an album as the album is.
+ * --reference <album> --unpin` shares every exception in an album as the album is. Private media
+ * (EIN-2040) is left out: sharing it so would show it to its owner and the album's readers, which
+ * only naming it does.
  *
  * The pin is written to the **named nodes only**. Pinning a folder is a statement
  * about the folder; stamping it onto every file inside would make the next
@@ -100,8 +112,12 @@ export const shareSet = async (cmd: Command): CmdReturn => {
   // sharing; a node pinned below two named ones is changed once.
   const below = new Set<string>();
   if (flags['pinned-below']) {
+    const privateGids = await privateGroupGids(cmd);
     for (const path of named) {
-      for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) below.add(hit.absPath);
+      for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
+        if (isPrivateMediaMode(hit.node.props.mode) && privateGids.has(hit.node.props.gid)) continue;
+        below.add(hit.absPath);
+      }
     }
   }
   const paths = flags['pinned-below'] ? [...below] : named;
@@ -270,7 +286,12 @@ shareSet.spec = {
     { name: 'drop-links', type: 'bool' as const, description: "remove the share links' entries too, so no link opens the nodes" },
     { name: 'pin', type: 'bool' as const, description: 'hold this node against access changes made further up' },
     { name: 'unpin', type: 'bool' as const, description: 'let access changes from further up reach this node again' },
-    { name: 'pinned-below', type: 'bool' as const, description: 'change the nodes below each path that hold their own access (--pin), not the path itself' },
+    {
+      name: 'pinned-below',
+      type: 'bool' as const,
+      description:
+        'change the nodes below each path that hold their own access (--pin), not the path itself; private media (in a private group, its owner without bits) is left alone',
+    },
     { name: 'no-recursive', type: 'bool' as const, description: 'change only this node, not what is below it' },
     { name: 'strict', type: 'bool' as const, description: 'exit non-zero when any node below could not be changed' },
     { name: 'L', type: 'bool' as const, description: 'do not follow symbolic links' },

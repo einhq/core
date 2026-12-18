@@ -16,7 +16,7 @@
 
 import { isLinkUid } from './constants.ts';
 import type { Access } from './types.ts';
-import { linkLive } from './verify-access.ts';
+import { linkLive, showAsParts } from './verify-access.ts';
 import type { Ownership } from '../mode/mod.ts';
 
 /**
@@ -135,8 +135,13 @@ const admits = (grantee: Grantee, access: Access, live: boolean): boolean => {
   }
 };
 
-/** Whether `access` gets to a node of reach `formula`, administrators aside. */
+/**
+ * Whether `access` gets to a node of reach `formula`, administrators aside. An access showing things
+ * as a group gets there only where both its parts do (`showAsParts`).
+ */
 export const reachAdmits = (formula: ReachFormula, access: Access, now = Date.now()): boolean => {
+  const parts = showAsParts(access);
+  if (parts) return reachAdmits(formula, parts.own, now) && reachAdmits(formula, parts.group, now);
   const live = access.link === undefined || linkLive(access, now);
   return formula.some((term) => term.every((set) => set.some((grantee) => admits(grantee, access, live))));
 };
@@ -154,8 +159,10 @@ export const reachNamed = (formula: ReachFormula): { uids: number[]; gids: numbe
 
 /**
  * What an access is judged by when a reach is evaluated: who it is, its groups, its share link's
- * own uid, and whether that link is live. Two accesses with the same key are admitted by the same
- * formulas.
+ * own uid, whether that link is live, and the group it shows things as. Two accesses with the same
+ * key are admitted by the same formulas.
  */
 export const reachAccessKey = (access: Access, now = Date.now()): string =>
-  `${access.uid}|${[...new Set(access.gids)].sort((a, b) => a - b).join(',')}|${access.link?.uid ?? ''}|${access.link === undefined || linkLive(access, now) ? 1 : 0}`;
+  `${access.uid}|${[...new Set(access.gids)].sort((a, b) => a - b).join(',')}|${access.link?.uid ?? ''}|${access.link === undefined || linkLive(access, now) ? 1 : 0}|${
+    access.showAs ?? ''
+  }`;

@@ -1,5 +1,22 @@
 import { MaskACL, MaskGroup, MaskOther, MaskOwner, MaskWho, MaskWhoKeys, MODE_STICKY } from './constants.ts';
-import { ChownLookup, GroupId, Mode, ModeMask, ModeStringOptions, SimpleOwnership, UserId } from './types.ts';
+import { ChownLookup, GroupId, Mode, ModeACL, ModeMask, ModeStringOptions, SimpleOwnership, UserId } from './types.ts';
+
+/**
+ * `acl` with one entry per grantee, the same user and group, in the order each first appears: a
+ * grantee's later entries are folded into its first, their bits added to it. The access check
+ * grants what any entry naming the caller grants, so the list grants the same as before. Answers
+ * `acl` itself when nothing repeats.
+ */
+export const mergeAcl = (acl: ModeACL[]): ModeACL[] => {
+  const merged = new Map<string, ModeACL>();
+  for (const entry of acl) {
+    const grantee = `${entry.uid ?? ''}:${entry.gid ?? ''}`;
+    const first = merged.get(grantee);
+    if (first) first.mode |= entry.mode;
+    else merged.set(grantee, { ...entry });
+  }
+  return merged.size === acl.length ? acl : [...merged.values()];
+};
 
 export const getMode = (modestr: string, masks: ModeMask) => {
   let mode = 0;

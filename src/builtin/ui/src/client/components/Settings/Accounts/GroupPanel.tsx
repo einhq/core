@@ -1,7 +1,7 @@
-import { Anchor, Avatar, Badge, Box, Button, Code, Divider, Group, Stack, Switch, Textarea, TextInput } from '@mantine/core';
-import { IconDeviceFloppy, IconTrash, IconUser } from '@tabler/icons-react';
+import { Anchor, Avatar, Badge, Box, Button, Code, Divider, Group, Menu, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core';
+import { IconCheck, IconChevronDown, IconDeviceFloppy, IconTrash, IconUser } from '@tabler/icons-react';
 import { type FormEvent, Fragment, type ReactNode, useEffect, useState } from 'react';
-import type { GroupDeleted, GroupEntry, GroupHome, GroupRole, GroupUpdated, MembershipChanged, UserEntry } from '@ein/api';
+import type { GroupDeleted, GroupEntry, GroupHome, GroupRole, GroupUpdated, MembershipChanged, MembershipRole, UserEntry } from '@ein/api';
 import { groupHomePath } from '@ein/paths';
 import { accountOption, displayName, isPersonalGroup, membershipOf } from '../../../lib/accounts.ts';
 import { describeNodeError } from '../../../lib/access.ts';
@@ -13,6 +13,7 @@ import { GroupAvatar } from '../../Identity/GroupAvatar.tsx';
 import { Checklist, type ChecklistItem } from './Checklist.tsx';
 import { DeleteConfirm, Done, Note, PanelHeader, PanelSection, useInlineConfirm } from './PanelParts.tsx';
 import { RenameSection } from './RenameSection.tsx';
+import { OffAtSignIn } from './GroupList.tsx';
 import type { Accounts } from './useAccounts.ts';
 
 type GroupPanelProps = {
@@ -20,11 +21,17 @@ type GroupPanelProps = {
   users: UserEntry[];
   groups: GroupEntry[];
   run: Accounts['run'];
+  /**
+   * Whether the reader is the administrator, who changes all of it; anyone else is one of the
+   * group's admins, shown its members alone (`mayManage` says whether they change them).
+   */
+  administrator: boolean;
   /** After the group is deleted. */
   onDeleted: () => void;
   /** After the group has a new name. */
   onRenamed: (groupname: string) => void;
-  onOpenUser: (username: string) => void;
+  /** Opens an account's own page; absent where the reader has none to open. */
+  onOpenUser?: (username: string) => void;
 };
 
 /** What a group made at boot is for, said where it is edited. */
@@ -52,14 +59,38 @@ const listOf = (items: ReactNode[]): ReactNode =>
   ));
 
 /**
- * One group, edited in place: its title and description, its name, who is in it, its shared home, and
- * deleting it. Built-in groups say what they are for and cannot be renamed or deleted, and an account's own group is renamed with it; `everyone` lists every
+ * One group, edited in place: its title and description, its name, who is in it and who of them are
+ * its admins, its shared home, and deleting it. Built-in groups say what they are for and cannot be
+ * renamed or deleted, and an account's own group is renamed with it; `everyone` lists every
  * account ticked, and unticking one takes it out. Only `everyone` of the built-in
- * groups, and no account's own group, may have a home.
+ * groups, and no account's own group, may have a home. A group's admin who is no administrator sees
+ * who is in it, and changes that where the group's admins may.
  */
-export function GroupPanel({ group, users, groups, run, onDeleted, onRenamed, onOpenUser }: GroupPanelProps) {
+export function GroupPanel({ group, users, groups, run, administrator, onDeleted, onRenamed, onOpenUser }: GroupPanelProps) {
   const name = group.groupname;
   const owner = isPersonalGroup(group, users) ? users.find((user) => user.username === name) : undefined;
+
+  if (!administrator) {
+    return (
+      <Stack gap='lg'>
+        <PanelHeader
+          avatar={<GroupAvatar role={group.role} size={64} />}
+          title={displayName(group)}
+          meta={name}
+          badges={
+            <>
+              <Badge size='sm' variant='light' tt='none'>You are its admin</Badge>
+              {group.private && <OffAtSignIn />}
+              <Badge size='sm' variant='default' tt='none'>{countOf(memberCount(group, users), 'member', 'members')}</Badge>
+            </>
+          }
+        />
+        {group.description && <Note>{group.description}</Note>}
+        <Divider />
+        <MembersSection group={group} users={users} run={run} administrator={false} />
+      </Stack>
+    );
+  }
 
   return (
     <Stack gap='lg'>
@@ -71,6 +102,7 @@ export function GroupPanel({ group, users, groups, run, onDeleted, onRenamed, on
           <>
             {group.role && <Badge size='sm' variant='outline' color='gray' tt='none'>Built in</Badge>}
             {owner && <Badge size='sm' variant='light' color='gray' tt='none'>{owner.username}'s own group</Badge>}
+            {group.private && <OffAtSignIn />}
             <Badge size='sm' variant='default' tt='none'>{countOf(memberCount(group, users), 'member', 'members')}</Badge>
           </>
         }
@@ -93,8 +125,14 @@ export function GroupPanel({ group, users, groups, run, onDeleted, onRenamed, on
           <Divider />
         </>
       )}
-      <MembersSection group={group} users={users} run={run} onOpenUser={onOpenUser} />
+      <MembersSection group={group} users={users} run={run} administrator onOpenUser={onOpenUser} />
       <Divider />
+      {!group.role && !owner && (
+        <>
+          <PrivateSection group={group} run={run} />
+          <Divider />
+        </>
+      )}
       {(!group.role || group.role === 'everyone') && !owner && (
         <>
           <HomeSection group={group} run={run} />
@@ -168,11 +206,63 @@ function ProfileSection({ group, run }: SectionProps) {
   );
 }
 
-function MembersSection({ group, users, run, onOpenUser }: SectionProps & { users: UserEntry[]; onOpenUser: (username: string) => void }) {
-  // The accounts whose membership is changing, each with the state it is changing to.
+/** Whether anyone may be an admin of the group: nobody is of the administrators' group or the guest's. */
+const hasAdmins = (group: GroupEntry): boolean => group.role !== 'administrators' && group.role !== 'guests';
+
+/** What being an admin of `group` adds, said where the role is chosen. */
+const adminText = (group: GroupEntry): string =>
+  group.role === 'everyone'
+    ? 'Also edits everything shared with everyone to view'
+    : group.role
+    ? 'Also edits what is shared with the group to view'
+    : 'Also edits what is shared with the group to view, and changes who is in it';
+
+/** A member's role, and the menu that changes it where the reader may. */
+function RoleControl({ group, role, editable, label, onRole }: {
+  group: GroupEntry;
+  role: MembershipRole;
+  editable: boolean;
+  /** Whose role it is, for a screen reader. */
+  label: string;
+  onRole: (role: MembershipRole) => void;
+}) {
+  const text = role === 'admin' ? 'Admin' : 'Member';
+  if (!editable) return role === 'admin' ? <Badge size='sm' variant='light' color='gray' tt='none'>Admin</Badge> : null;
+  return (
+    <Menu position='bottom-end' shadow='md' width={260} withinPortal>
+      <Menu.Target>
+        <Button variant='subtle' color='gray' size='compact-xs' rightSection={<IconChevronDown size={12} />} aria-label={`${label}: ${text}`}>
+          {text}
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item onClick={() => onRole('member')} rightSection={role === 'member' ? <IconCheck size={16} /> : null}>
+          <Text size='sm'>Member</Text>
+          <Text size='xs' c='dimmed'>Sees everything shared with the group, and edits what it may edit</Text>
+        </Menu.Item>
+        <Menu.Item onClick={() => onRole('admin')} rightSection={role === 'admin' ? <IconCheck size={16} /> : null}>
+          <Text size='sm'>Admin</Text>
+          <Text size='xs' c='dimmed'>{adminText(group)}</Text>
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function MembersSection({ group, users, run, administrator, onOpenUser }: SectionProps & {
+  users: UserEntry[];
+  administrator: boolean;
+  onOpenUser?: (username: string) => void;
+}) {
+  // The accounts whose membership is changing, each with the state it is changing to; and those whose role is.
   const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [roles, setRoles] = useState<Record<string, MembershipRole>>({});
   const [error, setError] = useState<string | null>(null);
 
+  const mayManage = administrator || group.mayManage === true;
+  const admins = group.admins ?? [];
+  // A group's admin never takes the role from its last admin, by leaving or by being made a member.
+  const isLastAdmin = (username: string): boolean => !administrator && admins.length === 1 && admins[0] === username;
   const byName = new Map(users.map((user) => [user.username, user]));
   const primaryOf = users.filter((user) => membershipOf(user, group) === 'primary');
   // The guest only while it is linked here, to be taken out; its groups give it nothing.
@@ -185,15 +275,30 @@ function MembersSection({ group, users, run, onOpenUser }: SectionProps & { user
       const kind = membershipOf(user, group);
       const target = pending[user.username];
       const title = displayName(user);
+      const last = isLastAdmin(user.username);
+      // The role is a second link beside the membership's, so only a linked member has one.
+      const linked = target === undefined && group.members?.includes(user.username) === true;
+      const role = roles[user.username] ?? (admins.includes(user.username) ? 'admin' : 'member');
       return {
         value: user.username,
         label: title,
         description: title === user.username ? undefined : user.username,
         avatar: <AccountAvatar user={user} size={24} />,
         checked: target ?? kind !== 'none',
-        disabled: kind === 'primary',
-        note: kind === 'primary' ? 'primary group' : undefined,
-        busy: target !== undefined,
+        disabled: kind === 'primary' || !mayManage || last,
+        note: kind === 'primary' ? 'primary group' : last ? 'the last admin' : undefined,
+        busy: target !== undefined || user.username in roles,
+        aside: linked && hasAdmins(group)
+          ? (
+            <RoleControl
+              group={group}
+              role={role}
+              editable={mayManage && !last && !(user.username in roles)}
+              label={title}
+              onRole={(next) => setRole(user.username, next)}
+            />
+          )
+          : undefined,
       };
     }),
     ...gone.map((username): ChecklistItem => ({
@@ -205,6 +310,7 @@ function MembersSection({ group, users, run, onOpenUser }: SectionProps & { user
         </Avatar>
       ),
       checked: pending[username] ?? true,
+      disabled: !mayManage,
       note: 'no longer an account',
       busy: username in pending,
     })),
@@ -222,32 +328,89 @@ function MembersSection({ group, users, run, onOpenUser }: SectionProps & { user
     }
   };
 
+  const setRole = async (username: string, role: MembershipRole) => {
+    if ((admins.includes(username) ? 'admin' : 'member') === role) return;
+    setError(null);
+    setRoles((current) => ({ ...current, [username]: role }));
+    try {
+      await run<MembershipChanged>(`group-set-role ${shq(group.groupname)} ${shq(username)} ${role}`);
+    } catch (err) {
+      setError(describeNodeError(err));
+    } finally {
+      setRoles(({ [username]: _done, ...rest }) => rest);
+    }
+  };
+
+  const lead = group.role === 'everyone'
+    ? 'Every account is in it without being added. Untick one to keep it out of what is shared with everyone; changes apply the next time it signs in or opens its link.'
+    : `Whoever is ticked sees everything shared with the group${
+      hasAdmins(group) ? ', and an admin also edits what is shared with it to view' : ''
+    }. Changes apply the next time each person signs in.`;
+
+  return (
+    <PanelSection title='Members' lead={lead} error={error} onDismiss={() => setError(null)}>
+      <Checklist items={items} onToggle={apply} label={`Members of ${group.groupname}`} what='people' resetKey={group.groupname} />
+
+      {!mayManage && <Note>Who is in {displayName(group)} is the administrator's to change.</Note>}
+
+      {mayManage && primaryOf.length > 0 && (
+        <Note>
+          Primary members leave only when their primary group is changed{onOpenUser ? ', on their own page' : ', by the administrator'}: {listOf(primaryOf.map((user) =>
+            onOpenUser
+              ? (
+                <Anchor
+                  key={user.username}
+                  component='button'
+                  type='button'
+                  size='sm'
+                  onClick={() => onOpenUser(user.username)}
+                >
+                  {displayName(user)}
+                </Anchor>
+              )
+              : displayName(user)
+          ))}.{hasAdmins(group) && " They can't be its admins."}
+        </Note>
+      )}
+    </PanelSection>
+  );
+}
+
+/**
+ * Whether the group is private: off in its members' sign-ins until each turns it on with their
+ * password, from the account menu, and what is private media in it shows only then.
+ */
+function PrivateSection({ group, run }: SectionProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = group.private === true;
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await run<GroupUpdated>(`group-update ${shq(group.groupname)} ${next ? '--private' : '--no-private'}`);
+    } catch (err) {
+      setError(describeNodeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <PanelSection
-      title='Members'
-      lead={group.role === 'everyone'
-        ? 'Every account is in it without being added. Untick one to keep it out of what is shared with everyone; changes apply the next time it signs in or opens its link.'
-        : 'Changes apply the next time each person signs in.'}
+      title='Private'
+      lead='A private group is off when its members sign in. Each turns it on with their password from the account menu, and only then sees what is private in it.'
       error={error}
       onDismiss={() => setError(null)}
     >
-      <Checklist items={items} onToggle={apply} label={`Members of ${group.groupname}`} what='people' resetKey={group.groupname} />
-
-      {primaryOf.length > 0 && (
-        <Note>
-          Primary members leave only when their primary group is changed, on their own page: {listOf(primaryOf.map((user) => (
-            <Anchor
-              key={user.username}
-              component='button'
-              type='button'
-              size='sm'
-              onClick={() => onOpenUser(user.username)}
-            >
-              {displayName(user)}
-            </Anchor>
-          )))}.
-        </Note>
-      )}
+      <Switch
+        checked={on}
+        disabled={busy}
+        onChange={(event) => toggle(event.currentTarget.checked)}
+        label={on ? 'Off at sign-in' : 'On whenever its members sign in'}
+        description={on ? 'Making it ordinary shows what it holds in every sign-in of its members at once.' : undefined}
+      />
     </PanelSection>
   );
 }

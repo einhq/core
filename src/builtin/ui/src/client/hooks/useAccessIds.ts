@@ -15,7 +15,7 @@ async function fetchAccessIds(): Promise<AccessIds | null> {
     if (!who || typeof who.uid !== 'number') {
       return null;
     }
-    return { uid: who.uid, gids: who.gids, admin: who.admin === true };
+    return { uid: who.uid, gids: who.gids, ...(who.adminGids?.length ? { adminGids: who.adminGids } : {}), admin: who.admin === true };
   } catch {
     return null;
   }

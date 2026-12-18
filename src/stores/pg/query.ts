@@ -11,7 +11,7 @@
  * planner won't match the index.
  */
 
-import { type Access, linkLive } from '../../lib/access/mod.ts';
+import { type Access, linkLive, showAsParts } from '../../lib/access/mod.ts';
 import type { NodeId } from '../../vfs/node.ts';
 import type { StoreAggregateQuery, StoreNodeQuery, StoreScope } from '../../vfs/node-store.ts';
 import {
@@ -216,12 +216,15 @@ const scopeSql = (scope: SqlScope & { notWithinBy?: AttrRef }, params: ParamList
  * Whether the node row `row` grants `reader` read, as `verifyAccess` decides it: owner, group and
  * other bits, then the access list. What a share link grants — its own entries, and the owner,
  * group and entries of the account it shows things as — counts only while `linkLive`, leaving the
- * other bits.
+ * other bits. An access showing things as a group reads a row only where both its parts do
+ * (`showAsParts`).
  *
  * The access list is asked with one jsonpath test rather than a subquery over its elements: a
  * correlated subquery keeps an aggregate over the whole table from running in parallel workers.
  */
 export const readsSql = (row: string, reader: Access, params: ParamList): string => {
+  const parts = showAsParts(reader);
+  if (parts) return `(${readsSql(row, parts.own, params)} AND ${readsSql(row, parts.group, params)})`;
   if (reader.link !== undefined && !linkLive(reader)) return `(${row}.mode & 4 <> 0)`;
   const uid = params.bind(reader.uid);
   const gids = params.bind(reader.gids);

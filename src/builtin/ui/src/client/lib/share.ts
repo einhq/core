@@ -102,6 +102,38 @@ export const withGrant = (draft: ShareDraft, grant: Omit<ShareGrant, 'source'>):
     : { ...draft, grants: [...draft.grants, entry] };
 };
 
+/** The administrator's uid (`ADMIN_UID` in core): a group's admins never edit what it owns. */
+const ADMIN_UID = 0;
+
+/**
+ * Who edits through a group's grant beyond what it says: the group's admins, where it lets the
+ * group view and the administrator does not own the node (`ownerUid`, unknown for several nodes).
+ * Their names from `groups` as `share-info` lists them, or, where it lists none, how many the stored
+ * grant counts; undefined when nobody does.
+ */
+export const adminsWhoEdit = (
+  grant: Pick<ShareGrant, 'kind' | 'id' | 'level' | 'admins'>,
+  groups: Pick<ShareInfo, 'groups'>['groups'],
+  ownerUid?: number,
+): { names: string[] } | { count: number } | undefined => {
+  if (grant.kind !== 'group' || grant.level !== 'view' || ownerUid === ADMIN_UID) return undefined;
+  const admins = groups.find((group) => group.gid === grant.id)?.admins ?? [];
+  if (admins.length > 0) return { names: admins.map((admin) => admin.title ?? admin.username) };
+  return grant.admins ? { count: grant.admins } : undefined;
+};
+
+/** How many admins a row names before it counts the rest. */
+const NAMED_ADMINS = 3;
+
+/** `Its admin Anna Andersson can edit`, `Its admins Anna, Bo and 2 more can edit`, `Its 3 admins can edit`. */
+export const adminsEditText = (admins: { names: string[] } | { count: number }): string => {
+  if ('count' in admins) return admins.count === 1 ? 'Its admin can edit' : `Its ${admins.count} admins can edit`;
+  const { names } = admins;
+  const shown = names.length > NAMED_ADMINS ? [...names.slice(0, NAMED_ADMINS - 1), `${names.length - NAMED_ADMINS + 1} more`] : names;
+  const list = shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+  return `${names.length === 1 ? 'Its admin' : 'Its admins'} ${list} can edit`;
+};
+
 const LEVEL_ORDER: ShareLevel[] = ['none', 'view', 'edit'];
 
 const higher = (a: ShareLevel, b: ShareLevel): ShareLevel => (LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b);
@@ -145,12 +177,64 @@ export const withVisitors = (draft: ShareDraft, sees: boolean, groupname = 'gues
 /** `0750` — what `share-set --mode` takes. */
 const octal = (mode: number): string => (mode & 0o7777).toString(8).padStart(4, '0');
 
-/** Nobody but the owner: no group, person, or visitor reads it. Its links are not in the draft. */
+/** The owner's bits of a mode. */
+const OWNER_BITS = 0o700;
+
+/**
+ * Nobody but the owner: no group, person, or visitor reads it, and the owner does, which private
+ * media's owner (`isPrivateMedia`) does not until this gives them their bits back. Its links are not
+ * in the draft.
+ */
 export const privateDraft = (draft: ShareDraft): ShareDraft => ({
   ...draft,
-  mode: withEveryoneLevel(draft.mode, 'none'),
+  mode: withEveryoneLevel((draft.mode & OWNER_BITS) === 0 ? draft.mode | OWNER_BITS : draft.mode, 'none'),
   grants: draft.grants.flatMap((grant) => (grant.source === 'primary' ? [{ ...grant, level: 'none' as const }] : [])),
 });
+
+/**
+ * The mode private media is given (EIN-2040): nothing for its owner or anyone else, everything for
+ * its group, a private group, which is off at sign-in until a member turns it on with the password.
+ */
+const PRIVATE_MEDIA_MODE = 0o070;
+
+/**
+ * Whether a node is private media: its owner has none of its bits, its group some, and that group
+ * is among `privateGids`, the private groups the reader knows of.
+ */
+export const isPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'gid'>, privateGids: readonly number[]): boolean =>
+  (ownership.mode & OWNER_BITS) === 0 && groupLevel(ownership.mode) !== 'none' && privateGids.includes(ownership.gid);
+
+/**
+ * The private group a draft keeps a node private in, as `share-info` lists it: the node's own group
+ * when it is a private one, its owner has no bits and nobody else is given it, visitors and links
+ * included. Undefined when the draft shares it otherwise.
+ */
+export const draftPrivateGroup = (draft: ShareDraft, info: Pick<ShareInfo, 'groups' | 'links'>): ShareInfo['groups'][number] | undefined => {
+  const primary = draft.grants.find((grant) => grant.source === 'primary');
+  if (!primary || primary.level === 'none' || info.links.length > 0 || visitorsSee(draft)) return undefined;
+  if (listedGrants(draft).length !== 1) return undefined;
+  const group = info.groups.find((each) => each.gid === primary.id && each.private);
+  return group && isPrivateMedia({ mode: withGroupLevel(draft.mode, primary.level), gid: primary.id }, [group.gid]) ? group : undefined;
+};
+
+/**
+ * The grant a draft must leave at Can edit: the node's own group, when it is a private one among
+ * `groups` and the owner has no bits. Its members, the owner among them, change the node only
+ * through it, so lowering or removing it would leave nobody but the administrator able to make it
+ * not private again.
+ */
+export const lockedPrivateGrant = (draft: ShareDraft, groups: Pick<ShareInfo, 'groups'>['groups']): string | undefined => {
+  const primary = draft.grants.find((grant) => grant.source === 'primary');
+  if (!primary || (draft.mode & OWNER_BITS) !== 0) return undefined;
+  return groups.some((group) => group.gid === primary.id && group.private) ? grantKey(primary) : undefined;
+};
+
+/** `share-set`'s flags that make nodes private media in the private group `groupname`; `--no-recursive` for a folder or album, whose content it hides with it. */
+export const buildMakePrivateCommand = (paths: readonly string[], groupname: string, { recursive = true }: { recursive?: boolean } = {}): string =>
+  ['share-set', ...paths.map(quote), '--group', quote(groupname), '--mode', octal(PRIVATE_MEDIA_MODE), '-b', '--drop-links', '--pin', ...(recursive ? [] : ['--no-recursive'])]
+    .join(
+      ' ',
+    );
 
 /**
  * The configured default sharing (`CFG_DEFAULT_SHARE_*`), as `share-info` resolves it for the node:
@@ -180,6 +264,8 @@ export type ShareSaveOptions = {
   pin?: boolean;
   /** Take the share links' entries off too, so no link opens them. */
   dropLinks?: boolean;
+  /** Change the nodes alone, not what is below them: a private album's content keeps its own sharing. */
+  noRecursive?: boolean;
 };
 
 /**
@@ -203,6 +289,7 @@ export const buildShareCommand = (paths: string | readonly string[], draft: Shar
   if (draft.defaultOwner) parts.push('--default-owner');
   if (opts.dropLinks) parts.push('--drop-links');
   if (opts.pin) parts.push('--pin');
+  if (opts.noRecursive) parts.push('--no-recursive');
 
   for (const grant of draft.grants) {
     if (grant.source === 'primary' || grant.level === 'none') continue;
@@ -215,6 +302,14 @@ export const buildShareCommand = (paths: string | readonly string[], draft: Shar
 /** Share nodes as `reference` is — its group, bits and access list, its links among them — and let changes from above reach them again. */
 export const buildReferenceCommand = (paths: readonly string[], reference: string): string =>
   ['share-set', ...paths.map(quote), '--reference', quote(reference), '--unpin'].join(' ');
+
+/**
+ * Give a folder or an album the configured default sharing (`ShareInfo.default`) — its group
+ * `groupname` and its `mode`, with no other grants — alone, not what is below it, and let changes
+ * from above reach it again: what making it not private gives it, its owner kept.
+ */
+export const buildDefaultSharingCommand = (path: string, groupname: string, mode: number): string =>
+  ['share-set', quote(path), '--group', quote(groupname), '--mode', octal(mode), '-b', '--unpin', '--no-recursive'].join(' ');
 
 /** Share every node below `reference` that keeps its own sharing as `reference` is, and let its changes reach them again. */
 export const buildFollowAllCommand = (reference: string): string => ['share-set', quote(reference), '--pinned-below', '--reference', quote(reference), '--unpin'].join(' ');

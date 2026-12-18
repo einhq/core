@@ -2,9 +2,8 @@
  * facets — bucket counts for sizing the search UI's controls.
  *
  * Answers "which years have anything, and how much" in a couple of aggregate
- * queries, so a year slider can be built without paging through results. Counts
- * are **not** access-filtered (see NodeVFS.aggregate) — they size controls, they
- * are not a data listing.
+ * queries, so a year slider can be built without paging through results. Only
+ * what the reader may read and reach is counted (see NodeVFS.aggregate).
  *
  * Region filtering is deliberately absent: a region needs a per-node child read,
  * which an aggregate cannot do. What lies in an unlisted tree is not counted

@@ -115,6 +115,10 @@ export interface Command {
   elevate(password: string, session?: boolean): Promise<string | undefined>;
   /** Make this shell's sign-in, and with `session` its session's, no longer an administrator's. */
   unelevate(session?: boolean): Promise<string | undefined>;
+  /** Turn the private group on in this shell's sign-in, and with `session` its session's (`group-use`). */
+  privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined>;
+  /** Turn the private group off in this shell's sign-in, and with `session` its session's. */
+  privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined>;
 
   /**
    * Raw mode passes every input byte through unchanged, for editors and the like. Cooked mode,

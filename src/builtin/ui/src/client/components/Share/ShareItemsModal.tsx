@@ -1,16 +1,18 @@
 import { Alert, Button, Group, Radio, Stack, Text } from '@mantine/core';
-import { IconAlertCircle, IconShare } from '@tabler/icons-react';
+import { IconAlertCircle, IconEye, IconEyeOff, IconShare } from '@tabler/icons-react';
+import { useSignals } from '@preact/signals-react/runtime';
 import { useEffect, useState } from 'react';
 import type { ShareInfo, ShareSetResult } from '@ein/api';
 import type { MediaSelection } from '../../hooks/useMediaSelection.ts';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { useShare } from '../../hooks/useShare.ts';
 import { countOf } from '../../lib/count-of.ts';
-import { buildReferenceCommand, buildShareCommand, openingDraft, type ShareDraft } from '../../lib/share.ts';
+import { buildReferenceCommand, buildShareCommand, lockedPrivateGrant, openingDraft, type ShareDraft } from '../../lib/share.ts';
 import { shq } from '../../lib/shquote.ts';
 import type { MediaItem } from '../../signals/album.ts';
 import { notify } from '../../signals/notify.ts';
 import { noteSharingChanged } from '../../signals/share.ts';
+import { isOwnPrivateMedia, makeNotPrivate, mayMakePrivate, openMakePrivate } from '../../signals/private-media.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
@@ -140,7 +142,15 @@ function ShareItemsModal({ opened, onClose, album, items, onSaved }: ShareItemsM
 
           {choice === 'own' && (
             <ShareSection title='People with access'>
-              <PeopleEditor draft={draft} onChange={setDraft} info={info} count={items.length} editable showMembers={access?.admin === true} />
+              <PeopleEditor
+                draft={draft}
+                onChange={setDraft}
+                info={info}
+                count={items.length}
+                editable
+                showMembers={access?.admin === true}
+                lockedKey={lockedPrivateGrant(draft, info.groups)}
+              />
             </ShareSection>
           )}
 
@@ -176,5 +186,51 @@ export function ShareSelectionAction({ selection, items, album }: { selection: M
       </SelectionActionButton>
       <ShareItemsModal opened={opened} onClose={() => setOpened(false)} album={album} items={selected} onSaved={selection.clear} />
     </>
+  );
+}
+
+/**
+ * The selection bar's Make private, for someone in a private group: the chosen media in one of their
+ * private groups, shown only while it is on. When all of it is private already it is Make not
+ * private, which shares each like what holds it, its album, again.
+ */
+export function PrivateSelectionAction({ selection, items }: { selection: MediaSelection; items: MediaItem[] }) {
+  useSignals();
+  const [busy, setBusy] = useState(false);
+  if (!mayMakePrivate()) return null;
+  const selected = items.filter((item) => selection.selected.has(item.path));
+  const allPrivate = selected.length > 0 && selected.every((item) => isOwnPrivateMedia(item.ownership));
+
+  if (allPrivate) {
+    const unhide = async () => {
+      setBusy(true);
+      try {
+        await makeNotPrivate(selected.map((item) => item.path));
+        selection.clear();
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <SelectionActionButton icon={<IconEye size={14} />} onClick={() => void unhide()} loading={busy}>
+        Make not private
+      </SelectionActionButton>
+    );
+  }
+
+  const hidden = selected.filter((item) => !isOwnPrivateMedia(item.ownership));
+  return (
+    <SelectionActionButton
+      icon={<IconEyeOff size={14} />}
+      disabled={hidden.length === 0}
+      onClick={() =>
+        openMakePrivate({
+          paths: hidden.map((item) => item.path),
+          noun: hidden.length === 1 ? `this ${nounFor(hidden, 1).replace(/^1 /, '')}` : nounFor(hidden, hidden.length),
+          onDone: selection.clear,
+        })}
+    >
+      Make private
+    </SelectionActionButton>
   );
 }

@@ -2,6 +2,8 @@ import { isLinkUid, LINK_UID_BASE } from '../../../../lib/access/mod.ts';
 import { accountNameProblem, type GroupCreated } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { nextAccountId, raiseLastIssuedId } from '../../../../lib/auth/issued-ids.ts';
+import { ADMINS_DIR } from '../../../../lib/auth/member-gids.ts';
+import { privateGroupRefusal } from './group-admins.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { GroupAttrs, NODE_TYPE_GROUP } from '../../../../vfs/types/group.ts';
 import type { Command } from '../../command.ts';
@@ -10,7 +12,7 @@ import type { CmdReturn } from '../../types.ts';
 export const groupCreate = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
     string: ['gid', 'title', 'description'],
-    boolean: ['home'],
+    boolean: ['home', 'private'],
   });
   const name = flags._[0] as string | undefined;
   const title = flags.title;
@@ -57,6 +59,14 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
+  if (flags.private) {
+    const refusal = await privateGroupRefusal(cmd.sys.vfs, name, gid);
+    if (refusal) {
+      await cmd.writeError(`group create: ${refusal}\n`);
+      return 1;
+    }
+  }
+
   try {
     await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, gid);
     await cmd.sys.vfs.create<GroupAttrs>(
@@ -74,6 +84,7 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
           gid,
           title: title || undefined,
           description: description || undefined,
+          ...(flags.private ? { private: true } : {}),
         },
       },
     );
@@ -93,6 +104,11 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
         },
       },
     );
+
+    // Its admins' links, kept like the members'.
+    await cmd.sys.vfs.create(cmd.access, 'directory', `${cmd.env.GROUPS_PATH}/${name}`, ADMINS_DIR, {
+      props: { uid: cmd.access.uid, gid, mode: 0o750 },
+    });
 
     const groupPath = `${cmd.env.GROUPS_PATH}/${name}`;
 
@@ -150,6 +166,11 @@ groupCreate.spec = {
       name: 'home',
       type: 'bool' as const,
       description: 'give it a home its members share, as group-home does',
+    },
+    {
+      name: 'private',
+      type: 'bool' as const,
+      description: 'make it private: off in every sign-in until a member turns it on with group-use',
     },
   ],
 };

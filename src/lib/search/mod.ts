@@ -760,8 +760,8 @@ type FacetAggregate = {
  * limit at all.
  *
  * This is what makes a device or a year with 20k photos report 20k rather than
- * `--max-scan`. Like `timeline-facets`, the counts are **not** access-filtered
- * (see NodeVFS.aggregate): they size a rail and a type filter, nothing more.
+ * `--max-scan`. Like `timeline-facets`, only what the reader may read and reach
+ * is counted (see NodeVFS.aggregate).
  *
  * A node's kind is its type and mimetype alone (`classify`), so the store's
  * groupings are all it needs.

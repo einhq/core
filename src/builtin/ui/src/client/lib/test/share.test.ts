@@ -1,20 +1,28 @@
 import { assertEquals } from '@std/assert';
 import {
+  adminsEditText,
+  adminsWhoEdit,
+  buildDefaultSharingCommand,
   buildFollowAllCommand,
+  buildMakePrivateCommand,
   buildReferenceCommand,
   buildShareCommand,
   defaultDraft,
+  draftPrivateGroup,
   draftVisibility,
   everyoneLevel,
   grantKey,
   groupLevel,
+  isPrivateMedia,
   listedGrants,
+  lockedPrivateGrant,
   openingDraft,
   ownershipVisibility,
   privateDraft,
   visitorsSee,
   withEveryoneLevel,
   withGrant,
+  withGrantLevel,
   withGroupLevel,
   withoutGrant,
   withVisitors,
@@ -178,4 +186,62 @@ Deno.test("the other bits open as the Users group's grant and are saved there", 
   // The higher of the two, where the Users group is granted less than the other bits give.
   const less = openingDraft({ mode: 0o757, grants: [own(1003, 'view'), { ...own(1002, 'view'), source: 'acl' }], groups });
   assertEquals(buildShareCommand('/a', less), "share-set '/a' --mode 0750 -b -m 'g:users:rwx'");
+});
+
+Deno.test("a group's admins edit what it may only view, unless the administrator owns it", () => {
+  const groups = [{ groupname: 'family', gid: 1002, members: 4, admins: [{ username: 'anna', title: 'Anna Andersson' }, { username: 'bo' }] }];
+  assertEquals(adminsWhoEdit(group('view'), groups, 1005), { names: ['Anna Andersson', 'bo'] });
+  assertEquals(adminsWhoEdit(group('view'), groups), { names: ['Anna Andersson', 'bo'] });
+  assertEquals(adminsWhoEdit(group('edit'), groups, 1005), undefined);
+  assertEquals(adminsWhoEdit(group('view'), groups, 0), undefined);
+  // Where the groups are not listed, as for a reader who may not change it, the stored grant counts them.
+  assertEquals(adminsWhoEdit({ ...group('view'), admins: 2 }, [], 1005), { count: 2 });
+  assertEquals(adminsWhoEdit(group('view'), [], 1005), undefined);
+  assertEquals(adminsWhoEdit({ kind: 'user', id: 1002, level: 'view' }, groups, 1005), undefined);
+});
+
+Deno.test('the admins who edit are named, the rest counted', () => {
+  assertEquals(adminsEditText({ names: ['Anna'] }), 'Its admin Anna can edit');
+  assertEquals(adminsEditText({ names: ['Anna', 'Bo'] }), 'Its admins Anna and Bo can edit');
+  assertEquals(adminsEditText({ names: ['Anna', 'Bo', 'Cecilia'] }), 'Its admins Anna, Bo and Cecilia can edit');
+  assertEquals(adminsEditText({ names: ['Anna', 'Bo', 'Cecilia', 'Dag'] }), 'Its admins Anna, Bo and 2 more can edit');
+  assertEquals(adminsEditText({ count: 1 }), 'Its admin can edit');
+  assertEquals(adminsEditText({ count: 3 }), 'Its 3 admins can edit');
+});
+
+Deno.test('private media is a private group with bits and an owner without: made so in one share-set, kept out of every link', () => {
+  assertEquals(isPrivateMedia({ mode: 0o070, gid: 7501 }, [7501]), true);
+  assertEquals(isPrivateMedia({ mode: 0o050, gid: 7501 }, [7501]), true);
+  // An ordinary group, an owner with bits, or a group with none is not.
+  assertEquals(isPrivateMedia({ mode: 0o070, gid: 2000 }, [7501]), false);
+  assertEquals(isPrivateMedia({ mode: 0o770, gid: 7501 }, [7501]), false);
+  assertEquals(isPrivateMedia({ mode: 0o000, gid: 7501 }, [7501]), false);
+  assertEquals(buildMakePrivateCommand(['/a/1.jpg', '/a/2.jpg'], 'anna-private'), "share-set '/a/1.jpg' '/a/2.jpg' --group 'anna-private' --mode 0070 -b --drop-links --pin");
+  // An album alone: what it holds is hidden with it, and keeps its own sharing for when it is not.
+  assertEquals(
+    buildMakePrivateCommand(['/a'], 'anna-private', { recursive: false }),
+    "share-set '/a' --group 'anna-private' --mode 0070 -b --drop-links --pin --no-recursive",
+  );
+  assertEquals(buildDefaultSharingCommand('/a', 'users', 0o750), "share-set '/a' --group 'users' --mode 0750 -b --unpin --no-recursive");
+});
+
+Deno.test("the dialog names a private node's group, keeps its owner without bits, and the owner alone gets them back", () => {
+  const hidden = { gid: 7501, groupname: 'anna-private', members: 1, private: true as const };
+  const primary: ShareGrant = { kind: 'group', id: 7501, name: 'anna-private', source: 'primary', level: 'edit' };
+  const stored = openingDraft({ mode: 0o070, grants: [primary], groups: [hidden] });
+  assertEquals(draftPrivateGroup(stored, { groups: [hidden], links: [] })?.groupname, 'anna-private');
+  // A save of what it opened on, or with its group's level changed, keeps the owner out.
+  assertEquals(buildShareCommand('/a/1.jpg', stored), "share-set '/a/1.jpg' --mode 0070 -b");
+  assertEquals(buildShareCommand('/a/1.jpg', withGrantLevel(stored, grantKey(primary), 'view')), "share-set '/a/1.jpg' --mode 0050 -b");
+  assertEquals(buildShareCommand('/a', stored, { noRecursive: true }), "share-set '/a' --mode 0070 -b --no-recursive");
+  // Someone else given it, or an ordinary group, is no longer private media.
+  const anna: ShareGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
+  assertEquals(draftPrivateGroup(withGrant(stored, anna), { groups: [hidden], links: [] }), undefined);
+  assertEquals(draftPrivateGroup(stored, { groups: [{ ...hidden, private: undefined }], links: [] }), undefined);
+  // Its group stays at Can edit, through which alone its members change it; the owner's bits back free it.
+  assertEquals(lockedPrivateGrant(stored, [hidden]), grantKey(primary));
+  assertEquals(lockedPrivateGrant(privateDraft(stored), [hidden]), undefined);
+  assertEquals(lockedPrivateGrant(stored, [{ ...hidden, private: undefined }]), undefined);
+  // The owner alone: the owner has their bits back, rather than nobody seeing it at all.
+  assertEquals(buildShareCommand('/a/1.jpg', privateDraft(stored)), "share-set '/a/1.jpg' --mode 0700 -b");
 });

@@ -85,6 +85,28 @@ Deno.test('VFS access enforcement', async (t) => {
       assertEquals((await vfs.get(ADMIN_ACCESS, '/area/shared-album/own')).props.acl, []);
     });
 
+    await t.step('an access list holds one entry per grantee, however it is written', async () => {
+      const repeated = [{ gid: 4100, mode: 0o5 }, { uid: OTHER.uid, mode: 0o4 }, { gid: 4100, mode: 0o5 }, { gid: 4100, mode: 0o2 }];
+      const merged = [{ gid: 4100, mode: 0o7 }, { uid: OTHER.uid, mode: 0o4 }];
+      const acl = async (path: string) => (await vfs.get(ADMIN_ACCESS, path)).props.acl;
+
+      await mkdir(vfs, OWNER, '/area', 'one-each', 0o750);
+      await vfs.create(OWNER, 'directory', '/area/one-each', 'made', { props: { acl: repeated } });
+      assertEquals(await acl('/area/one-each/made'), merged);
+      await vfs.update(OWNER, '/area/one-each', { props: { acl: repeated } });
+      assertEquals(await acl('/area/one-each'), merged);
+      await vfs.updateMany(OWNER, ['/area/one-each/made'], { props: { acl: [...repeated].reverse() } });
+      assertEquals(await acl('/area/one-each/made'), [{ gid: 4100, mode: 0o7 }, { uid: OTHER.uid, mode: 0o4 }]);
+      await vfs.updateEach(OWNER, [{ ref: '/area/one-each/made', props: { acl: [...repeated, { uid: OTHER.uid, mode: 0o1 }] } }]);
+      assertEquals(await acl('/area/one-each/made'), [{ gid: 4100, mode: 0o7 }, { uid: OTHER.uid, mode: 0o5 }]);
+
+      // A list stored with repeats is not handed on to what is made under it.
+      const folder = await vfs.get(ADMIN_ACCESS, '/area/one-each');
+      await ctx.store.updateNode!(ADMIN_ACCESS.uid, folder.id, { acl: repeated });
+      await mkfile(vfs, OWNER, '/area/one-each', 'later.jpg', 'x', 0o640);
+      assertEquals(await acl('/area/one-each/later.jpg'), merged);
+    });
+
     await t.step('chmod changes enforcement', async () => {
       await vfs.update(OWNER, '/area/secret.txt', { props: { mode: 0o644 } });
       assertEquals(await readFile(vfs, OTHER, '/area/secret.txt'), 'classified');

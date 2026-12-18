@@ -36,6 +36,22 @@ export const readModuleGroups = async (vfs: ModuleVFS, name: string): Promise<st
   }
 };
 
+/**
+ * The groups some module is kept to (`mod groups`): the groups that open a feature rather than
+ * name an audience. Empty where no module is kept to a group.
+ */
+export const moduleFeatureGroups = async (vfs: ModuleVFS): Promise<Set<string>> => {
+  let files;
+  try {
+    files = await vfs.children(ADMIN_ACCESS, MODULE_GROUPS_PATH);
+  } catch (error) {
+    if (error instanceof NodeNotFoundError) return new Set();
+    throw error;
+  }
+  const names = await Promise.all(files.filter((file) => file.name.endsWith('.groups')).map((file) => readModuleGroups(vfs, file.name.slice(0, -'.groups'.length))));
+  return new Set(names.flat());
+};
+
 /** Keep `name` to `groups`, or make it everyone's again with none. The administrator's file, readable by all. */
 export const writeModuleGroups = async (vfs: ModuleVFS, name: string, groups: string[]): Promise<void> => {
   clearModuleAudienceCache();

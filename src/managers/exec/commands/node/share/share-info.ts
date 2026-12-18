@@ -2,9 +2,10 @@ import { basename, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, resolveDefaultOwnership, USERS_GID, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
-import { groupRole } from '../../../../../lib/auth/roles.ts';
+import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
 import { guestMayBrowse } from '../../../../../lib/config/mod.ts';
-import { isDefaultShare, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner, sharePreset } from '../../../../../lib/mode/mod.ts';
+import { isDefaultShare, isPrivateMediaMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner, sharePreset } from '../../../../../lib/mode/mod.ts';
+import { moduleFeatureGroups } from '../../../../../modules/audience.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { effectiveAccess, readDirectory } from './effective.ts';
@@ -12,14 +13,19 @@ import { allLinks, describeLink, titleOf, userNames } from './links.ts';
 import { pinnedBelow } from './pinned.ts';
 import { EXCEPTIONS_SHOWN, type ShareException, type ShareGrant, type ShareInfo, type ShareLink } from '../../../../../lib/api/share.ts';
 
-/** The nodes below `path` that keep their own sharing and the caller can read: the first `EXCEPTIONS_SHOWN` found, and how many there are. */
-const exceptionsBelow = async (cmd: Command, path: string): Promise<{ shown: ShareException[]; count: number }> => {
+/**
+ * The nodes below `path` that keep their own sharing and the caller can read: the first
+ * `EXCEPTIONS_SHOWN` found, and how many there are. Private media names its private group, among
+ * `privateGroups` by gid.
+ */
+const exceptionsBelow = async (cmd: Command, path: string, privateGroups: Map<number, string>): Promise<{ shown: ShareException[]; count: number }> => {
   const shown: ShareException[] = [];
   let count = 0;
   for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
     count++;
     if (shown.length < EXCEPTIONS_SHOWN) {
-      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: sharePreset(hit.node.props) });
+      const privateIn = isPrivateMediaMode(hit.node.props.mode) ? privateGroups.get(hit.node.props.gid) : undefined;
+      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: sharePreset(hit.node.props), ...(privateIn ? { privateIn } : {}) });
     }
   }
   shown.sort((a, b) => a.path.localeCompare(b.path));
@@ -49,6 +55,9 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
     const defaults = await resolveDefaultOwnership(cmd, { uid: node.props.uid, gid: node.props.gid, gids: [] });
 
     const owner = users.find((user) => user.uid === node.props.uid);
+    // How many of a group's admins edit the node through a grant of `mask` bits that lets the group only view it.
+    const adminsThrough = (group: { admins: string[] } | undefined, mode: number, mask: typeof MaskGroup | typeof MaskACL) =>
+      group && group.admins.length > 0 && node.props.uid !== ADMIN_UID && levelFromMode(mode, mask) === 'view' ? { admins: group.admins.length } : {};
     const primary = groups.find((group) => group.gid === node.props.gid);
     const canEdit = verifyAccess(cmd.access, node.props, 'w');
 
@@ -77,7 +86,9 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
       }
     }
 
-    const exceptions = await exceptionsBelow(cmd, path);
+    const featured = canEdit ? await moduleFeatureGroups(cmd.sys.vfs) : new Set<string>();
+    const privateGroups = new Map(groups.filter((group) => group.private).map((group) => [group.gid, group.title ?? group.groupname]));
+    const exceptions = await exceptionsBelow(cmd, path, privateGroups);
 
     const grants: ShareGrant[] = [];
 
@@ -94,7 +105,9 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
       level: levelFromMode(node.props.mode, MaskGroup),
       source: 'primary',
       members: primary?.members.length,
+      ...adminsThrough(primary, node.props.mode, MaskGroup),
       role: groupRole(primaryName, node.props.gid),
+      ...(primary?.private ? { private: true as const } : {}),
     });
 
     // Link entries are not grants to anyone the dialog lists: `links` answers for them.
@@ -113,7 +126,9 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
           level,
           source: 'acl',
           members: group?.members.length,
+          ...adminsThrough(group, entry.mode, MaskACL),
           role: groupRole(name, entry.gid),
+          ...(group?.private ? { private: true as const } : {}),
         });
       }
 
@@ -162,6 +177,16 @@ export const shareInfo = async (cmd: Command): CmdReturn => {
         title: group.title,
         members: group.members.length,
         role: groupRole(group.groupname, group.gid),
+        ...(group.private ? { private: true as const } : {}),
+        ...(isFeatureGroup(group.groupname, groupRole(group.groupname, group.gid), featured) ? { feature: true as const } : {}),
+        ...(group.admins.length > 0
+          ? {
+            admins: group.admins.map((username) => {
+              const title = users.find((user) => user.username === username)?.title;
+              return { username, ...(title ? { title } : {}) };
+            }),
+          }
+          : {}),
       })),
       users: !canEdit ? [] : users.filter((user) => !user.inactive).map((user) => ({
         path: user.path,

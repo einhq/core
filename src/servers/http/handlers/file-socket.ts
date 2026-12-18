@@ -15,13 +15,16 @@
  * ordinary read or write check, but for a share link's visitor connecting to a socket node under a link made with `--sockets`:
  * that connects as the link's creator, and closes when the link expires or is turned off. A softlink
  * below what the link opens is followed when its creator or an administrator made it, so a socket
- * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens.
+ * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens. A
+ * socket a session opens only through a private group it has on closes when it turns the group off.
  *
  * What is refused before the socket opens is said in its close frame, which a page can read, as
  * 4000 + the HTTP status the same refusal would get (`NODE_SOCKET_CLOSE`).
  */
 
-import { ADMIN_UID, isVisitor, linkLive } from '../../../lib/access/mod.ts';
+import { ADMIN_UID, isVisitor, linkLive, verifyAccess } from '../../../lib/access/mod.ts';
+import { holdPrivateGroupSocket, privateGidsOn, withPrivateGroupsOff } from '../../../lib/auth/private-groups.ts';
+import type { GroupId } from '../../../lib/mode/types.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import type { Access } from '../../../lib/access/types.ts';
 import { holdLinkSocket, isLinkExpired, linkSocketAccess, readLinkRecord } from '../../../lib/links/mod.ts';
@@ -43,8 +46,8 @@ const SOCKET_HIGH_WATER = 1024 * 1024;
 
 type Mode = 'r' | 'w' | 'rw';
 type Refusal = { code: number; reason: string };
-/** Whom a socket acts as: its access, and whether it counts as a visitor's. */
-type Grant = { access: Access; visitor: boolean };
+/** Whom a socket acts as: its access, whether it counts as a visitor's, and the session it acts as, when it does. */
+type Grant = { access: Access; visitor: boolean; sessionPath?: string };
 /** The share link a visitor's connection to a socket node was opened through, and until when it lasts. */
 type ViaLink = { id: string; expiresAt?: number };
 type SocketConfig = HttpServerConfig & { sockets: OpenSockets };
@@ -75,9 +78,27 @@ async function socketAccess(config: SocketConfig, req: Request, url: URL, path: 
     const access = config.devices?.fileTicketAccess(ticket, path);
     return access ? { access, visitor: isVisitor(access) } : refusal(NODE_SOCKET_CLOSE.forbidden, 'the ticket has run out or is for another file');
   }
-  const { access } = await getSession(config, req.headers, { create: false, refresh: false });
+  const { access, sessionPath } = await getSession(config, req.headers, { create: false, refresh: false });
   if (await refusesGuest(config, access)) return refusal(NODE_SOCKET_CLOSE.signIn, 'sign in first');
-  return { access, visitor: isVisitor(access) };
+  return { access, visitor: isVisitor(access), sessionPath };
+}
+
+/**
+ * The private groups on in `access` that opening the node at `path` with `mode` takes: all of them
+ * when it could not be opened with them off, none when it could.
+ */
+async function privateGroupsTaken(config: SocketConfig, access: Access, path: string, mode: Mode): Promise<GroupId[]> {
+  const on = privateGidsOn(access);
+  if (on.length === 0) return [];
+  const without = withPrivateGroupsOff(access);
+  try {
+    const node = await config.vfs.get(without, await config.vfs.resolvePath(without, path));
+    const levels = mode === 'r' ? ['r' as const] : mode === 'w' ? ['w' as const] : ['r' as const, 'w' as const];
+    if (levels.every((level) => verifyAccess(without, node.props, level))) return [];
+  } catch {
+    // not reached without them
+  }
+  return on;
 }
 
 /** Open the node at `path` as `access`, or say why not. */
@@ -164,6 +185,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
   let opened: ResourceHandleIf | Refusal;
   let visitor: string | undefined;
   let viaLink: ViaLink | undefined;
+  let heldBy: { sessionPath: string; gids: GroupId[] } | undefined;
   if (path.split('/').some((segment) => segment === '.' || segment === '..')) {
     opened = refusal(NODE_SOCKET_CLOSE.notFound, `no node at ${path}`);
   } else if (!mode) {
@@ -186,6 +208,10 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
         viaLink = through.link;
       } else {
         opened = through ?? await openNode(config, grant.access, path, mode);
+        if (grant.sessionPath && !('code' in opened)) {
+          const gids = await privateGroupsTaken(config, grant.access, path, mode);
+          if (gids.length > 0) heldBy = { sessionPath: grant.sessionPath, gids };
+        }
       }
     }
   }
@@ -203,6 +229,10 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
     endWithLink(config, socket, viaLink);
   } else {
     logger.debug('a socket opened a node', { path, mode, from });
+  }
+  if (heldBy) {
+    const release = holdPrivateGroupSocket(heldBy.sessionPath, heldBy.gids, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
+    socket.addEventListener('close', release, { once: true });
   }
   if (mode === 'w') writeFromSocket(socket, handle, path);
   else if (mode === 'r') readIntoSocket(socket, handle, path);

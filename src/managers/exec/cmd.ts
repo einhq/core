@@ -404,6 +404,14 @@ export class Cmd implements Command {
     return this._opts.tty.unelevate(session);
   }
 
+  async privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.privateGroupOn(groupname, password, session);
+  }
+
+  async privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.privateGroupOff(groupname, session);
+  }
+
   setRawMode(raw: boolean): void {
     this._opts.tty.setTerminalMode(raw ? 'raw' : 'cooked');
   }

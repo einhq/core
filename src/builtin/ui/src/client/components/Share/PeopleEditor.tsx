@@ -2,7 +2,7 @@ import { Button, Group, Menu, Select, Stack, Text, ThemeIcon } from '@mantine/co
 import { IconCheck, IconChevronDown, IconLock, IconUserPlus, IconWorld } from '@tabler/icons-react';
 import { useMemo } from 'react';
 import type { ShareInfo, ShareLevel } from '@ein/api';
-import { grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withGrantLevel, withoutGrant, withVisitors } from '../../lib/share.ts';
+import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withGrantLevel, withoutGrant, withVisitors } from '../../lib/share.ts';
 import { GrantIdentity, OwnerIdentity } from './ShareIdentity.tsx';
 
 const LEVELS: { level: Exclude<ShareLevel, 'none'>; label: string; detail: string }[] = [
@@ -62,6 +62,8 @@ type PeopleEditorProps = {
   editable: boolean;
   /** An administrator may see who is in a group. */
   showMembers: boolean;
+  /** The grant whose level stays as it is (`lockedPrivateGrant`): private media's group. */
+  lockedKey?: string;
 };
 
 /**
@@ -69,7 +71,7 @@ type PeopleEditorProps = {
  * do, and someone new added from the box at the top. Visitors who are not signed in are one more
  * row, a grant to the guest's group, where they may browse or that grant is already there.
  */
-export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers }: PeopleEditorProps) {
+export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers, lockedKey }: PeopleEditorProps) {
   const rows = listedGrants(draft);
 
   // Everyone not listed, the group of everyone with an account first, then groups, then people.
@@ -78,20 +80,23 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
   const options = useMemo(() => {
     const listed = new Set(rows.map((grant) => `${grant.kind}:${grant.id}`));
     const seen = new Set<string>();
-    const groups = info.groups
-      .filter((group) => group.role !== 'guests')
-      .map((group) => ({
-        value: `group:${group.gid}`,
-        label: group.role === 'everyone' ? 'Everyone with an account' : `${group.title ?? group.groupname} (group)`,
-        first: group.role === 'everyone',
-      }))
-      .sort((a, b) => Number(b.first) - Number(a.first) || a.label.localeCompare(b.label));
+    // Feature groups (`ssh`, `sudo`, a module's) come after the people: nobody shares an album with them.
+    const audiences = info.groups.filter((group) => group.role !== 'guests' && !group.feature);
+    const features = info.groups.filter((group) => group.role !== 'guests' && group.feature);
+    const labelled = (list: typeof audiences) =>
+      list
+        .map((group) => ({
+          value: `group:${group.gid}`,
+          label: group.role === 'everyone' ? 'Everyone with an account' : `${group.title ?? group.groupname} (group)`,
+          first: group.role === 'everyone',
+        }))
+        .sort((a, b) => Number(b.first) - Number(a.first) || a.label.localeCompare(b.label));
     const users = info.users
       .filter((user) => user.uid !== owner?.uid)
       .map((user) => ({ value: `user:${user.uid}`, label: user.title ? `${user.title} (${user.username})` : user.username, first: false }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const offered: { value: string; label: string }[] = [];
-    for (const { value, label } of [...groups, ...users]) {
+    for (const { value, label } of [...labelled(audiences), ...users, ...labelled(features)]) {
       if (listed.has(value) || seen.has(value)) continue;
       seen.add(value);
       offered.push({ value, label });
@@ -144,10 +149,10 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
 
         {rows.map((grant) => (
           <Group key={grantKey(grant)} gap='sm' wrap='nowrap'>
-            <GrantIdentity grant={grant} showMembers={showMembers} />
+            <GrantIdentity grant={grant} showMembers={showMembers} admins={adminsWhoEdit(grant, info.groups, owner?.uid)} />
             <LevelControl
               level={grant.level as Exclude<ShareLevel, 'none'>}
-              editable={editable}
+              editable={editable && grantKey(grant) !== lockedKey}
               label={grant.title ?? grant.name}
               onLevel={(level) => onChange(withGrantLevel(draft, grantKey(grant), level))}
               onRemove={() => onChange(withoutGrant(draft, grantKey(grant)))}

@@ -4,6 +4,7 @@ import { useSignals } from '@preact/signals-react/runtime';
 import { AppHeader, AppNavbar, CodeEditorModal, DialogHost, DrawerHost, FullscreenHost, NearbyHost, ShareModalHost, ShowOnHost, Terminal } from '@ein/ui/components';
 import { CommandPalette } from './components/Palette/CommandPalette.tsx';
 import { ToastHost } from './components/Toast/ToastHost.tsx';
+import { MakePrivateHost } from './components/Share/MakePrivateHost.tsx';
 import { BackToTop } from './components/Layout/BackToTop.tsx';
 import { FloatHost } from './components/Surface/FloatHost.tsx';
 import { PageScrollbar } from './components/Layout/PageScrollbar.tsx';
@@ -45,6 +46,7 @@ import { pageTitle } from './signals/page-subject.ts';
 import { navArranging } from './signals/nav-arrange.ts';
 import { loadRenditions } from './signals/renditions.ts';
 import { checkSession, watchSession } from './signals/session-check.ts';
+import { watchSignInChanges } from './signals/sign-in-channel.ts';
 import { HEADER_HEIGHT, PHONE_HEADER_HEIGHT, usePhone } from '@ein/ui/hooks';
 import { loginReturnPath, loginUrlFor } from '@ein/ui/lib';
 import { isInvitePage } from './lib/invite.ts';
@@ -256,6 +258,10 @@ function Frame({ children }: Props) {
   useEffect(() => {
     if (authenticated) return watchSession();
   }, [authenticated]);
+  // A private group turned off in another tab takes what it held out of this one too.
+  useEffect(() => {
+    if (authenticated) return watchSignInChanges();
+  }, [authenticated]);
   useEffect(() => {
     void checkSession();
   }, [location.pathname, location.search]);
@@ -354,6 +360,7 @@ function Frame({ children }: Props) {
       <FullscreenHost />
       <FloatHost />
       <ShareModalHost />
+      <MakePrivateHost />
       <ShowOnHost />
       <NearbyHost />
       <CodeEditorModal />

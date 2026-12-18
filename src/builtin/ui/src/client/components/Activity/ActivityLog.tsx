@@ -22,8 +22,8 @@ const KINDS: { value: Kind; label: string }[] = [
 /** The access-log events each kind reads; `undefined` reads every event, an empty list none. */
 const KIND_EVENTS: Record<Kind, AccessEvent[] | undefined> = {
   'all': undefined,
-  'sign-ins': ['sign-in', 'sign-in-failed', 'sign-out', 'elevate', 'elevate-failed'],
-  'failures': ['sign-in-failed', 'elevate-failed'],
+  'sign-ins': ['sign-in', 'sign-in-failed', 'sign-out', 'elevate', 'elevate-failed', 'group-on', 'group-on-failed'],
+  'failures': ['sign-in-failed', 'elevate-failed', 'group-on-failed'],
   'downloads': ['download', 'download-archive'],
   'links': ['link-open'],
   'changes': [],
@@ -35,6 +35,8 @@ const EVENT_LABELS: Record<AccessEvent, { label: string; color: string }> = {
   'sign-out': { label: 'signed out', color: 'gray' },
   'elevate': { label: 'became administrator', color: 'orange' },
   'elevate-failed': { label: 'elevation failed', color: 'red' },
+  'group-on': { label: 'turned on a private group', color: 'orange' },
+  'group-on-failed': { label: 'turning on a private group failed', color: 'red' },
   'link-open': { label: 'opened share link', color: 'grape' },
   'download': { label: 'downloaded', color: 'blue' },
   'download-archive': { label: 'downloaded zip', color: 'blue' },

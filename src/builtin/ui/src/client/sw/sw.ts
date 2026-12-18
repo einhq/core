@@ -156,7 +156,7 @@ const pruneFiles = async (cache: Cache): Promise<void> => {
 /** Keep a file a page read, with its size, when it is worth keeping. */
 const keepFile = async (url: string, response: Response): Promise<void> => {
   const body = await response.blob();
-  if (!keepsFile(response.status, response.headers.get('content-type'), response.headers.get('content-disposition'), body.size)) return;
+  if (!keepsFile(response.status, response.headers, body.size)) return;
   const headers = new Headers(response.headers);
   headers.set(SIZE_HEADER, String(body.size));
   const cache = await caches.open(FILES_CACHE);

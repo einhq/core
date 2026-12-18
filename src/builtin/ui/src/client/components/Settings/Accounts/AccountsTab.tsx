@@ -3,6 +3,7 @@ import { IconAlertTriangle, IconChevronLeft, IconUserPlus, IconUsersPlus } from 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { GroupEntry, UserEntry } from '@ein/api';
+import { useAccessIds } from '../../../hooks/useAccessIds.ts';
 import { useElementWidth } from '../../../hooks/useElementWidth.ts';
 import { usePhone } from '../../../hooks/usePhone.ts';
 import { usePersistedState } from '../../../hooks/usePersistedState.ts';
@@ -34,7 +35,8 @@ const wasOpened = (state: unknown): boolean => (state as { accountsOpened?: unkn
 
 /**
  * The administrator's accounts or groups, as the Settings page's Users and Groups tabs: a list
- * beside the open entry's panel. One stays mounted across both, so the lists, filters and what is
+ * beside the open entry's panel. For anyone else who is a group's admin (`administrator` false),
+ * the Groups tab alone: the groups they are an admin of, each with its members. One stays mounted across both, so the lists, filters and what is
  * loaded carry over from one to the other.
  *
  * Where the tab is wide enough, list and panel fill the window below the page's header and each
@@ -45,8 +47,12 @@ const wasOpened = (state: unknown): boolean => (state as { accountsOpened?: unkn
  * or a group can be linked to. A name that matches nothing opens nothing; side by side, where the
  * panel always has room, nothing open shows the first entry.
  */
-export function AccountsTab({ view }: { view: AccountsView }) {
-  const { users, groups, sessions, loading, error, run } = useAccounts();
+export function AccountsTab({ view, administrator }: { view: AccountsView; administrator: boolean }) {
+  const { users, groups: allGroups, sessions, loading, error, run } = useAccounts({ sessions: administrator });
+  const access = useAccessIds();
+  // Anyone else sees the groups they are an admin of, and nothing of the accounts beyond who is in them.
+  const me = users.find((user) => user.uid === access?.uid)?.username;
+  const groups = administrator ? allGroups : allGroups.filter((group) => me !== undefined && group.admins?.includes(me));
   const [widthRef, width] = useElementWidth<HTMLDivElement>();
   const narrow = width < SPLIT_MIN_WIDTH;
   // On a phone the panel is no box: its sections use the page's width.
@@ -63,7 +69,7 @@ export function AccountsTab({ view }: { view: AccountsView }) {
   const detailRef = useRef<HTMLDivElement>(null);
   const aloneRef = useRef<HTMLDivElement>(null);
 
-  const creating = params.get('new') === '1';
+  const creating = administrator && params.get('new') === '1';
   const namedUser = view === 'users' && !creating ? params.get('user') : null;
   const namedGroup = view === 'groups' && !creating ? params.get('group') : null;
   const firstLoad = loading && users.length === 0;
@@ -85,7 +91,7 @@ export function AccountsTab({ view }: { view: AccountsView }) {
     if (passwordProblem && !creating && namedUser !== passwordProblem.username) setPasswordProblem(null);
   }, [creating, namedUser, passwordProblem]);
 
-  const showPersonal = personal === 'true';
+  const showPersonal = personal === 'true' || !administrator;
   const isPersonal = (group: GroupEntry) => isPersonalGroup(group, users);
   // A personal group opened from elsewhere is listed while it is open, so the list marks it.
   const listedGroups = groups.filter((group) => showPersonal || !isPersonal(group) || group.groupname === namedGroup);
@@ -179,12 +185,15 @@ export function AccountsTab({ view }: { view: AccountsView }) {
         users={users}
         groups={groups}
         run={run}
+        administrator={administrator}
         onDeleted={backToList}
         onRenamed={(groupname) => go({ tab: 'groups', group: groupname })}
-        onOpenUser={(username) => go({ tab: 'users', user: username })}
+        onOpenUser={administrator ? (username) => go({ tab: 'users', user: username }) : undefined}
       />
     )
-    : <EmptyState title='No group to show'>Pick a group in the list, or make a new one.</EmptyState>;
+    : administrator
+    ? <EmptyState title='No group to show'>Pick a group in the list, or make a new one.</EmptyState>
+    : <EmptyState title='No group to show'>You are no admin of a group any more. The administrator makes someone a group's admin.</EmptyState>;
 
   const list = view === 'users'
     ? (
@@ -211,10 +220,10 @@ export function AccountsTab({ view }: { view: AccountsView }) {
         filter={groupFilter}
         onFilter={setGroupFilter}
         loading={firstLoad}
-        action={newButton}
+        action={administrator ? newButton : undefined}
         scrolls={!narrow}
         showPersonal={showPersonal}
-        onShowPersonal={groups.some(isPersonal) ? (next) => setPersonal(next ? 'true' : 'false') : undefined}
+        onShowPersonal={administrator && groups.some(isPersonal) ? (next) => setPersonal(next ? 'true' : 'false') : undefined}
       />
     );
 

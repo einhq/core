@@ -150,6 +150,12 @@ export interface TtyIf extends ShellIf {
   /** Make this tty's sign-in, and with `session` its session's, no longer an administrator's (`user-elevate --off`). */
   unelevate(session?: boolean): Promise<string | undefined>;
 
+  /** Turn the private group on in this tty's sign-in and, with `session`, its session's (`group-use`). */
+  privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined>;
+
+  /** Turn the private group off in this tty's sign-in and, with `session`, its session's (`group-use --off`). */
+  privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined>;
+
   /**
    * In cooked mode, control characters like Ctrl+C are intercepted; in raw mode, all bytes pass
    * through unchanged.

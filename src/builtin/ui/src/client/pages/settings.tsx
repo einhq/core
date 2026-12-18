@@ -12,7 +12,7 @@ import { ModulesTab } from '../components/Settings/Modules/ModulesTab.tsx';
 const TABS = ['system', 'users', 'groups', 'permissions', 'modules'] as const;
 type SettingsTab = typeof TABS[number];
 
-/** The tabs only an administrator is shown. */
+/** The tabs only an administrator is shown; Groups is also a group's admin's, with their own groups. */
 const ADMIN_TABS: ReadonlySet<SettingsTab> = new Set(['system', 'users', 'groups', 'permissions']);
 
 const isTab = (value: string | null): value is SettingsTab => value !== null && (TABS as readonly string[]).includes(value);
@@ -26,6 +26,7 @@ const isTab = (value: string | null): value is SettingsTab => value !== null && 
  * All but Modules are an administrator's alone, so for anyone else those tabs are
  * hidden rather than disabled — there is nothing on them anyone else can act on, and the server
  * refuses the writes regardless of what the browser draws — and the page opens on Modules instead.
+ * A group's admin has Groups too, listing the groups they are an admin of, to change who is in them.
  * The tab lives in the URL so a view can be linked to directly. Users and Groups are one
  * `AccountsTab`, kept mounted while either is shown, so moving between them reloads nothing;
  * Modules is laid out as they are, a list beside the open module.
@@ -35,9 +36,12 @@ export default function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const access = useAccessIds();
   const isAdmin = access?.admin === true;
+  // A group's admin manages its members here: the groups they were an admin of when they signed in.
+  const groupAdmin = !isAdmin && (access?.adminGids?.length ?? 0) > 0;
+  const shown = (tab: SettingsTab): boolean => isAdmin || !ADMIN_TABS.has(tab) || (tab === 'groups' && groupAdmin);
   const fallback: SettingsTab = isAdmin ? 'system' : 'modules';
   const requested = searchParams.get('tab');
-  const tab: SettingsTab = isTab(requested) && (!ADMIN_TABS.has(requested) || isAdmin) ? requested : fallback;
+  const tab: SettingsTab = isTab(requested) && shown(requested) ? requested : fallback;
 
   // One table for the tabs that show system settings, so a change saved in one shows in the other.
   const config = useConfig('system');
@@ -54,7 +58,7 @@ export default function SettingsPage() {
           <Tabs.List>
             {isAdmin && <Tabs.Tab value='system' leftSection={<IconAdjustments size={16} />}>System</Tabs.Tab>}
             {isAdmin && <Tabs.Tab value='users' leftSection={<IconUser size={16} />}>Users</Tabs.Tab>}
-            {isAdmin && <Tabs.Tab value='groups' leftSection={<IconUsersGroup size={16} />}>Groups</Tabs.Tab>}
+            {shown('groups') && <Tabs.Tab value='groups' leftSection={<IconUsersGroup size={16} />}>Groups</Tabs.Tab>}
             {isAdmin && <Tabs.Tab value='permissions' leftSection={<IconShieldLock size={16} />}>Permissions</Tabs.Tab>}
             <Tabs.Tab value='modules' leftSection={<IconPuzzle size={16} />}>Modules</Tabs.Tab>
           </Tabs.List>
@@ -88,7 +92,7 @@ export default function SettingsPage() {
           </Tabs.Panel>
         )}
 
-        {isAdmin && (tab === 'users' || tab === 'groups') && <AccountsTab view={tab} />}
+        {shown(tab) && (tab === 'users' || tab === 'groups') && <AccountsTab view={tab} administrator={isAdmin} />}
 
         {isAdmin && (
           <Tabs.Panel value='permissions'>

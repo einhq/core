@@ -18,7 +18,8 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { completions } from '../../../../lib/contributions/registry.ts';
 import type { NodeType } from '../../../../vfs/mod.ts';
-import { nodeOwnership } from '../../../../lib/access/verify-access.ts';
+import { isAdmin, nodeOwnership } from '../../../../lib/access/verify-access.ts';
+import { reachAccessKey } from '../../../../lib/access/reach.ts';
 import type { EntityCompleteHit, EntityCompleteResult, NodeOwnership } from '../../../../lib/api/mod.ts';
 
 /**
@@ -49,7 +50,14 @@ const DEFAULT_LIMIT = 8;
 /** One entity's searchable identity: what it is called, how it is stored, where it lives and who may change it. */
 type Entry = { name: string; names: string[]; path: string; ownership: NodeOwnership };
 
-const cache = new Map<EntityKind, { at: number; count: number; entries: Entry[] }>();
+/**
+ * Listings by kind and reader (`readerKey`): what one reader may see is never answered to another,
+ * nor to the same account with a private group turned on or off since.
+ */
+const cache = new Map<string, { at: number; count: number; entries: Entry[] }>();
+
+/** The kind and who reads it, as the cache keeps a listing apart. */
+const readerKey = (kind: EntityKind, cmd: Command): string => `${kind}|${isAdmin(cmd.access) ? 'admin' : reachAccessKey(cmd.access)}`;
 
 /** What separates the words of a name, and of a query. */
 const WORD_BREAK = /[\s\-_]+/;
@@ -136,7 +144,8 @@ const listKind = async (cmd: Command, kind: EntityKind): Promise<Entry[]> => {
     return [];
   }
 
-  const cached = cache.get(kind);
+  const key = readerKey(kind, cmd);
+  const cached = cache.get(key);
   if (cached && cached.count === count && Date.now() - cached.at < CACHE_TTL_MS) return cached.entries;
 
   const entries: Entry[] = [];
@@ -153,7 +162,9 @@ const listKind = async (cmd: Command, kind: EntityKind): Promise<Entry[]> => {
     return [];
   }
 
-  cache.set(kind, { at: Date.now(), count, entries });
+  const now = Date.now();
+  for (const [each, kept] of cache) if (now - kept.at >= CACHE_TTL_MS) cache.delete(each);
+  cache.set(key, { at: now, count, entries });
   return entries;
 };
 

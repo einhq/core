@@ -1,5 +1,5 @@
 import { join, resolve } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GROUPNAME, USERS_GID } from '../access/constants.ts';
+import { ADMIN_ACCESS, ADMIN_GID, ADMIN_GROUPNAME, GUEST_GID, USERS_GID } from '../access/constants.ts';
 import type { Access } from '../access/types.ts';
 import { isAdmin } from '../access/verify-access.ts';
 import type { GroupId } from '../mode/types.ts';
@@ -8,7 +8,7 @@ import { NodeNotFoundError } from '../../vfs/errors.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { Node } from '../../vfs/node.ts';
 import type { NodeChildEntry } from '../../vfs/types.ts';
-import { type GroupAttrs, isGroupNode } from '../../vfs/types/group.ts';
+import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../vfs/types/group.ts';
 import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { isUserNode, type UserAttrs } from '../../vfs/types/user.ts';
 
@@ -25,6 +25,30 @@ export const isMembership = (membersPath: string, name: string, node: Node): boo
 /** The accounts a listing of the group membership directory `membersPath` makes members (`isMembership`). */
 export const memberNames = (membersPath: string, listing: NodeChildEntry[]): string[] =>
   listing.filter((entry) => isMembership(membersPath, entry.name, entry.node)).map((entry) => entry.name);
+
+/** The folder under a group whose links make accounts its members. */
+export const MEMBERS_DIR = 'users';
+
+/**
+ * The folder under a group whose links make its members its admins, by the same rule as `users`
+ * (`isMembership`). A link there to someone who is not a member makes nobody an admin.
+ */
+export const ADMINS_DIR = 'admins';
+
+/** A group's members and, among them, its admins, as `access` may list them; none of what it may not. */
+export const groupMembership = async (vfs: ModuleVFS, access: Access, groupPath: string): Promise<{ members: string[]; admins: string[] }> => {
+  const listed = async (dir: string): Promise<string[]> => {
+    const path = join(groupPath, dir);
+    try {
+      return memberNames(path, await vfs.children(access, path));
+    } catch {
+      return [];
+    }
+  };
+  const members = await listed(MEMBERS_DIR);
+  const admins = members.length === 0 ? [] : await listed(ADMINS_DIR);
+  return { members, admins: admins.filter((name) => members.includes(name)) };
+};
 
 /**
  * Whether the account `username`, whose user node is `userNode`, belongs to the group `groupname`
@@ -46,31 +70,46 @@ export const isMemberOf = async (vfs: ModuleVFS, access: Access, groupname: stri
 
 /**
  * The gids of every group under `GROUPS_PATH` whose membership directory makes `username` a
- * member. Groups `access` may not list, and nodes there that are not groups, are skipped.
+ * member, of those the ones it is an admin of, and the private ones among them
+ * (`GroupAttrs.private`). Groups `access` may not list, and nodes there that are not groups, are
+ * skipped.
  */
-const resolveMemberGids = async (vfs: ModuleVFS, access: Access, username: string): Promise<GroupId[]> => {
+const resolveMemberGids = async (
+  vfs: ModuleVFS,
+  access: Access,
+  username: string,
+): Promise<{ gids: GroupId[]; adminGids: GroupId[]; privateGids: GroupId[] }> => {
   const gids: GroupId[] = [];
+  const adminGids: GroupId[] = [];
+  const privateGids: GroupId[] = [];
 
   let groups;
   try {
     groups = await vfs.children<GroupAttrs>(access, GROUPS_PATH);
   } catch {
-    return gids;
+    return { gids, adminGids, privateGids };
   }
 
   for (const group of groups) {
     if (!isGroupNode(group.node)) continue;
-    const membersPath = join(GROUPS_PATH, group.name, 'users');
+    const groupPath = join(GROUPS_PATH, group.name);
+    const membersPath = join(groupPath, MEMBERS_DIR);
     try {
-      if (memberNames(membersPath, await vfs.children(access, membersPath)).includes(username)) {
-        gids.push(group.node.attrs.gid);
-      }
+      if (!memberNames(membersPath, await vfs.children(access, membersPath)).includes(username)) continue;
     } catch {
-      // group has no users directory or is not accessible
+      continue; // group has no users directory or is not accessible
+    }
+    gids.push(group.node.attrs.gid);
+    if (isPrivateGroup(group.node)) privateGids.push(group.node.attrs.gid);
+    const adminsPath = join(groupPath, ADMINS_DIR);
+    try {
+      if (memberNames(adminsPath, await vfs.children(access, adminsPath)).includes(username)) adminGids.push(group.node.attrs.gid);
+    } catch {
+      // a group nobody was ever made an admin of has no admins directory
     }
   }
 
-  return gids;
+  return { gids, adminGids, privateGids };
 };
 
 /**
@@ -94,7 +133,9 @@ export const sessionGids = (attrs: UserAttrs, memberGids: GroupId[]): GroupId[] 
  * signed-in person carries unless taken out of everyone (`sessionGids`), and every group the user is linked into,
  * so group ownership and group ACL entries take effect — `verifyAccess`
  * consults `gids`, never `gid`. This is only as correct as the gid on the
- * account. See ein/core#270.
+ * account. See ein/core#270. `adminGids` holds the groups among them the account is an admin of
+ * (EIN-2038), never `admin` or `guest`. A private group (`GroupAttrs.private`) is in neither: it is
+ * off at sign-in, and `privateGids` names it until the account turns it on (`group-use`, EIN-2040).
  */
 export const userAccess = async (
   vfs: ModuleVFS,
@@ -102,18 +143,24 @@ export const userAccess = async (
   username: string,
   userNode: Node<UserAttrs>,
 ): Promise<Access> => {
-  const memberGids = await resolveMemberGids(vfs, access, username);
+  const member = await resolveMemberGids(vfs, access, username);
+  // The primary group counts whatever: a private group is never one.
+  const privateGids = member.privateGids.filter((gid) => gid !== userNode.attrs.gid);
+  const gids = sessionGids(userNode.attrs, member.gids.filter((gid) => !privateGids.includes(gid)));
+  const adminGids = member.adminGids.filter((gid) => gids.includes(gid) && gid !== ADMIN_GID && gid !== GUEST_GID);
   return {
     uid: userNode.attrs.uid,
     gid: userNode.attrs.gid,
-    gids: sessionGids(userNode.attrs, memberGids),
+    gids,
+    ...(adminGids.length > 0 ? { adminGids } : {}),
+    ...(privateGids.length > 0 ? { privateGids } : {}),
   };
 };
 
 /**
  * The access `username` would sign in with (`userAccess`), read from the account's user node at
  * `<USERS_PATH>/<username>` with `access`. For work done on someone's behalf — a service sorting
- * their inbox — that must see only what they could see.
+ * their inbox — that must see only what they could see: their private groups off.
  */
 export const accessOfUser = async (vfs: ModuleVFS, access: Access, username: string): Promise<Access> => {
   const userNode = await vfs.get(access, join(USERS_PATH, username));

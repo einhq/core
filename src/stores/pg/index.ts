@@ -427,6 +427,7 @@ export class PgStore implements NodeStore {
       { name: 'node type beside the attrs', run: (conn) => this.addNodeType(conn) },
       { name: 'hierarchy vacuumed sooner', run: (conn) => this.vacuumHierarchySooner(conn) },
       { name: 'replaced indexes dropped', run: (conn) => this.dropReplacedIndexes(conn) },
+      { name: 'access-list repeats merged', run: (conn) => this.mergeAclRepeats(conn) },
     ];
   }
 
@@ -716,6 +717,33 @@ export class PgStore implements NodeStore {
     // By `name_sorted_<language>` and `type_name_sorted_<language>`: these held names in Swedish alone.
     await conn.query(`DROP INDEX IF EXISTS ${this.attrsTable}_name_sorted_idx`);
     await conn.query(`DROP INDEX IF EXISTS ${this.attrsTable}_type_name_sorted_idx`);
+  }
+
+  /**
+   * Every stored access list with one entry per grantee, as the VFS writes them now (`mergeAcl`):
+   * a grantee's later entries fold into its first, their bits added (EIN-2046). Each node grants
+   * what it did, so no reach changes.
+   */
+  private async mergeAclRepeats(conn: PoolClient): Promise<void> {
+    await conn.query(`
+      WITH repeated AS (
+        SELECT id, acl FROM ${this.nodesTable}
+        WHERE jsonb_typeof(acl) = 'array' AND jsonb_array_length(acl) > 1
+          AND jsonb_array_length(acl) > (
+            SELECT count(DISTINCT coalesce(e->>'uid', '') || ':' || coalesce(e->>'gid', '')) FROM jsonb_array_elements(acl) e
+          )
+      ), merged AS (
+        SELECT r.id, jsonb_agg(g.entry ORDER BY g.first) AS acl
+        FROM repeated r, LATERAL (
+          SELECT min(e.at) AS first,
+            (array_agg(e.entry ORDER BY e.at))[1] || jsonb_build_object('mode', bit_or(coalesce((e.entry->>'mode')::int, 0))) AS entry
+          FROM jsonb_array_elements(r.acl) WITH ORDINALITY AS e(entry, at)
+          GROUP BY coalesce(e.entry->>'uid', ''), coalesce(e.entry->>'gid', '')
+        ) g
+        GROUP BY r.id
+      )
+      UPDATE ${this.nodesTable} n SET acl = m.acl FROM merged m WHERE n.id = m.id
+    `);
   }
 
   /**

@@ -186,7 +186,10 @@ export const applySubtrees = async (
     const seen = new Set<NodeId>(roots.map((root) => root.node.id));
 
     const counts = await Promise.all(roots.map((root) => vfs.childCount(access, root.entry, { all: true }).catch(() => undefined)));
-    let level: Target[] = roots.map((root, i) => ({ root: root.index, entry: root.entry, path: rootPaths[root.index], count: counts[i] }));
+    // A root with nothing below it is not listed: listing takes execute, which a plain file lacks.
+    let level: Target[] = roots
+      .map((root, i) => ({ root: root.index, entry: root.entry, path: rootPaths[root.index], count: counts[i] }))
+      .filter((root) => root.count !== 0);
 
     while (level.length > 0 && !signal?.aborted) {
       const listings = await vfs.childrenMany(access, level.map((dir) => dir.entry), { all: true });

@@ -4,6 +4,8 @@ export type { NodeOwnership } from '@ein/api';
 export type AccessIds = {
   uid: number;
   gids: number[];
+  /** The groups among `gids` the reader is an admin of: it writes what they may read, unless the administrator owns it. */
+  adminGids?: number[];
   /** Explicit privilege carried by the authenticated session. */
   admin?: boolean;
 };
@@ -24,7 +26,8 @@ export const isGuest = (access: AccessIds | null): boolean => access?.uid === GU
  * Whether the reader holds one permission on a node, decided as the server's
  * `verifyAccess` decides it: owner, group and other bits, then the access
  * list, whose entries carry their bits where other's are, and never write
- * for the guest. Only a guide for
+ * for the guest; a group's admin writes what the group may read, unless the
+ * administrator owns it. Only a guide for
  * what to offer — the server still checks every call.
  */
 export function canAccess(node: NodeAccessProps, access: AccessIds | null, bit: AccessBit): boolean {
@@ -35,10 +38,17 @@ export function canAccess(node: NodeAccessProps, access: AccessIds | null, bit: 
   if (access.uid === node.uid && (node.mode & (1 << (shift + 6))) !== 0) return true;
   if (access.gids.includes(node.gid) && (node.mode & (1 << (shift + 3))) !== 0) return true;
   if ((node.mode & (1 << shift)) !== 0) return true;
-  return (node.acl ?? []).some((entry) =>
-    ((entry.uid !== undefined && entry.uid === access.uid) || (entry.gid !== undefined && access.gids.includes(entry.gid))) &&
-    (entry.mode & (1 << shift)) !== 0
-  );
+  if (
+    (node.acl ?? []).some((entry) =>
+      ((entry.uid !== undefined && entry.uid === access.uid) || (entry.gid !== undefined && access.gids.includes(entry.gid))) &&
+      (entry.mode & (1 << shift)) !== 0
+    )
+  ) return true;
+  const admins = access.adminGids ?? [];
+  if (bit !== 'w' || admins.length === 0 || node.uid === ADMIN_UID) return false;
+  const read = SHIFT.r;
+  return (admins.includes(node.gid) && (node.mode & (1 << (read + 3))) !== 0) ||
+    (node.acl ?? []).some((entry) => entry.gid !== undefined && admins.includes(entry.gid) && (entry.mode & (1 << read)) !== 0);
 }
 
 export function canWrite(node: NodeAccessProps, access: AccessIds | null): boolean {

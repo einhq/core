@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { LINK_UID_BASE } from '../constants.ts';
-import { normalizeReach, passes, REACH_EVERYONE, REACH_NOBODY, reachAdmits, reachAny, reachKey, reachNamed, reachThrough } from '../reach.ts';
+import { normalizeReach, passes, REACH_EVERYONE, REACH_NOBODY, reachAccessKey, reachAdmits, reachAny, reachKey, reachNamed, reachThrough } from '../reach.ts';
 
 Deno.test('passes: execute for others is anyone, and an account in the access list is written as owning', () => {
   assertEquals(passes({ mode: 0o755, uid: 5, gid: 6 }), ['*']);
@@ -49,4 +49,18 @@ Deno.test('reachAdmits lets an account a link shows things as through as itself 
   assertEquals([reachAdmits(household, display()), reachAdmits(linked, display())], [true, true]);
   assertEquals([reachAdmits(household, display(1)), reachAdmits(linked, display(1))], [false, false]);
   assertEquals(reachAdmits(REACH_EVERYONE, display(1)), true);
+});
+
+Deno.test('reachAdmits lets an access showing things as a group through only where the group alone and its account both get', () => {
+  const anna = { uid: 5, gid: 5, gids: [5, 6, 7] };
+  const family = { ...anna, showAs: 6 };
+  assertEquals(reachAdmits([[['g:6']]], family), true);
+  // Its own folder and a group it has besides do not let it through.
+  assertEquals(reachAdmits([[['u:5']]], family), false);
+  assertEquals(reachAdmits([[['g:7']]], family), false);
+  assertEquals(reachAdmits([[['g:6'], ['g:7']]], family), false);
+  assertEquals(reachAdmits(REACH_EVERYONE, family), true);
+  // Nor does the group, where the account itself is not let through.
+  assertEquals(reachAdmits([[['g:6']]], { uid: 5, gid: 5, gids: [5], showAs: 6 }), false);
+  assertEquals(reachAccessKey(family) === reachAccessKey(anna), false);
 });

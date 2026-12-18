@@ -12,17 +12,24 @@ import { effect } from '@preact/signals-react';
 import type { Whoami } from '@ein/api';
 import { answersKeptFor, forgetAnswers, keepAnswers } from '../lib/saved-answers.ts';
 import { FILES_CACHE } from '../sw/caches.ts';
+import { RECENT_SEARCHES_KEY } from '../lib/recent-searches.ts';
 import { notify } from './notify.ts';
 import { savedAnswerShown, shellClientConnected } from './shell-client.ts';
 
 /**
- * Who reads, as what is kept is kept for: an account, apart when its sign-in is an administrator's,
- * or null for the guest and for a share link's visitor, for whom nothing is kept.
+ * Who reads, as what is kept is kept for: an account, apart when its sign-in is an administrator's
+ * and for each set of private groups it has on (`group-use`), or null for the guest and for a share link's visitor, for whom nothing is kept.
  */
-export const readerOf = (whoami: Whoami): string | null => whoami.username === 'guest' ? null : `${whoami.uid}${whoami.admin ? ':admin' : ''}`;
+export const readerOf = (whoami: Whoami): string | null => {
+  if (whoami.username === 'guest') return null;
+  // A private group turned on reads more, which must not be shown once it is off again.
+  const on = (whoami.privateGids ?? []).filter((gid) => whoami.gids.includes(gid)).sort((a, b) => a - b);
+  return `${whoami.uid}${whoami.admin ? ':admin' : ''}${on.length > 0 ? `:${on.join(',')}` : ''}`;
+};
 
-/** Empty what this device keeps for a reader, the answers and the files, and keep what follows for `next`. */
+/** Empty what this device keeps for a reader, the answers, the files and the recent searches, and keep what follows for `next`. */
 export async function forgetReader(next: string | null = null): Promise<void> {
+  globalThis.localStorage?.removeItem(RECENT_SEARCHES_KEY);
   await Promise.all([
     forgetAnswers(next).catch((error) => console.warn('offline: answers not emptied', error)),
     globalThis.caches?.delete(FILES_CACHE),

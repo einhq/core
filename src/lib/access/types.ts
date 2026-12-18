@@ -29,6 +29,25 @@ export type Access = {
   uid: UserId;
   gid: GroupId;
   gids: GroupId[];
+  /**
+   * The groups among `gids` the account is an admin of, as of its sign-in: it writes what such a
+   * group may read, unless the administrator owns it (`verifyAccess`). Absent when it is none's.
+   */
+  adminGids?: GroupId[];
+  /**
+   * The private groups the account is a member of (`GroupAttrs.private`): off at sign-in, so not in
+   * `gids`, until turned on (`group-use`), when they are in `gids` too, and in `adminGids` where
+   * the account is an admin. A node may be put into one of them while it is off. Absent when the
+   * account is in none.
+   */
+  privateGids?: GroupId[];
+  /**
+   * Set when the access shows things as one of its account's groups sees them (`show-as`, EIN-2043):
+   * it reads only what both that group alone — no account, no other group, no admin role — and the
+   * account itself may read, and never writes or acts as an administrator. A slideshow or a cast
+   * shown so leaves out whatever the group was never given, private or not.
+   */
+  showAs?: GroupId;
   /** An administrator's for the length of a call, granted by code; a session never holds it. */
   admin?: boolean;
   /**

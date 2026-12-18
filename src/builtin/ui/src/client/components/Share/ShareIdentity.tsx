@@ -1,7 +1,9 @@
-import { Avatar, Center, Group, HoverCard, Loader, ScrollArea, Stack, Text } from '@mantine/core';
+import { Avatar, Badge, Center, Group, HoverCard, Loader, ScrollArea, Stack, Text } from '@mantine/core';
+import { IconPencil } from '@tabler/icons-react';
 import { useState } from 'react';
 import type { GroupMember, GroupMemberPage, ShareGrant } from '@ein/api';
 import { countOf } from '../../lib/count-of.ts';
+import { adminsEditText, type adminsWhoEdit } from '../../lib/share.ts';
 import { shq } from '../../lib/shquote.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import { CoverAvatar } from '../Cover/CoverAvatar.tsx';
@@ -33,14 +35,20 @@ const grantLabel = (grant: Pick<ShareGrant, 'kind' | 'name' | 'title' | 'members
   };
 };
 
-/** Avatar, name and what it is, side by side, taking the row's free width. */
-function Identity({ avatar, name, detail }: { avatar: React.ReactNode; name: string; detail?: string }) {
+/** Avatar, name and what it is, side by side, taking the row's free width; `editors` says who edits beyond the row's level. */
+function Identity({ avatar, name, detail, editors }: { avatar: React.ReactNode; name: string; detail?: string; editors?: string }) {
   return (
     <Group gap='sm' wrap='nowrap' style={{ flex: 1, minWidth: 0 }}>
       {avatar}
       <Stack gap={0} style={{ minWidth: 0 }}>
         <Text size='sm' truncate>{name}</Text>
         {detail && <Text size='xs' c='dimmed' truncate>{detail}</Text>}
+        {editors && (
+          <Group gap={4} wrap='nowrap' align='flex-start' style={{ minWidth: 0 }}>
+            <IconPencil size={12} color='var(--mantine-color-orange-6)' style={{ flex: 'none', marginTop: 3 }} />
+            <Text size='xs' c='orange.6' style={{ overflowWrap: 'anywhere' }}>{editors}</Text>
+          </Group>
+        )}
       </Stack>
     </Group>
   );
@@ -51,8 +59,8 @@ export function OwnerIdentity({ name, username, path, you }: { name: string; use
   return <Identity avatar={<PersonAvatar path={path} name={name} />} name={you ? `${name} (you)` : name} detail={username !== name ? username : undefined} />;
 }
 
-/** The members of a group, listed for an administrator who rests the pointer on its row. */
-function GroupMembers({ grant }: { grant: ShareGrant }) {
+/** The members of a group, its admins marked, listed for an administrator who rests the pointer on its row. */
+function GroupMembers({ grant, editors }: { grant: ShareGrant; editors?: string }) {
   const [members, setMembers] = useState<GroupMemberPage | null | undefined>(undefined);
 
   const load = async () => {
@@ -70,7 +78,7 @@ function GroupMembers({ grant }: { grant: ShareGrant }) {
     <HoverCard openDelay={250} closeDelay={150} position='top-start' withArrow shadow='md' width={280} onOpen={load}>
       <HoverCard.Target>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <Identity avatar={<GroupAvatar role={grant.role} size={AVATAR} />} name={label.name} detail={label.detail} />
+          <Identity avatar={<GroupAvatar role={grant.role} size={AVATAR} />} name={label.name} detail={label.detail} editors={editors} />
         </div>
       </HoverCard.Target>
       <HoverCard.Dropdown p='sm'>
@@ -88,7 +96,8 @@ function GroupMembers({ grant }: { grant: ShareGrant }) {
                 {members.members.map((member) => (
                   <Group key={member.uid ?? member.username} gap='xs' wrap='nowrap'>
                     <PersonAvatar path={member.personPath} name={member.title ?? member.username} size={MEMBER_AVATAR} />
-                    <Text size='sm' truncate>{member.title ?? member.username}</Text>
+                    <Text size='sm' truncate style={{ flex: 1 }}>{member.title ?? member.username}</Text>
+                    {member.membership === 'admin' && <Badge size='xs' variant='light' color='gray' tt='none' style={{ flex: 'none' }}>Admin</Badge>}
                   </Group>
                 ))}
               </Stack>
@@ -102,12 +111,14 @@ function GroupMembers({ grant }: { grant: ShareGrant }) {
 }
 
 /**
- * A grant's row identity. A group lists its members when the pointer rests on it, for an
- * administrator: whom it reaches is group membership, which only they may read.
+ * A grant's row identity, and under a group's the admins who edit through it (`adminsWhoEdit`). A
+ * group lists its members when the pointer rests on it, for an administrator: whom it reaches is
+ * group membership, which only they may read.
  */
-export function GrantIdentity({ grant, showMembers }: { grant: ShareGrant; showMembers: boolean }) {
-  if (grant.kind === 'group' && showMembers && grant.role !== 'everyone') return <GroupMembers grant={grant} />;
+export function GrantIdentity({ grant, showMembers, admins }: { grant: ShareGrant; showMembers: boolean; admins?: ReturnType<typeof adminsWhoEdit> }) {
+  const editors = admins ? adminsEditText(admins) : undefined;
+  if (grant.kind === 'group' && showMembers && grant.role !== 'everyone') return <GroupMembers grant={grant} editors={editors} />;
   const label = grantLabel(grant);
   const avatar = grant.kind === 'group' ? <GroupAvatar role={grant.role} size={AVATAR} /> : <PersonAvatar path={grant.personPath ?? grant.path} name={label.name} />;
-  return <Identity avatar={avatar} name={label.name} detail={label.detail} />;
+  return <Identity avatar={avatar} name={label.name} detail={label.detail} editors={editors} />;
 }

@@ -5,6 +5,7 @@ import { createLogger } from '../logger/mod.ts';
 import type { ManagerIf } from '../types.ts';
 import type { EventSubscription } from '../../vfs/types.ts';
 import { watchElevations } from './elevations.ts';
+import { watchPrivateGroups } from './private-groups.ts';
 import { Shell, ShellConfig } from './shell.ts';
 
 const logger = createLogger('shell-manager');
@@ -27,17 +28,20 @@ type ShellOutput = (text: string, error: boolean) => void;
 
 export class ShellManager implements ShellManagerIf {
   private shells = new Map<string, Shell>();
-  private elevationWatch: EventSubscription[] = [];
+  private accessWatch: EventSubscription[] = [];
 
   constructor(private config: ShellManagerConfig) {}
 
   async init(): Promise<void> {
-    this.elevationWatch = await watchElevations(this.config.vfs, this.config.cem);
+    this.accessWatch = [
+      ...await watchElevations(this.config.vfs, this.config.cem),
+      ...await watchPrivateGroups(this.config.vfs, this.config.cem),
+    ];
   }
 
   async dispose(): Promise<void> {
-    await Promise.all(this.elevationWatch.map((subscription) => subscription.unsubscribe()));
-    this.elevationWatch = [];
+    await Promise.all(this.accessWatch.map((subscription) => subscription.unsubscribe()));
+    this.accessWatch = [];
     await Promise.all([...this.shells.values()].map((s) => s.close().catch(() => {})));
     this.shells.clear();
   }

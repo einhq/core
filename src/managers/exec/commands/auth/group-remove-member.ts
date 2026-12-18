@@ -1,11 +1,13 @@
+import { join } from '@std/path';
 import type { MembershipChanged } from '../../../../lib/api/users.ts';
-import { GUEST_UID } from '../../../../lib/access/mod.ts';
+import { ADMIN_ACCESS, GUEST_UID } from '../../../../lib/access/mod.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
-import { GroupAttrs } from '../../../../vfs/types/group.ts';
+import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { groupManager, lastAdminRefusal, membershipWriter, membersPath, unlinkAdmin } from './group-admins.ts';
 
 export const groupRemoveMember = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {});
@@ -26,15 +28,29 @@ export const groupRemoveMember = async (cmd: Command): CmdReturn => {
   const userPath = `${cmd.env.USERS_PATH}/${username}`;
 
   try {
-    const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);
-    if (!group) {
+    // Read as the administrator: a group's admin may remove someone whose account it cannot read.
+    const group = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, groupPath).catch(() => undefined);
+    if (!group || !isGroupNode(group)) {
       await cmd.writeError(`group remove-member: group '${groupname}' not found\n`);
       return 1;
     }
 
-    const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);
+    const manager = await groupManager(cmd.sys.vfs, cmd.access, groupname, groupPath, group.attrs.gid);
+    if ('refused' in manager) {
+      await cmd.writeError(`group remove-member: ${manager.refused}\n`);
+      return 1;
+    }
+    const writer = membershipWriter(cmd.access);
+
+    const user = await cmd.sys.vfs.get<UserAttrs>(writer, userPath).catch(() => undefined);
     if (!user) {
       await cmd.writeError(`group remove-member: user '${username}' not found\n`);
+      return 1;
+    }
+
+    const lastAdmin = await lastAdminRefusal(cmd.sys.vfs, manager, groupname, groupPath, username);
+    if (lastAdmin) {
+      await cmd.writeError(`group remove-member: ${lastAdmin}\n`);
       return 1;
     }
 
@@ -46,14 +62,15 @@ export const groupRemoveMember = async (cmd: Command): CmdReturn => {
         await cmd.writeError(`group remove-member: '${groupname}' is the primary group of '${username}'\n`);
         return 1;
       }
-      await cmd.sys.vfs.update<UserAttrs>(cmd.access, userPath, { attrs: { everyone: false } });
+      await cmd.sys.vfs.update<UserAttrs>(writer, userPath, { attrs: { everyone: false } });
       takenOut = true;
     }
 
-    const membershipLinkPath = `${groupPath}/users/${username}`;
+    // A member no more is an admin no more.
+    await unlinkAdmin(cmd.sys.vfs, writer, groupPath, username);
 
     try {
-      await cmd.sys.vfs.unlink(cmd.access, membershipLinkPath, `${groupPath}/users`, { readlink: true });
+      await cmd.sys.vfs.unlink(writer, join(membersPath(groupPath), username), membersPath(groupPath), { readlink: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (!message.includes('not found')) throw error;
@@ -79,9 +96,9 @@ export const groupRemoveMember = async (cmd: Command): CmdReturn => {
 
 groupRemoveMember.spec = {
   name: 'group-remove-member',
-  admin: true,
   effect: 'write' as const,
-  description: 'Remove a user from a group; from users (everyone), take the account out of what is shared with every account',
+  description:
+    "Remove a user from a group, and its admin role there; from users (everyone), take the account out of what is shared with every account. The administrator's, and a group's admins' where its membership is not the administrator's alone, who never remove its last admin",
   args: [
     {
       name: 'group',

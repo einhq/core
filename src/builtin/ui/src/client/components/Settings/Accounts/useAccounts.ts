@@ -23,6 +23,9 @@ const NO_SESSIONS: SessionEntry[] = [];
 /** Who is signed in now. The lists stand without it, so a failure is nobody. */
 const loadSessions = async (): Promise<SessionEntry[]> => (await execCommand<SessionEntry[]>('who').catch(() => null)) ?? [];
 
+/** Nobody, for a reader the lists show no sessions to. */
+const noSessions = (): Promise<SessionEntry[]> => Promise.resolve(NO_SESSIONS);
+
 /** An account's own node is `<USERS_PATH>/<username>`; a password set or removed is a child of it. */
 const USER_EVENTS: NodeEventFilter = { pathPrefix: USERS_PATH, recursive: false, nodeTypes: ['user'] };
 /** A group's node, and under it a link per member. */
@@ -50,13 +53,14 @@ export type Accounts = {
 };
 
 /**
- * Every account and group, and who is signed in, for the administrator's Users and Groups tabs.
+ * Every account and group, and who is signed in unless `sessions` is false, for the administrator's
+ * Users and Groups tabs, and a group's admin's Groups tab.
  * The accounts and groups load again on any change to them, a terminal's included, and when the
  * window regains focus. Who is signed in has no node events to follow, since a shell opens and
  * closes without one: it is asked again on focus, every 30 seconds while the window is in view,
  * and after every `run`.
  */
-export function useAccounts(): Accounts {
+export function useAccounts({ sessions = true }: { sessions?: boolean } = {}): Accounts {
   // Loads of the lists started so far, the newest one settled, and the `run`s waiting for one that
   // started after their command.
   const started = useRef(0);
@@ -74,7 +78,7 @@ export function useAccounts(): Accounts {
   }, []);
 
   const lists = useEventDrivenData(load);
-  const presence = useEventDrivenData(loadSessions);
+  const presence = useEventDrivenData(sessions ? loadSessions : noSessions);
   useNodeEvents(USER_EVENTS, lists.bump);
   useNodeEvents(GROUP_EVENTS, lists.bump);
 

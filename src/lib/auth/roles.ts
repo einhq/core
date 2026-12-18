@@ -33,3 +33,7 @@ export const groupRole = (groupname: string, gid: GroupId | undefined): GroupRol
   if (groupname === SUDO_GROUPNAME) return 'sudo';
   return undefined;
 };
+
+/** Whether a group opens a feature rather than names an audience: `ssh`, `sudo`, or one a module is kept to (`featured`). */
+export const isFeatureGroup = (groupname: string, role: GroupRole | undefined, featured: ReadonlySet<string>): boolean =>
+  role === 'ssh' || role === 'sudo' || featured.has(groupname);

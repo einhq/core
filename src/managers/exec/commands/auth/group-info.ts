@@ -1,6 +1,8 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { memberNames } from '../../../../lib/auth/member-gids.ts';
-import { GroupAttrs } from '../../../../vfs/types/group.ts';
+import type { GroupInfo } from '../../../../lib/api/mod.ts';
+import { groupMembership } from '../../../../lib/auth/member-gids.ts';
+import { GroupAttrs, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { groupManager } from './group-admins.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
@@ -22,22 +24,24 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
       return 1;
     }
 
-    const membershipPath = `${groupPath}/users`;
-    let memberCount = 0;
-    try {
-      memberCount = memberNames(membershipPath, await cmd.sys.vfs.children(cmd.access, membershipPath)).length;
-    } catch {
-      // The group may have no users directory.
-    }
+    // As far as the caller may list them; a group without a users directory has nobody.
+    const { members, admins } = await groupMembership(cmd.sys.vfs, cmd.access, groupPath);
+    const memberCount = members.length;
+    const mayManage = !('refused' in await groupManager(cmd.sys.vfs, cmd.access, groupname, groupPath, group.attrs.gid));
 
     if (cmd.json) {
-      await cmd.writeJSON({
-        groupname,
-        gid: group.attrs.gid,
-        title: group.attrs.title,
-        description: group.attrs.description,
-        memberCount,
-      });
+      await cmd.writeJSON(
+        {
+          groupname,
+          gid: group.attrs.gid,
+          title: group.attrs.title,
+          description: group.attrs.description,
+          memberCount,
+          admins: [...admins].sort(),
+          mayManage,
+          ...(isPrivateGroup(group) ? { private: true as const } : {}),
+        } satisfies GroupInfo,
+      );
     } else {
       await cmd.write(`Group: ${group.attrs.title || groupname}\n`);
       await cmd.write(`GID: ${group.attrs.gid}\n`);
@@ -47,6 +51,8 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
       }
 
       await cmd.write(`Members: ${memberCount}\n`);
+      if (isPrivateGroup(group)) await cmd.write('Private: off at sign-in until a member turns it on (group-use)\n');
+      if (admins.length > 0) await cmd.write(`Admins: ${[...admins].sort().join(', ')}\n`);
     }
 
     return 0;
@@ -60,7 +66,7 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
 groupInfo.spec = {
   name: 'group-info',
   effect: 'read' as const,
-  description: 'Display group information',
+  description: 'Display group information: how many members it has, its admins, and whether you may change who is in it',
   args: [
     {
       name: 'groupname',

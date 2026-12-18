@@ -6,6 +6,7 @@ import { notify } from '../../signals/notify.ts';
 import { closeShowOn, loadShowOnDevices, showOn, showOnDevices, type ShowOnTarget, showOnTarget, stopShowing } from '../../signals/show-on.ts';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
 import { Dialog } from '../Surface/Dialog.tsx';
+import { ShowAsSelect } from './ShowAsSelect.tsx';
 
 /** Why a device refused, without the device's name (and control) core puts first, since the label is said already. */
 const failed = (device: DeviceSummary, error: unknown): string => {
@@ -76,7 +77,8 @@ function DeviceRow({ device, target, onShown }: { device: DeviceSummary; target:
 
 /**
  * The one "Show on" dialog, mounted at the app root: the screens and speakers the user may write
- * to, each given what was open when it was asked for (`openShowOn`), or stopped. A screen near the
+ * to, each given what was open when it was asked for (`openShowOn`), or stopped, as the user or as
+ * one of their groups sees it ("Show as"). A screen near the
  * browser has a button of its own (`useShowNearby`).
  */
 export function ShowOnHost() {
@@ -95,6 +97,7 @@ export function ShowOnHost() {
   return (
     <Dialog opened={target !== null} onClose={closeShowOn} title={`Show “${shown.title}” on`} icon='device-tv' size='sm' floating>
       <Stack gap='xs'>
+        {devices.length > 0 && <ShowAsSelect />}
         {devices.length === 0 && <Text c='dimmed'>No screen or speaker you may show on.</Text>}
         {devices.map((device) => <DeviceRow key={device.name} device={device} target={shown} onShown={closeShowOn} />)}
       </Stack>

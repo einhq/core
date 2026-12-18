@@ -18,6 +18,10 @@
  * A refused key is answered 403 and logged with the client's address, the same for a device that
  * has none and one that does not exist.
  *
+ * A session's write to a control may add `as=<group>`, one of its account's groups: the control is
+ * written as the account, and its driver is handed the account showing things as that group sees
+ * them (`show-as`), so a screen given a slideshow or a picture so shows only what the group may see.
+ *
  * Whether the write may be made is settled before the body is read, and a body is read only up to
  * its limit, 4 MB (64 MB for a track's fixes); a larger one is answered 413.
  */
@@ -25,6 +29,8 @@
 import { basename } from '@std/path';
 import { ADMIN_ACCESS } from '../../../lib/access/constants.ts';
 import type { Access } from '../../../lib/access/types.ts';
+import { withoutShowAs } from '../../../lib/access/verify-access.ts';
+import { ShowAsError, showAsGroupNamed } from '../../../lib/auth/show-as.ts';
 import { accessOfUid } from '../../../lib/auth/member-gids.ts';
 import { DEV_PATH } from '../../../lib/paths.ts';
 import { appAccess, appTokenDevice, DeviceError, findAppToken, isDeviceKey, touchAppToken } from '../../../managers/devices/mod.ts';
@@ -115,19 +121,33 @@ export async function handleDevWrite(config: HttpServerConfig, req: Request, url
     responseHeaders = session.responseHeaders;
   }
 
+  const shownAs = url.searchParams.get('as');
+  if (shownAs !== null) {
+    if (key || !target.endpoint) return new Response('as= is for a signed-in write to a control', { status: 400, headers: responseHeaders });
+    try {
+      access = await showAsGroupNamed(config.vfs, access, shownAs);
+    } catch (error) {
+      if (error instanceof ShowAsError) return new Response(error.message, { status: 400, headers: responseHeaders });
+      throw error;
+    }
+  }
+  const own = withoutShowAs(access);
+
   const query = new URLSearchParams(url.searchParams);
   query.delete('key');
+  query.delete('as');
   const contentType = req.headers.get('content-type') ?? '';
   const by = key ? `device:${target.device}` : undefined;
 
   try {
-    const node = await config.vfs.get(access, target.path);
+    const node = await config.vfs.get(own, target.path);
     if (!target.endpoint && node.type !== NODE_TYPE_DEVICE) return undefined;
     if (target.endpoint && node.type !== NODE_TYPE_CONTROL && node.type !== NODE_TYPE_LOG && node.type !== 'track') {
       return new Response(`${basename(target.path)} is a ${node.type}, not an endpoint`, { status: 400, headers: responseHeaders });
     }
     // Refused before the body is read, so a write nobody may make costs nothing to send.
-    assertAccess(access, node, 'w');
+    if (shownAs !== null && node.type !== NODE_TYPE_CONTROL) return new Response('as= is for a signed-in write to a control', { status: 400, headers: responseHeaders });
+    assertAccess(own, node, 'w');
     const bytes = reading ? new Uint8Array(0) : await readBody(req, node.type === 'track' ? TRACK_BODY_LIMIT : BODY_LIMIT);
 
     if (!target.endpoint) {

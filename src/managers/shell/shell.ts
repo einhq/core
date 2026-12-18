@@ -29,7 +29,7 @@ import {
 } from '@ein/bash-executor';
 import { Semaphore } from '../../lib/async/semaphore.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { BASHRC_GROUPS_PATH, ETC_PATH, homePath, LOGS_PATH, MOD_PATH, TEMP_PATH, USERS_PATH } from '../../lib/paths.ts';
+import { BASHRC_GROUPS_PATH, ETC_PATH, GROUPS_PATH, homePath, LOGS_PATH, MOD_PATH, TEMP_PATH, USERS_PATH } from '../../lib/paths.ts';
 import { groupEntriesFor } from '../../lib/auth/member-gids.ts';
 import { mayUseModule } from '../../modules/audience.ts';
 import { assert } from '@std/assert';
@@ -77,7 +77,8 @@ import { createLogger } from '../logger/mod.ts';
 import { StepTimer } from '../../lib/metrics/mod.ts';
 import type { BufferManagerIf } from '../buffer/mod.ts';
 import { ResourceHandleIf, ResourceMode } from '../../registries/types.ts';
-import { isMemberOf, userAccess } from '../../lib/auth/member-gids.ts';
+import { groupMembership, isMemberOf, userAccess } from '../../lib/auth/member-gids.ts';
+import { endPrivateGroupSockets, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
 import { AUTHENTICATION_FAILED, checkAccountPassword, passwordSignIn, SignInFailedError } from '../../lib/auth/account-password.ts';
 import { assertAccess, Node, NodeNotFoundError, NodePath, NodeVFS, recordAccess } from '../../vfs/mod.ts';
 import { NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
@@ -87,6 +88,7 @@ import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { FileAttrs, NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 import { isSessionNode, renewSessionSecret, SessionAttrs } from '../../vfs/types/session.ts';
 import { NODE_TYPE_TTY, TtyAttrs } from '../../vfs/types/tty.ts';
+import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../vfs/types/group.ts';
 import { isUserNode, loginRefusal, UserAttrs } from '../../vfs/types/user.ts';
 import { lookupCommandPath } from './command-lookup.ts';
 import { InputMonitor, TerminalMode } from './input-monitor.ts';
@@ -377,6 +379,26 @@ export async function unelevateShellsOf(uid: number): Promise<number> {
       reached++;
     } catch (error) {
       logger.warn('taking back an elevation failed', { tty: shell.name, error: (error as Error).message });
+    }
+  }
+  return reached;
+}
+
+/**
+ * Give every shell of this process whose access `revise` answers a new one that access, as the
+ * private groups' watcher does when a group changes (`watchPrivateGroups`). A shell keeps the access
+ * it has, so the session nodes alone would not reach it. Returns how many shells it reached.
+ */
+export async function reviseShellAccess(revise: (access: Access) => Access | undefined): Promise<number> {
+  let reached = 0;
+  for (const shell of liveShells) {
+    const next = revise(shell.getAccess());
+    if (!next) continue;
+    try {
+      await shell.markAccess(() => next);
+      reached++;
+    } catch (error) {
+      logger.warn("revising a shell's access failed", { tty: shell.name, error: (error as Error).message });
     }
   }
   return reached;
@@ -1405,11 +1427,24 @@ export class Shell implements TtyIf {
 
   /**
    * Set or clear `elevated` on this shell's access and, with `session`, on its session's and every
-   * other shell of the session acting as the same account. The session must be signed in as that
-   * account: elevating it is no way to sign it in. With `session` the session gets a new secret, whose
-   * handover token it returns.
+   * other shell of the session acting as the same account. With `session` the session gets a new
+   * secret, whose handover token it returns.
    */
   private async setElevated(on: boolean, session?: boolean): Promise<string | undefined> {
+    const change = (access: Access): Access => {
+      const { elevated: _, ...rest } = access;
+      return on ? { ...rest, elevated: true } : rest;
+    };
+    return await this.changeSignIn(change, session);
+  }
+
+  /**
+   * Change this shell's access with `change` and, with `session`, its session's and every other
+   * shell of the session acting as the same account. The session must be signed in as that
+   * account: changing it is no way to sign it in. With `session` the session gets a new secret,
+   * whose handover token it returns.
+   */
+  private async changeSignIn(change: (access: Access) => Access, session?: boolean): Promise<string | undefined> {
     const { uid } = this.access!;
     const shells = new Set<Shell>([this]);
     let handover: string | undefined;
@@ -1418,17 +1453,16 @@ export class Shell implements TtyIf {
       if (!isSessionNode(sessionNode) || sessionNode.attrs.access?.uid !== uid) {
         throw new Error('the session is not signed in as this account');
       }
-      const { elevated: _, ...access } = sessionNode.attrs.access;
       const renewed = renewSessionSecret();
       handover = renewed.handover!.token;
       await this.config.vfs.update<SessionAttrs>(ADMIN_ACCESS, this.config.sessionPath, {
-        attrs: { ...renewed, lastActivity: Date.now(), access: on ? { ...access, elevated: true } : access },
+        attrs: { ...renewed, lastActivity: Date.now(), access: change(storedAccess(sessionNode.attrs.access)) },
       });
       for (const shell of liveShells) {
         if (shell.config.sessionPath === this.config.sessionPath && shell.access?.uid === uid) shells.add(shell);
       }
     }
-    for (const shell of shells) await shell.markElevated(on);
+    for (const shell of shells) await shell.markAccess(change);
     return handover;
   }
 
@@ -1437,10 +1471,75 @@ export class Shell implements TtyIf {
    * again: an administrator's takes in the `admin` group's.
    */
   async markElevated(on: boolean): Promise<void> {
-    const { elevated: _, ...access } = this.access!;
-    this.access = on ? { ...access, elevated: true } : access;
+    await this.markAccess((access) => {
+      const { elevated: _, ...rest } = access;
+      return on ? { ...rest, elevated: true } : rest;
+    });
+  }
+
+  /**
+   * Change this shell's access alone with `change`. Its next command reads the shell setup again,
+   * which follows the access's groups.
+   */
+  async markAccess(change: (access: Access) => Access): Promise<void> {
+    this.access = change(this.access!);
     this.settingsSeen = undefined;
     await this.persist();
+  }
+
+  /** The private group `groupname` (`GroupAttrs.private`) as the administrator reads it, or why there is none. */
+  private async privateGroup(groupname: string): Promise<Node<GroupAttrs>> {
+    const group = await this.config.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(GROUPS_PATH, groupname)).catch(() => undefined);
+    if (!group || !isGroupNode(group)) throw new Error(`no group '${groupname}'`);
+    if (!isPrivateGroup(group)) throw new Error(`'${groupname}' is not a private group: it is on whenever its members sign in`);
+    return group;
+  }
+
+  /**
+   * Turn the private group `groupname` on in this shell's sign-in (`group-use`), and with `session`
+   * in its session's and every shell of it, until it is turned off, the sign-in ends or the account
+   * leaves the group. The account must be allowed to sign in and be a member now, and `password`
+   * must be its own, tried no faster than `signInThrottle` lets a sign-in be. The account's admin
+   * role in the group comes with it. With `session` it returns the handover token, as `login` does.
+   */
+  async privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined> {
+    const access = this.access!;
+    if (isVisitor(access)) throw new Error('sign in first');
+    const groupPath = join(GROUPS_PATH, groupname);
+    let admin: boolean;
+    let gid: number;
+    try {
+      const group = await this.privateGroup(groupname);
+      gid = group.attrs.gid;
+      const account = await this.accountOf(access.uid);
+      if (!account) throw new Error(AUTHENTICATION_FAILED);
+      const refusal = loginRefusal(account.node.attrs);
+      if (refusal) throw new Error(refusal);
+      const membership = await groupMembership(this.config.vfs, ADMIN_ACCESS, groupPath);
+      if (!membership.members.includes(account.name)) throw new Error(`${account.name} is not in the group '${groupname}'`);
+      admin = membership.admins.includes(account.name);
+      if (!await checkAccountPassword(this.config.vfs, join(USERS_PATH, account.name), password, { from: this.from })) throw new Error(AUTHENTICATION_FAILED);
+    } catch (error) {
+      await this.recordAccess({ event: 'group-on-failed', path: groupPath, reason: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    const handover = await this.changeSignIn((each) => withPrivateGroupOn(each, gid, admin), session);
+    await this.recordAccess({ event: 'group-on', path: groupPath });
+    logger.info('private group turned on', { tty: this.name, uid: access.uid, gid, session: session === true });
+    return handover;
+  }
+
+  /**
+   * Turn the private group `groupname` off in this shell's sign-in, and with `session` in its
+   * session's and every shell of it, closing the node sockets it opened for the session. No
+   * password: anyone at the sign-in may hide what it shows.
+   */
+  async privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined> {
+    if (isVisitor(this.access!)) throw new Error('sign in first');
+    const { attrs: { gid } } = await this.privateGroup(groupname);
+    const handover = await this.changeSignIn((access) => withPrivateGroupOff(access, gid), session);
+    if (session) endPrivateGroupSockets(this.config.sessionPath, gid);
+    return handover;
   }
 
   /**
@@ -2734,13 +2833,17 @@ export class Shell implements TtyIf {
       const access = this.accessIn(ctx);
       if (abspath !== NULL_DEVICE) scriptRunOf(ctx).onWrite?.();
 
-      await this.config.vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(abspath), basename(abspath), {
-        attrs: {
-          name: basename(abspath),
-          size: 0,
-          mimetype: await getMimeFromExt(abspath, 'text/plain'),
-        },
-      });
+      // An access showing things as a group (`Access.showAs`) creates nothing: it only writes to a
+      // device or a control, which `open` lets it operate as its account.
+      if (access.showAs === undefined) {
+        await this.config.vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(abspath), basename(abspath), {
+          attrs: {
+            name: basename(abspath),
+            size: 0,
+            mimetype: await getMimeFromExt(abspath, 'text/plain'),
+          },
+        });
+      }
 
       const src = this.pipeToHandle(pipe);
       const dest = await this.config.vfs.open(access, abspath, {

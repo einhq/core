@@ -1,10 +1,10 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { memberNames } from '../../../../lib/auth/member-gids.ts';
+import { groupMembership } from '../../../../lib/auth/member-gids.ts';
 import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import type { GroupMember, GroupMemberPage } from '../../../../lib/api/mod.ts';
+import type { GroupMember, GroupMemberPage, MembershipRole } from '../../../../lib/api/mod.ts';
 
 export const groupMembers = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { string: ['limit'] });
@@ -30,8 +30,10 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
       return 1;
     }
 
-    const membershipPath = `${groupPath}/users`;
-    const members = memberNames(membershipPath, await cmd.sys.vfs.children(cmd.access, membershipPath));
+    // As the caller may list them: the group's members do, and the administrator.
+    await cmd.sys.vfs.children(cmd.access, `${groupPath}/users`);
+    const { members, admins } = await groupMembership(cmd.sys.vfs, cmd.access, groupPath);
+    const membership = (member: string): MembershipRole => admins.includes(member) ? 'admin' : 'member';
     const shown = limit === undefined ? members : members.slice(0, limit);
 
     if (cmd.json) {
@@ -49,11 +51,12 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
               uid: user.attrs.uid,
               title: user.attrs.name,
               ...(personPath ? { personPath } : {}),
+              membership: membership(member),
             });
           }
         } catch {
           // A membership link to a user that is gone.
-          result.push({ username: member });
+          result.push({ username: member, membership: membership(member) });
         }
       }
       await cmd.writeJSON(limit === undefined ? result : { members: result, total: members.length } satisfies GroupMemberPage);
@@ -63,12 +66,12 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
         try {
           const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);
           if (user) {
-            await cmd.write(`${member}\t${user.attrs.uid}\t${user.attrs.name || ''}\n`);
+            await cmd.write(`${member}\t${user.attrs.uid}\t${user.attrs.name || ''}\t${membership(member)}\n`);
           } else {
-            await cmd.write(`${member}\n`);
+            await cmd.write(`${member}\t\t\t${membership(member)}\n`);
           }
         } catch {
-          await cmd.write(`${member}\n`);
+          await cmd.write(`${member}\t\t\t${membership(member)}\n`);
         }
       }
     }
@@ -83,9 +86,8 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
 
 groupMembers.spec = {
   name: 'group-members',
-  admin: true,
   effect: 'read' as const,
-  description: 'List members of a group',
+  description: "List members of a group, each a member or an admin: the administrator's, and the group's members'",
   args: [
     {
       name: 'group',

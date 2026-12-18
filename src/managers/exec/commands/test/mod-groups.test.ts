@@ -8,7 +8,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import type { UiNav } from '@ui/nav';
-import type { ModuleEntry, ModuleGroups } from '../../../../lib/api/mod.ts';
+import type { GroupEntry, ModuleEntry, ModuleGroups } from '../../../../lib/api/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { BASHRC_GROUPS_PATH, groupHomePath, HOME_UI_NAV_D, MODULE_GROUPS_PATH, UI_NAV_D_PATH } from '../../../../lib/paths.ts';
 import { createTestContext, type ShellClient } from '../../../../testing/mod.ts';
@@ -73,6 +73,13 @@ Deno.test({ name: 'mod groups', sanitizeResources: false, sanitizeOps: false }, 
       assertStringIncludes((await read(`${BASHRC_GROUPS_PATH}/admin`)) ?? '', bin);
       assertEquals(await exists(`${UI_NAV_D_PATH}/${name}.json`), false);
       assert(await exists(`${groupHomePath(`sailors-${id}`)}/${HOME_UI_NAV_D}/${name}.json`));
+    });
+
+    await t.step('a group a module is kept to is a feature group in group-list', async () => {
+      await admin.exec(`mod-groups ${name} sailors-${id}`);
+      const groups = await admin.execJson<GroupEntry[]>('group-list');
+      assertEquals(groups.find((group) => group.groupname === `sailors-${id}`)?.feature, true);
+      assertEquals(groups.find((group) => group.groupname === `gardeners-${id}`)?.feature, undefined);
     });
 
     await t.step('a member has its commands, navigation and listing; someone else none of them, and its commands are refused', async () => {

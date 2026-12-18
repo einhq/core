@@ -67,6 +67,41 @@ export type GroupEntry = {
   members?: string[];
   /** `group-list`: whether it has a home at `/groups/<groupname>` (`group-home`) the caller can see. */
   home?: boolean;
+  /** `group-list --members`: the usernames among `members` who are its admins, sorted; absent with `members`. */
+  admins?: string[];
+  /**
+   * `group-list --members`: whether the caller may add and remove its members and name its admins,
+   * as `group-info` answers it.
+   */
+  mayManage?: boolean;
+  /** `user-groups`: the user's standing in it. */
+  membership?: MembershipRole;
+  /** A private group: off in every sign-in until a member turns it on (`group-use`). */
+  private?: true;
+  /** A feature group, not an audience: `ssh` or `sudo`, or one a module is kept to (`mod groups`). Nothing is shared with it. */
+  feature?: true;
+};
+
+/**
+ * A member's standing in a group: a `member`, or an `admin`, who also edits what the group may
+ * read (unless the administrator owns it) and, where the group's membership is not the
+ * administrator's alone, adds and removes its members and names its admins.
+ */
+export type MembershipRole = 'member' | 'admin';
+
+/** `group-info`: a group, how many belong to it, and its admins, as far as the caller may list them. */
+export type GroupInfo = {
+  groupname: string;
+  gid: GroupId;
+  title?: string;
+  description?: string;
+  memberCount: number;
+  /** The usernames of its admins, sorted. */
+  admins: string[];
+  /** Whether the caller may add and remove its members: an administrator, or one of its admins where they manage it. */
+  mayManage: boolean;
+  /** A private group: off in every sign-in until a member turns it on (`group-use`). */
+  private?: true;
 };
 
 /**
@@ -102,7 +137,7 @@ export type GroupHome = { groupname: string; gid: GroupId; path: string; home: b
 export type UserUpdated = { username: string; updated: { name?: string; email?: string; description?: string } };
 
 /** `group-update`: the attrs it wrote. */
-export type GroupUpdated = { groupname: string; updated: { title?: string; description?: string } };
+export type GroupUpdated = { groupname: string; updated: { title?: string; description?: string; private?: boolean } };
 
 /**
  * `user-rename`: the account under its new username, how many softlinks followed, and the settings
@@ -119,11 +154,17 @@ export type GroupRenamed = { from: string; groupname: string; gid: GroupId; reli
  */
 export type UserInactive = { username: string; inactive: boolean; homeRemoved?: boolean; homeMade?: boolean };
 
+/**
+ * `group-use`: a private group the caller is in, and whether it is on in the shell's sign-in. Without
+ * a group named it answers one for each private group the caller was in at sign-in.
+ */
+export type PrivateGroupUse = { groupname: string; gid: GroupId; title?: string; on: boolean };
+
 /** `user-elevate`: whether the sign-in is now an administrator's. */
 export type UserElevated = { elevated: boolean };
 
 /**
- * What a change to the session's sign-in (`--session` to `login`, `logout` and `user-elevate`) adds:
+ * What a change to the session's sign-in (`--session` to `login`, `logout`, `user-elevate` and `group-use`) adds:
  * the one-time token `POST /__session` exchanges for the cookie of the session's new secret.
  */
 export type SessionHandover = { handover?: string };
@@ -137,8 +178,11 @@ export type SignedOut = { ok: true } & SessionHandover;
 /** `user-set-primary-group`: the account's primary group before and after. */
 export type PrimaryGroupSet = { username: string; oldGid: GroupId; newGid: GroupId; primaryGroup: string };
 
-/** `group-add-member`, `group-remove-member`: the membership link made or removed. */
-export type MembershipChanged = { group: string; user: string; action: 'added' | 'removed' };
+/**
+ * `group-add-member`, `group-remove-member`, `group-set-role`: the membership made, removed or
+ * changed, and the user's standing in the group after it (absent once removed).
+ */
+export type MembershipChanged = { group: string; user: string; action: 'added' | 'removed' | 'changed'; membership?: MembershipRole };
 
 /**
  * Why a name cannot be a new user's or group's, or undefined when it can. `user-create` and
@@ -216,6 +260,7 @@ export type GroupMember = {
   title?: string;
   /** The person the account is, from its `person` link, as for `user-list`. */
   personPath?: string;
+  membership: MembershipRole;
 };
 
 /** `group-members --limit`: a first page of members, and how many there are. */
@@ -260,6 +305,13 @@ export type Whoami = {
   admin: boolean;
   /** The groups this session's access carries, by gid, as of its sign-in: what access to a node or a module is judged by. */
   gids: GroupId[];
+  /** The groups among `gids` the account is an admin of, as of its sign-in: it edits what they may read, unless the administrator owns it. */
+  adminGids: GroupId[];
+  /**
+   * The private groups the account was in at sign-in (`group-use`): off until turned on, and those
+   * turned on are in `gids` too.
+   */
+  privateGids: GroupId[];
   /** Whether the sign-in is an administrator's because its account elevated it (`user-elevate`). */
   elevated: boolean;
   /** Whether the account may elevate the sign-in (`user-elevate`), being in the `sudo` group; elevated or not. */

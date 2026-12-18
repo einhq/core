@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Group, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
+import { Alert, Box, Button, Checkbox, Group, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { IconAlertTriangle, IconUsersPlus } from '@tabler/icons-react';
 import { type FormEvent, useId, useState } from 'react';
 import { accountNameProblem, type GroupCreated, type GroupEntry, type MembershipChanged, type UserEntry } from '@ein/api';
@@ -26,6 +26,7 @@ export function NewGroupPanel({ users, groups, run, onCreated, onCancel }: NewGr
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [members, setMembers] = useState<string[]>([]);
+  const [privately, setPrivately] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Once the group is made, the lists hold its name; it is not taken by another.
@@ -60,7 +61,7 @@ export function NewGroupPanel({ users, groups, run, onCreated, onCancel }: NewGr
     const descriptionFlag = description.trim() ? ` --description=${shq(description.trim())}` : '';
     let created: GroupCreated;
     try {
-      created = await run<GroupCreated>(`group-create ${shq(name)}${titleFlag}${descriptionFlag}`);
+      created = await run<GroupCreated>(`group-create ${shq(name)}${titleFlag}${descriptionFlag}${privately ? ' --private' : ''}`);
       setMade(true);
     } catch (err) {
       setError(describeNodeError(err));
@@ -117,12 +118,19 @@ export function NewGroupPanel({ users, groups, run, onCreated, onCancel }: NewGr
             disabled={busy}
             onChange={(event) => setDescription(event.currentTarget.value)}
           />
+          <Checkbox
+            label='Off at sign-in'
+            description='A private group: each member turns it on with their password, and sees what is private in it only then.'
+            checked={privately}
+            disabled={busy}
+            onChange={(event) => setPrivately(event.currentTarget.checked)}
+          />
         </Stack>
 
         <Stack gap={6}>
           <Text size='sm' fw={500}>Members</Text>
           <Checklist items={items} onToggle={toggle} label='Members' what='people' disabled={busy} />
-          <Text size='xs' c='dimmed'>Optional. Anyone can be added later, here or on their own page.</Text>
+          <Text size='xs' c='dimmed'>Optional. Each sees everything shared with the group. Anyone can be added later, here or on their own page.</Text>
         </Stack>
 
         {error && <Alert color='red' icon={<IconAlertTriangle size={16} />} withCloseButton closeButtonLabel='Dismiss' onClose={() => setError(null)}>{error}</Alert>}

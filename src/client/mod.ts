@@ -128,7 +128,7 @@ export type { ToolParameterSchema, ToolSchema } from '../managers/exec/tool-sche
 /* Access and permissions */
 export type { Access, AccessLevel } from '../lib/access/types.ts';
 export { ADMIN_ACCESS } from '../lib/access/constants.ts';
-export { isAdmin, isVisitor, nodeOwnership, verifyAccess } from '../lib/access/verify-access.ts';
+export { isAdmin, isVisitor, nodeOwnership, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 /** The access an account signs in with, for work done on its behalf: `accessOfUser(vfs, access, username)`. */
 export { accessOfUser } from '../lib/auth/member-gids.ts';
 /** Who the deleted accounts were, by uid: names for what they made, after the accounts there are. */
@@ -141,6 +141,13 @@ export { applySharePreference, type SharePreference } from '../lib/access/share-
 /* Settings, read as policy rather than from this shell's environment snapshot */
 export { guestMayBrowse, readSettings, readSystemSettings, serviceKey, type SettingsContext } from '../lib/config/read-settings.ts';
 export type { GroupId, Mode, UserId } from '../lib/mode/mod.ts';
+/**
+ * Private media's mode, which gives its owner nothing and a group something: what is worked out for
+ * everyone, as a cover, a count or a span is, leaves such a node out (EIN-2042).
+ */
+export { isPrivateMediaMode } from '../lib/mode/level.ts';
+/** An access with every private group off (`group-use`): what a screen, a link or work done for everyone reads as. */
+export { privateGidsOn, withPrivateGroupsOff } from '../lib/auth/private-groups.ts';
 
 /* VFS — the surface behind `cmd.sys.vfs` */
 export type { ModuleVFS as NodeVFS } from '../vfs/node-vfs.ts';

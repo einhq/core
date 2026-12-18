@@ -3,6 +3,7 @@ import type { ShareDraft, ShareSaveOptions } from '../lib/share.ts';
 import { buildFollowAllCommand, buildReferenceCommand, buildShareCommand } from '../lib/share.ts';
 import { shq } from '../lib/shquote.ts';
 import { execCommand } from '../signals/shell-client.ts';
+import { findShareHolder } from '../signals/private-media.ts';
 import type { ShareInfo, ShareLinkCreated, ShareSetResult } from '@ein/api';
 export type { EffectiveEntry, ShareInfo, ShareSetResult } from '@ein/api';
 
@@ -125,15 +126,8 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
   return { info, revision, loading, error, save, createLink, setLinkExpiry, removeLink, shareLikeThis, shareAllLikeThis, shareLike };
 }
 
-const parentOf = (path: string): string | undefined => {
-  const cut = path.lastIndexOf('/');
-  return cut > 0 ? path.slice(0, cut) : undefined;
-};
-
 /**
- * What a node that keeps its own sharing keeps it apart from: the node holding it, whose changes
- * no longer reach it. A plain folder directly inside a typed node — an album's `files` — is that
- * node's content, so a file in it is held by the album rather than by the folder. Null while
+ * What a node that keeps its own sharing keeps it apart from (`findShareHolder`). Null while
  * `enabled` is false or the read has not answered.
  */
 export function useShareHolder(path: string, enabled: boolean): ShareInfo | null {
@@ -141,19 +135,10 @@ export function useShareHolder(path: string, enabled: boolean): ShareInfo | null
 
   useEffect(() => {
     setHolder(null);
-    const parent = parentOf(path);
-    if (!enabled || !parent) return;
+    if (!enabled) return;
     let cancelled = false;
-    (async () => {
-      const above = await execCommand<ShareInfo>(`share-info ${shq(parent)}`);
-      const grandparent = parentOf(parent);
-      if (above.type === 'directory' && grandparent) {
-        const owner = await execCommand<ShareInfo>(`share-info ${shq(grandparent)}`);
-        if (owner.type !== 'directory') return owner;
-      }
-      return above;
-    })()
-      .then((found) => !cancelled && setHolder(found))
+    findShareHolder(path)
+      .then((found) => !cancelled && setHolder(found ?? null))
       .catch(() => {});
     return () => {
       cancelled = true;

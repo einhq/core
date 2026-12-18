@@ -69,17 +69,19 @@ Deno.test("the web manifest's share target posts its files where the worker take
   assertEquals(target.params.files.map((field: { name: string }) => field.name), [SHARE_FILES_FIELD]);
 });
 
-Deno.test("a picture or a document of a page's size is kept; a video, a sound, a download or a large file is not", () => {
-  assertEquals(keepsFile(200, 'image/webp', null, 40_000), true);
-  assertEquals(keepsFile(200, 'text/markdown; charset=utf-8', null, 2_000), true);
-  assertEquals(keepsFile(200, 'application/json', null, 2_000), true);
-  assertEquals(keepsFile(200, 'application/pdf', null, 900_000), true);
-  assertEquals(keepsFile(200, 'video/mp4', null, 90_000), false);
-  assertEquals(keepsFile(200, 'audio/mpeg', null, 90_000), false);
-  assertEquals(keepsFile(200, 'image/jpeg', 'attachment; filename="a.jpg"', 90_000), false);
-  assertEquals(keepsFile(200, 'image/jpeg', null, 5 * 1024 * 1024), false);
-  assertEquals(keepsFile(206, 'image/jpeg', null, 1_000), false);
-  assertEquals(keepsFile(200, null, null, 1_000), false);
+Deno.test("a picture or a document of a page's size is kept; a video, a sound, a download, a large file or one not to be stored is not", () => {
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'image/webp' }), 40_000), true);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'text/markdown; charset=utf-8' }), 2_000), true);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'application/json' }), 2_000), true);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'application/pdf' }), 900_000), true);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'video/mp4' }), 90_000), false);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'audio/mpeg' }), 90_000), false);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'image/jpeg', 'content-disposition': 'attachment; filename="a.jpg"' }), 90_000), false);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'image/jpeg' }), 5 * 1024 * 1024), false);
+  assertEquals(keepsFile(206, new Headers({ 'content-type': 'image/jpeg' }), 1_000), false);
+  assertEquals(keepsFile(200, new Headers(), 1_000), false);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'image/webp', 'cache-control': 'no-store' }), 40_000), false);
+  assertEquals(keepsFile(200, new Headers({ 'content-type': 'image/webp', 'cache-control': 'private, max-age=3600' }), 40_000), true);
 });
 
 Deno.test('past the budget the oldest go, as many as the newest need', () => {

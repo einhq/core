@@ -1,6 +1,13 @@
 /** A search someone ran on the Search page: its URL parameters, and how to name it. */
 export type RecentSearch = { params: string; label: string };
 
+/**
+ * Where browser storage keeps them: one reader's, emptied with what the page keeps offline when
+ * someone else reads, or the same account with a private group turned on or off (`forgetReader`),
+ * since a label may name what only that reader saw.
+ */
+export const RECENT_SEARCHES_KEY = 'ein.search.recent';
+
 /** How many recent searches the Search page keeps. */
 export const RECENT_SEARCHES = 8;
 

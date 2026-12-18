@@ -5,7 +5,17 @@ import type { ShareInfo, ShareSetResult } from '@ein/api';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { type LinkExpiry, useShare, useShareHolder } from '../../hooks/useShare.ts';
 import { countOf } from '../../lib/count-of.ts';
-import { buildShareCommand, defaultDraft, draftVisibility, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import {
+  buildShareCommand,
+  defaultDraft,
+  draftPrivateGroup,
+  draftVisibility,
+  isPrivateMedia,
+  lockedPrivateGrant,
+  openingDraft,
+  privateDraft,
+  type ShareDraft,
+} from '../../lib/share.ts';
 import { nounOf, patternOf, shareLinkOf } from '../../signals/module-ui.ts';
 import { noteSharingChanged, type ShareLinkOptions } from '../../signals/share.ts';
 import { isHatPattern } from '../EntityDetail/HatField.tsx';
@@ -14,7 +24,7 @@ import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 import { ExceptionsSection } from './ExceptionsSection.tsx';
 import { LinkSection } from './LinkSection.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
-import { VISIBILITY, VisibilityBadge } from './SharingChip.tsx';
+import { privateMediaExplain, VISIBILITY, VisibilityBadge } from './SharingChip.tsx';
 
 /** A titled part of the dialog. */
 export function ShareSection({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
@@ -153,6 +163,12 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
   const defaultOwner = draft.defaultOwner && info.default.uid !== info.owner.uid ? info.users.find((user) => user.uid === info.default.uid) : undefined;
   const changed = follow || buildShareCommand(path, draft) !== buildShareCommand(path, openingDraft(info));
   const visibility = draftVisibility(draft, info.links.length > 0, info.guestBrowsing);
+  // Private media, in a group off at sign-in, whose owner has no bits of it: a save keeps them so.
+  const privateIn = draftPrivateGroup(draft, info);
+  const privateName = privateIn && (privateIn.title ?? privateIn.groupname);
+  // A private folder or album hides what it holds, which keeps its own sharing: a save changes it alone.
+  const storedPrivate = isPrivateMedia({ mode: info.mode, gid: info.group.gid }, info.groups.filter((group) => group.private).map((group) => group.gid));
+  const noRecursive = storedPrivate && info.type !== 'file';
   const holderNoun = holder && nounOf(holder.type);
   const presets = [
     { label: 'Default', explain: defaultExplain(info), draft: defaultDraft(info) },
@@ -184,7 +200,7 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
   const save = async () => {
     setSaving(true);
     try {
-      await write(async () => saveReport(follow && holder ? await share.shareLike(holder.path) : await share.save(draft)));
+      await write(async () => saveReport(follow && holder ? await share.shareLike(holder.path) : await share.save(draft, { noRecursive })));
     } finally {
       setSaving(false);
     }
@@ -201,8 +217,10 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
       <Stack gap='lg'>
         {!editable && <Text size='sm' c='dimmed'>Only {ownerName} and people who can edit it can change who it is shared with.</Text>}
 
-        <ShareSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} />}>
-          <Text size='sm' c='dimmed'>{visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.</Text>
+        <ShareSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} privateIn={privateName} />}>
+          <Text size='sm' c='dimmed'>
+            {privateName ? privateMediaExplain(privateName) : visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.
+          </Text>
           {info.pinned && holder && !follow && <Text size='sm' c='dimmed'>It keeps its own sharing: changes to the {holderNoun} “{holder.title}” do not reach it.</Text>}
           {editable && (
             <Group gap='xs'>
@@ -249,7 +267,9 @@ export function SharePanel({ path, link, enabled, onClose, onInfo }: SharePanelP
               }}
             editable={editable}
             showMembers={access?.admin === true}
+            lockedKey={lockedPrivateGrant(draft, info.groups)}
           />
+          {editable && privateName && <Text size='xs' c='dimmed'>{privateName} keeps Can edit: its members, you among them, make it not private again through it.</Text>}
         </ShareSection>
 
         {(linkKind !== undefined || info.links.length > 0) && (

@@ -110,15 +110,12 @@ const labelList = async (cmd: Command, path?: string): Promise<number> => {
     return 0;
   }
 
-  // Every label in use: each child of /tags with its member count. A label whose last link went —
-  // removed, or dropped with the node it pointed at — keeps its directory but is no longer a label.
-  let entries: LabelEntry[] = [];
-  try {
-    const children = await cmd.sys.vfs.children(cmd.access, TAGS_PATH);
-    entries = children.filter((c) => c.childCount > 0).map((c) => ({ label: c.name, count: c.childCount }));
-  } catch {
-    // No /tags yet: no labels.
-  }
+  // Every label in use, by the nodes that carry it and the reader may read: a tag link is anyone's
+  // to read, whatever it points at, so counting the links would count private media too.
+  const buckets = await cmd.sys.vfs.aggregate(cmd.access, { where: [{ ref: 'labels', op: 'exists' }], group: [{ ref: 'labels', each: true }] });
+  const entries: LabelEntry[] = buckets.filter((bucket) => bucket.count > 0 && validLabel(bucket.key[0]))
+    .map((bucket) => ({ label: bucket.key[0], count: bucket.count }))
+    .sort((a, b) => a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
 
   if (cmd.json) {
     await cmd.writeJSON(entries);

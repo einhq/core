@@ -12,6 +12,8 @@ import { groupIsMember } from './auth/group-is-member.ts';
 import { groupList } from './auth/group-list.ts';
 import { groupMembers } from './auth/group-members.ts';
 import { groupRemoveMember } from './auth/group-remove-member.ts';
+import { groupSetRole } from './auth/group-set-role.ts';
+import { groupUse } from './auth/group-use.ts';
 import { groupRename } from './auth/group-rename.ts';
 import { groupResolve } from './auth/group-resolve.ts';
 import { groupUpdate } from './auth/group-update.ts';
@@ -34,6 +36,7 @@ import { userSetPrimaryGroup } from './auth/user-set-primary-group.ts';
 import { userUpdate } from './auth/user-update.ts';
 import { userWhoami } from './auth/user-whoami.ts';
 import { runas } from './auth/runas.ts';
+import { showAs } from './auth/show-as.ts';
 import { user } from './auth/user.ts';
 import { config } from './config/config.ts';
 import { configGet } from './config/config-get.ts';
@@ -243,6 +246,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   userUpdate,
   userWhoami,
   runas,
+  showAs,
 
   // Group management
   group,
@@ -256,6 +260,8 @@ export const COMMAND_NAMES: CmdFunction[] = [
   groupList,
   groupMembers,
   groupRemoveMember,
+  groupSetRole,
+  groupUse,
   groupRename,
   groupResolve,
   groupUpdate,

@@ -33,7 +33,22 @@ export type ShareInfo = {
    * Every group and active user, so the dialog can offer what is not listed yet; empty for a caller who may not change it.
    * A user's `personPath` is the person the account is, from its `person` link, whose picture stands for it.
    */
-  groups: { groupname: string; gid: GroupId; title?: string; members: number; role?: GroupRole }[];
+  groups: {
+    groupname: string;
+    gid: GroupId;
+    title?: string;
+    members: number;
+    role?: GroupRole;
+    /** A private group, whose members see what it grants only while they have it on (`group-use`). */
+    private?: true;
+    /** A feature group (`ssh`, `sudo`, one a module is kept to), which the dialog offers last. */
+    feature?: true;
+    /**
+     * Its admins, as far as the caller may list its members: they edit what the group may only
+     * view, unless the administrator owns it. Absent when it has none.
+     */
+    admins?: { username: string; title?: string }[];
+  }[];
   users: { username: string; uid: UserId; title?: string; path: string; personPath?: string; gids?: GroupId[]; admin?: boolean }[];
   /**
    * Whether visitors who have not signed in browse the archive (`CFG_GUEST_BROWSING`): then
@@ -73,6 +88,8 @@ export type ShareException = {
   name: string;
   /** Its own sharing, in the dialog's three states. */
   preset: SharePreset;
+  /** Private media (EIN-2040): the title, or the name, of the private group it is in, seen only while that group is on. */
+  privateIn?: string;
 };
 
 /** A share link, as `share-link` and `share-info` answer about it. */
@@ -163,10 +180,18 @@ export type EffectiveEntry = {
   username: string;
   title?: string;
   level: ShareLevel;
-  /** Which rule granted it, in the order `verifyAccess` checks them. */
-  via: 'admin' | 'owner' | 'group' | 'everyone' | 'direct';
+  /**
+   * Which rule granted it, in the order `verifyAccess` checks them; `group-admin` is an admin of
+   * `viaGroup` editing what that group may only read.
+   */
+  via: 'admin' | 'owner' | 'group' | 'everyone' | 'direct' | 'group-admin';
   /** The group whose membership carried it, when `via` names one. */
   viaGroup?: string;
+  /**
+   * The private group the person has this level through: they have it only while they have that
+   * group on (`group-use`), and less, or nothing, while it is off, as it is at sign-in.
+   */
+  whileOn?: string;
 };
 
 /** One editable row in the sharing dialog. */
@@ -189,8 +214,16 @@ export type ShareGrant = {
   source: 'primary' | 'acl';
   /** Groups only: how many people the grant reaches. */
   members?: number;
+  /**
+   * Groups only: how many of the group's admins edit the node through this grant, which lets the
+   * group view it; absent when none do, when the whole group edits, or when the administrator owns
+   * the node.
+   */
+  admins?: number;
   /** Groups only: which group made at boot it is — `everyone` is every signed-in person's. */
   role?: GroupRole;
+  /** Groups only: a private group, whose members see what it grants only while they have it on (`group-use`). */
+  private?: true;
 };
 
 /** What one `share-set` did, over every path it was given. */

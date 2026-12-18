@@ -99,7 +99,7 @@ Deno.test({
       assertEquals(created, { groupname: 'family', gid: created.gid, path: '/etc/groups/family' });
       assertEquals(
         await admin.execJson<MembershipChanged>('group-add-member family anna'),
-        { group: 'family', user: 'anna', action: 'added' },
+        { group: 'family', user: 'anna', action: 'added', membership: 'member' },
       );
       await cmd.shouldSucceed('group-add-member family bo');
     });

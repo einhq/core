@@ -1,5 +1,5 @@
 import { GUEST_GID } from '../access/constants.ts';
-import { MaskACL, MaskGroup, MaskOther } from './constants.ts';
+import { MaskACL, MaskGroup, MaskOther, MaskOwner } from './constants.ts';
 import type { Mode, ModeMask, Ownership } from './types.ts';
 import type { ShareLevel, SharePreset } from '../api/share.ts';
 export type { ShareLevel, SharePreset } from '../api/share.ts';
@@ -53,3 +53,10 @@ export const sharePreset = (ownership: Ownership): SharePreset => {
 
   return grantsGroup || grantsAcl ? 'shared' : 'private';
 };
+
+/**
+ * Whether a node's mode is private media's (EIN-2040): its owner has none of its bits and its group
+ * some, so only the group gives access. It is private media when that group is a private one, which
+ * the caller checks.
+ */
+export const isPrivateMediaMode = (mode: Mode): boolean => (mode & (MaskOwner.READ | MaskOwner.WRITE | MaskOwner.EXEC)) === 0 && levelFromMode(mode, MaskGroup) !== 'none';

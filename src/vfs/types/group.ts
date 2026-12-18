@@ -5,7 +5,16 @@ export type GroupAttrs = NodeAttrs & {
   gid: GroupId;
   title?: string;
   description?: string;
+  /**
+   * A private group: off in every sign-in until a member turns it on (`group-use`), with their
+   * password. What it holds at mode `0070`, its owner's private media, is seen only while it is on.
+   * The administrator sets it; never on a group made at boot or anyone's primary group (EIN-2040).
+   */
+  private?: boolean;
 };
+
+/** Whether the group node is a private group (`GroupAttrs.private`). */
+export const isPrivateGroup = (node: Node<GroupAttrs>): boolean => node.attrs.private === true;
 
 export const NODE_TYPE_GROUP: NodeType = 'group';
 

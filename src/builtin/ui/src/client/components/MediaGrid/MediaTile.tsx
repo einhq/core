@@ -1,6 +1,6 @@
 import { Box, Checkbox } from '@mantine/core';
 import { useLongPress } from '@mantine/hooks';
-import { IconFileText, IconHeartFilled, IconLock, IconMusic, IconPhoto, IconPlayerPlay, IconStack2 } from '@tabler/icons-react';
+import { IconEyeOff, IconFileText, IconHeartFilled, IconLock, IconMusic, IconPhoto, IconPlayerPlay, IconStack2 } from '@tabler/icons-react';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../../signals/album.ts';
 import { gridFallbackUrl, gridSrcSet, gridUrl } from '../../lib/derivatives.ts';
@@ -11,6 +11,7 @@ import { bust, bustSrcSet } from '../../lib/derivative-version.ts';
 import { hasPreview, observeForPreview, pointerCanHover, releasePreview, requestPreview } from '../../lib/video-preview.ts';
 import { endMediaDrag, type MediaDragPayload, startMediaDrag } from '../../lib/media-drag.ts';
 import { TilePreview } from './TilePreview.tsx';
+import { privateGroupName, privateMediaGroup } from '../../signals/private-media.ts';
 
 /**
  * How long the pointer must rest on a video tile before its clip is fetched.
@@ -119,6 +120,9 @@ export function MediaTile({
   const [exhausted, setExhausted] = useState(false);
   // A document's picture is its first page, and its original is no picture at all.
   const isDocument = media.type === 'document';
+  // Private media shows only while its group is on, and is marked so then.
+  const privateIn = privateMediaGroup(media.ownership);
+  const privateMark = privateIn ? `Private, in ${privateGroupName(privateIn)}` : undefined;
   // The last step of the fallback chain: the original, unless it is not to be fetched.
   const lastStep = originals && !isDocument ? 3 : 2;
   const isVideo = media.type === 'video';
@@ -272,7 +276,7 @@ export function MediaTile({
       // The filename on hover, and what the lock means. A grid is thousands of tiles, so
       // this is the native tooltip rather than a rendered one — no extra element per tile,
       // and it costs nothing until the pointer stops.
-      title={pinned ? `${media.name}\nKeeps its own sharing` : media.name}
+      title={privateMark ? `${media.name}\n${privateMark}` : pinned ? `${media.name}\nKeeps its own sharing` : media.name}
       aria-label={media.name}
       aria-pressed={selectable ? selected : undefined}
       onClick={handleClick}
@@ -451,14 +455,19 @@ export function MediaTile({
         </Box>
       )}
 
-      {(starred || pinned || hasOverlay) && (
+      {(starred || pinned || privateMark || hasOverlay) && (
         <Box className='mrx-tile-marks'>
           {starred && (
             <Box className='mrx-tile-star' aria-label='Favourite' title='Favourite'>
               <IconHeartFilled size={16} />
             </Box>
           )}
-          {pinned && (
+          {privateMark && (
+            <Box className='mrx-tile-lock' data-media-private aria-label={privateMark} title={privateMark}>
+              <IconEyeOff size={16} />
+            </Box>
+          )}
+          {pinned && !privateMark && (
             <Box className='mrx-tile-lock' data-media-pinned aria-label='Keeps its own sharing' title='Keeps its own sharing'>
               <IconLock size={16} />
             </Box>

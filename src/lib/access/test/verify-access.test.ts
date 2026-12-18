@@ -1,6 +1,6 @@
 import { assertEquals } from '@std/assert';
 import { GUEST_ACCESS, GUEST_GID, GUEST_UID, LINK_UID_BASE } from '../constants.ts';
-import { linkLive, storedAccess, verifyAccess } from '../verify-access.ts';
+import { linkLive, showAsParts, storedAccess, verifyAccess, withoutShowAs } from '../verify-access.ts';
 
 const own = { uid: GUEST_UID, gid: GUEST_GID, mode: 0o777 };
 
@@ -64,4 +64,38 @@ Deno.test('a stored access keeps the link an account is shown through, and a mal
   // Only a link's own uid is kept as the link's: an account's is not one.
   assertEquals(storedAccess({ uid: 1003, gid: 1003, gids: [1003], link: { id: 'k2', uid: 1004 } }).link, { id: 'k2' });
   assertEquals(storedAccess({ ...display(), elevated: true }).elevated, undefined);
+});
+
+Deno.test('an access showing things as a group reads only what the group alone and its account both may, and never writes', () => {
+  const anna = { uid: 5, gid: 5, gids: [5, 6, 7], adminGids: [6], elevated: true };
+  const family = { ...anna, showAs: 6 };
+  const node = (props: { uid?: number; gid?: number; mode: number; acl?: { uid?: number; gid?: number; mode: number }[] }) => ({ uid: 5, gid: 5, ...props });
+  assertEquals(verifyAccess(family, node({ gid: 6, mode: 0o750 }), 'r'), true);
+  assertEquals(verifyAccess(family, node({ gid: 6, mode: 0o770 }), 'w'), false);
+  // What only its account, another of its groups or every account is given is left out.
+  assertEquals(verifyAccess(family, node({ mode: 0o700 }), 'r'), false);
+  assertEquals(verifyAccess(family, node({ gid: 7, mode: 0o750 }), 'r'), false);
+  assertEquals(verifyAccess(family, node({ gid: 1002, mode: 0o750 }), 'r'), false);
+  assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o700, acl: [{ gid: 6, mode: 0o5 }] }), 'r'), true);
+  assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o700, acl: [{ uid: 5, mode: 0o5 }] }), 'r'), false);
+  assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o755 }), 'r'), true);
+  // Private media is its group's alone, and the family is not that group.
+  assertEquals(verifyAccess(family, node({ gid: 8, mode: 0o070 }), 'r'), false);
+  // Neither an administrator's account nor a call granted the administrator's reads more.
+  assertEquals(verifyAccess({ uid: 0, gid: 0, gids: [0, 6], showAs: 6, admin: true }, node({ uid: 9, gid: 9, mode: 0o700 }), 'r'), false);
+  assertEquals(showAsParts(family)?.group, { uid: -1, gid: 6, gids: [6] });
+  assertEquals(withoutShowAs(family), anna);
+});
+
+Deno.test('a stored access keeps the group it shows things as, and one that is no number reads as the guest', () => {
+  assertEquals(storedAccess({ uid: 5, gid: 5, gids: [5, 6], showAs: 6 }), { uid: 5, gid: 5, gids: [5, 6], showAs: 6 });
+  assertEquals(storedAccess({ uid: 5, gid: 5, gids: [5, 6], link: { id: 'page', route: '/' }, showAs: 6 }), {
+    uid: 5,
+    gid: 5,
+    gids: [5, 6],
+    link: { id: 'page', route: '/' },
+    showAs: 6,
+  });
+  assertEquals(storedAccess({ uid: 5, gid: 5, gids: [5, 6], showAs: 'family' }), GUEST_ACCESS);
+  assertEquals(storedAccess({ uid: GUEST_UID, gid: GUEST_GID, gids: [GUEST_GID], showAs: 6 }), GUEST_ACCESS);
 });

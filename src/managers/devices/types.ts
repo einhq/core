@@ -112,7 +112,9 @@ export interface ModuleDevices {
    * A ticket for a device on the network, which cannot sign in, to read the file or stream `path`
    * with as `access` would: `/file<path>?ticket=<ticket>` answers that path, and no other, to whoever
    * presents it. It runs out a few minutes after it was made unless it is renewed. Throws when
-   * `access` cannot read it.
+   * `access` cannot read it with every private group off (`group-use`): what a device shows is seen
+   * by whoever is in the room, so private media never goes to one. An access showing things as a
+   * group (`Access.showAs`) reads so with the ticket too.
    */
   fileTicket(access: Access, path: string): Promise<string>;
   /** Keep a file ticket from running out for a few minutes more; false when it already has. */
@@ -123,8 +125,10 @@ export interface ModuleDevices {
    * A path for a browser that cannot sign in, the media service's rendering a page for a screen:
    * opened once within a minute, `/__page/<ticket>` signs it in as `access`, read-only as a share
    * link's visitor reads, and sends it to `route` (a path of this server, `/dashboard-wall/Kitchen`).
-   * Never as the administrator, nor as a member of its group: whoever opens the path reads what
-   * `access` reads, so it goes only to the media service the system's settings name.
+   * Never as the administrator, nor as a member of its group, and with every private group of
+   * `access` off: whoever opens the path reads what it reads, so it goes only to the media service
+   * the system's settings name, and the screen shows no private media. An access showing things as
+   * a group (`Access.showAs`) signs the page in showing them so.
    */
   pageSignIn(access: Access, route: string): string;
   /**

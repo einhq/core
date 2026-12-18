@@ -4,7 +4,7 @@ import type { UserDeleted } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { recordFormerUser } from '../../../../lib/auth/former-users.ts';
 import { raiseLastIssuedId } from '../../../../lib/auth/issued-ids.ts';
-import { memberNames } from '../../../../lib/auth/member-gids.ts';
+import { ADMINS_DIR, memberNames, MEMBERS_DIR } from '../../../../lib/auth/member-gids.ts';
 import { userRole } from '../../../../lib/auth/roles.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { GroupAttrs } from '../../../../vfs/types/group.ts';
@@ -91,15 +91,17 @@ export const userDelete = async (cmd: Command): CmdReturn => {
     await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, userUid);
     const released = await cmd.sys.vfs.releaseOwner(cmd.access, { kind: 'uid', id: userUid, to: heir.uid });
 
-    // Out of every group first.
+    // Out of every group first, an admin of none.
     const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
 
     for (const groupEntry of groups) {
-      const membershipPath = `${cmd.env.GROUPS_PATH}/${groupEntry.name}/users/${username}`;
-      try {
-        await cmd.sys.vfs.unlink(cmd.access, membershipPath, dirname(membershipPath), { readlink: true });
-      } catch {
-        // Not a member of this group.
+      for (const dir of [ADMINS_DIR, MEMBERS_DIR]) {
+        const membershipPath = `${cmd.env.GROUPS_PATH}/${groupEntry.name}/${dir}/${username}`;
+        try {
+          await cmd.sys.vfs.unlink(cmd.access, membershipPath, dirname(membershipPath), { readlink: true });
+        } catch {
+          // Not a member, or no admin, of this group.
+        }
       }
     }
 

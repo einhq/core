@@ -1,5 +1,5 @@
 import { effect, signal } from '@preact/signals-react';
-import type { ConfigEntry, ControlAnswer, DeviceSummary, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage } from '@ein/api';
+import type { ConfigEntry, ControlAnswer, DeviceSummary, GroupEntry, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage } from '@ein/api';
 import { fileUrl } from '../lib/file-url.ts';
 import { shq } from '../lib/shquote.ts';
 import {
@@ -65,6 +65,51 @@ export const showOnNearby = signal(false);
  */
 export const showOnNearbyFiles = signal(false);
 
+/**
+ * The groups the user may show things as on a screen (`show-as`): theirs, neither private nor the
+ * administrators', guests', `ssh` or `sudo`, nor their own account's; `null` until they are read.
+ */
+export const showAsGroups = signal<GroupEntry[] | null>(null);
+
+/** Where this browser keeps the group the user shows things as on a screen, one per account. */
+const showAsKey = (username: string) => `ein.show-as.${username}`;
+
+/**
+ * The group, by name, that what goes to a screen or speaker is shown as (`show-as`): only what it
+ * may see, so a picture nobody thought to keep from it stays out. `null` shows all the user may see.
+ * Kept in this browser for the account signed in.
+ */
+export const showAsGroupname = signal<string | null>(null);
+
+effect(() => {
+  const user = currentUser.value?.username;
+  showAsGroupname.value = user ? globalThis.localStorage?.getItem(showAsKey(user)) ?? null : null;
+});
+
+/** Show what goes to a screen or speaker as the group `groupname`, or as the user with `null`; kept in this browser. */
+export function setShowAs(groupname: string | null) {
+  showAsGroupname.value = groupname;
+  const user = currentUser.peek()?.username;
+  if (!user) return;
+  if (groupname) globalThis.localStorage?.setItem(showAsKey(user), groupname);
+  else globalThis.localStorage?.removeItem(showAsKey(user));
+}
+
+/** `command` run showing things as the group chosen (`showAsGroupname`), when one is. */
+const shownAs = (command: string): string => {
+  const groupname = showAsGroupname.peek();
+  return groupname ? `show-as ${shq(groupname)} ${command}` : command;
+};
+
+const readShowAsGroups = async (): Promise<void> => {
+  const user = currentUser.peek();
+  const groups = await execFrameCommand<GroupEntry[]>('group-list').catch(() => []);
+  const SHOWN_ROLES: (GroupEntry['role'] | undefined)[] = [undefined, 'everyone'];
+  showAsGroups.value = groups
+    .filter((group) => user?.gids.includes(group.gid) && !group.private && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
+    .sort((a, b) => (a.title || a.groupname).localeCompare(b.title || b.groupname));
+};
+
 let read: { user: string | undefined; done: Promise<void> } | undefined;
 
 /** Read the screens and speakers, and whether there is a screen near the browser: once for whoever is signed in, again when `fresh`. */
@@ -90,7 +135,7 @@ export function loadShowOnDevices(fresh = false): Promise<void> {
         },
       )
       : Promise.resolve();
-  const done = Promise.all([devices, setting('CFG_PAGE_STREAMER', showOnNearby), setting('CFG_FILE_STREAMER', showOnNearbyFiles)]).then(() => {});
+  const done = Promise.all([devices, setting('CFG_PAGE_STREAMER', showOnNearby), setting('CFG_FILE_STREAMER', showOnNearbyFiles), readShowAsGroups()]).then(() => {});
   read = { user, done };
   return done;
 }
@@ -125,8 +170,8 @@ const mayCast = (): boolean => globalThis.isSecureContext && 'chrome' in globalT
 export const offersNearby = async (target: ShowOnTarget): Promise<boolean> => (await nearbyForm(target, mayCast())) !== undefined;
 
 /** Write to one of a device's controls: its JSON answer, or throws its refusal. */
-const writeDevice = async <T>(path: string, body: string): Promise<T> => {
-  const response = await fetch(fileUrl(path), { method: 'POST', body });
+const writeDevice = async <T>(path: string, body: string, query = ''): Promise<T> => {
+  const response = await fetch(`${fileUrl(path)}${query}`, { method: 'POST', body });
   const text = await response.text();
   if (!response.ok) throw new Error(text || response.statusText);
   try {
@@ -136,8 +181,14 @@ const writeDevice = async <T>(path: string, body: string): Promise<T> => {
   }
 };
 
-/** Give `target` to a screen or speaker, written to its `show`: its driver's word on it, such as "playing Morning song". */
-export const showOn = (device: DeviceSummary, target: ShowOnTarget): Promise<ControlAnswer> => writeDevice<ControlAnswer>(`${device.path}/show`, `${target.path}\n`);
+/**
+ * Give `target` to a screen or speaker, written to its `show`, as the group chosen sees it when one
+ * is (`as=`): its driver's word on it, such as "playing Morning song".
+ */
+export const showOn = (device: DeviceSummary, target: ShowOnTarget): Promise<ControlAnswer> => {
+  const groupname = showAsGroupname.peek();
+  return writeDevice<ControlAnswer>(`${device.path}/show`, `${target.path}\n`, groupname ? `?as=${encodeURIComponent(groupname)}` : '');
+};
 
 /** Stop what a screen or speaker shows or plays. */
 export const stopShowing = async (device: DeviceSummary): Promise<void> => {
@@ -381,9 +432,10 @@ const loaded = (video: HTMLVideoElement): Promise<void> =>
 
 /**
  * Give `target` to the video a screen near the browser plays, on the origin EiN was reached at: a
- * page rendered as live video, in the form this browser hands a screen; a recording or video as `stream-file` makes it,
- * kept while this renews it. Then wait until its player has read the start, after which the
- * browser looks for a screen that takes it, and `chooseNearby` lets the person pick one.
+ * page rendered as live video, in the form this browser hands a screen; a recording or video as
+ * `stream-file` makes it, kept while this renews it; either as the group chosen sees it
+ * (`showAsGroupname`). Then wait until its player has read the start, after which the browser
+ * looks for a screen that takes it, and `chooseNearby` lets the person pick one.
  */
 export const streamNearby = async (target: ShowOnTarget, keepScreen = false): Promise<void> => {
   const own = ++streams;
@@ -393,11 +445,11 @@ export const streamNearby = async (target: ShowOnTarget, keepScreen = false): Pr
   let held: string | undefined;
   let stream: string | undefined;
   if ('page' in form) {
-    const page = await execCommand<StreamedPage>(`stream-page ${shq(form.page)}`);
+    const page = await execCommand<StreamedPage>(shownAs(`stream-page ${shq(form.page)}`));
     source = pageSource(page);
     stream = page.id;
   } else {
-    const file = await execCommand<StreamedFile>(`stream-file ${shq(form.file)}`);
+    const file = await execCommand<StreamedFile>(shownAs(`stream-file ${shq(form.file)}`));
     source = file.url;
     held = file.id;
   }
@@ -867,8 +919,8 @@ const castPick = async (target: ShowOnTarget, asked: number): Promise<PickerOutc
  * `stream-file` makes it, with its transcript as captions, kept while this renews it; a picture as
  * itself; a page as its endless MP4, played as live with no length: it plays within seconds and a
  * few seconds behind the page, where the receiver stalls on a new page's live HLS, a segment or two
- * long, until it has several (ein/core#1445). What the screen played before is let go of once it
- * has the new.
+ * long, until it has several (ein/core#1445). Each as the group chosen sees it (`showAsGroupname`).
+ * What the screen played before is let go of once it has the new.
  */
 const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
   clearTimeout(forgetTimer);
@@ -884,7 +936,7 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
     let item: CastItem;
     let stream: string | undefined;
     if ('page' in form) {
-      const page = await execCommand<StreamedPage>(`stream-page ${shq(form.page)}`);
+      const page = await execCommand<StreamedPage>(shownAs(`stream-page ${shq(form.page)}`));
       stream = page.id;
       item = {
         url: address(`${page.path}.mp4`),
@@ -904,7 +956,7 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
         },
       };
     } else {
-      const file = await execCommand<StreamedFile>(`stream-file ${shq(form.file)}`);
+      const file = await execCommand<StreamedFile>(shownAs(`stream-file ${shq(form.file)}`));
       held = file.id;
       item = {
         url: address(file.url),

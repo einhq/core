@@ -48,6 +48,8 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
             // set whatever its value, over any attr of that name the user gave their node.
             admin: isAdmin(cmd.access),
             gids: cmd.access.gids,
+            adminGids: cmd.access.adminGids ?? [],
+            privateGids: cmd.access.privateGids ?? [],
             elevated: cmd.access.elevated === true,
             mayElevate,
             // Whether visitors who have not signed in browse: the Web UI lets the guest in on it, and
