@@ -117,8 +117,10 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
 
     await t.step('a line shown as a group writes nothing, not even what the account owns', async () => {
       const anna = testCommands(await signIn('anna'));
-      await anna.shouldFail('show-as family touch /share/summer/new.jpg');
-      await anna.shouldFail('show-as family rm /share/summer/beach.jpg');
+      // The refusal says why, so a page can say it rather than a missing permission.
+      await anna.shouldFail('show-as family "echo new > /share/summer/new.jpg"');
+      await anna.shouldFailWith('show-as family mkdir /share/summer/more', 'shown as a group, which changes nothing');
+      await anna.shouldFailWith('show-as family rm /share/summer/beach.jpg', 'shown as a group, which changes nothing');
       assert(await vfs.exists(ADMIN_ACCESS, '/share/summer/beach.jpg'));
       assertFalse(await vfs.exists(ADMIN_ACCESS, '/share/summer/new.jpg'));
     });
@@ -214,7 +216,11 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       for (const shell of [page, terminal]) assertEquals(await listed(shell, 'find /share -type f'), ['/share/summer/beach.jpg']);
       const whoami = await terminal.execJson<Whoami>('user-whoami');
       assertEquals([whoami.showAs?.groupname, whoami.adminGids, whoami.mayElevate], ['family', [], false]);
-      await testCommands(terminal).shouldFail('touch /share/summer/new.jpg');
+      await testCommands(terminal).shouldFail('echo new > /share/summer/new.jpg');
+      await testCommands(terminal).shouldFailWith('mkdir /share/summer/more', 'show-as --off --session');
+      // The navigation leaves out what writes (`writes`): the Create menu among it.
+      const nav = await page.execJson<{ topbar: { id: string }[] }>('ui-nav');
+      assertFalse(nav.topbar.some((entry) => entry.id === 'ui.create'));
       await testCommands(terminal).shouldFailWith('show-as friends ls /', 'already shows things as another group');
       await testCommands(terminal).shouldFailWith('group-use --session hidden --password=hunter2', 'shows things as a group');
       // A line shown as the same group runs as it is.

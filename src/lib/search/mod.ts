@@ -756,15 +756,18 @@ type FacetAggregate = {
 };
 
 /**
- * Facets by aggregation: the whole answer in four `GROUP BY`s, with no scan
- * limit at all.
+ * Facets by aggregation: the whole answer in two `GROUP BY`s, with no scan limit at all.
  *
  * This is what makes a device or a year with 20k photos report 20k rather than
  * `--max-scan`. Like `timeline-facets`, only what the reader may read and reach
  * is counted (see NodeVFS.aggregate).
  *
  * A node's kind is its type and mimetype alone (`classify`), so the store's
- * groupings are all it needs.
+ * groupings are all it needs. Type, mimetype and capture day are one pass, a
+ * node without a mimetype or a day kept under `''`, so the set is read once for
+ * all three: the archive's whole timeline is over a hundred thousand rows, and
+ * each pass over them is a second on a busy store. Labels count a node once per
+ * label, so they are a pass of their own, asked at the same time.
  */
 async function aggregateFacets(cmd: Command, spec: FacetAggregate): Promise<FacetCounts> {
   const { kinds, ...query } = spec;
@@ -776,33 +779,29 @@ async function aggregateFacets(cmd: Command, spec: FacetAggregate): Promise<Face
   };
   const met = (row: AggregateBucket): number => byKind ? Object.values(row.counts ?? {}).reduce((sum, count) => sum + count, 0) : row.count;
 
-  // Every node has a type, so this is the one grouping that drops nothing: it
-  // is the total. The non-file kinds classify by type alone, so they are
-  // counted here too; files need their mimetype, which is the second query.
-  const byType = await vfs.aggregate(cmd.access, { ...query, ...byKind, group: [{ column: 'type' }] });
-  for (const row of byType) {
-    counts.total += met(row);
-    if (row.key[0] !== 'file') countKind(counts, classify(row.key[0], undefined), met(row));
+  const [byKindAndDay, byLabel] = await Promise.all([
+    vfs.aggregate(cmd.access, {
+      ...query,
+      ...byKind,
+      group: [{ column: 'type' }, { ref: 'mimetype', missing: '' }, { ref: TAKEN_AT, prefixLength: DAY_PREFIX, missing: '' }],
+    }),
+    // A label is counted where it was given: a suggestion nobody accepted is not in `labels`.
+    vfs.aggregate(cmd.access, { ...query, ...byKind, group: [{ ref: 'labels', each: true }] }),
+  ]);
+
+  for (const row of byKindAndDay) {
+    const [type, mimetype, day] = row.key;
+    const n = met(row);
+    if (n === 0) continue;
+    // Every node has a type, so the total drops nothing. A file is classified by its mimetype, and
+    // one without any is counted in the total alone.
+    counts.total += n;
+    if (type !== 'file') countKind(counts, classify(type, undefined), n);
+    else if (mimetype) countKind(counts, classify('file', mimetype), n);
+    // Undated media is counted in `total` and absent from the rail.
+    if (day) bucketTakenAt(counts, day, n);
   }
 
-  const fileTypes = query.types === undefined ? ['file'] : query.types.filter((type) => type === 'file');
-  if (fileTypes.length > 0) {
-    const byMimetype = await vfs.aggregate(cmd.access, { ...query, types: fileTypes, group: [{ ref: 'mimetype' }] });
-    for (const row of byMimetype) {
-      const kind = classify('file', row.key[0]);
-      if (!kinds || (kind !== undefined && kinds.includes(kind))) countKind(counts, kind, row.count);
-    }
-  }
-
-  // Undated media drops out of this grouping, which is exactly the walk's
-  // behaviour: counted in `total`, absent from the rail.
-  const byDay = await vfs.aggregate(cmd.access, { ...query, ...byKind, group: [{ ref: TAKEN_AT, prefixLength: DAY_PREFIX }] });
-  for (const row of byDay) {
-    if (met(row) > 0) bucketTakenAt(counts, row.key[0], met(row));
-  }
-
-  // A label is counted where it was given: a suggestion nobody accepted is not in `labels`.
-  const byLabel = await vfs.aggregate(cmd.access, { ...query, ...byKind, group: [{ ref: 'labels', each: true }] });
   for (const row of byLabel) {
     if (met(row) > 0) countLabel(counts, row.key[0], met(row));
   }

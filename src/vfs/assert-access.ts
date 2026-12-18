@@ -1,13 +1,20 @@
 import { Access, AccessLevel, ADMIN_UID, isAdmin, verifyAccess } from '../lib/access/mod.ts';
 import { isPrivateMediaMode, mergeAcl, MODE_STICKY } from '../lib/mode/mod.ts';
 import type { GroupId, ModeACL, Ownership, UserId } from '../lib/mode/mod.ts';
-import { NodeAccessDeniedError, NodeHoldsPrivateError, NodeInvalidOperationError } from './errors.ts';
+import { NodeAccessDeniedError, NodeHoldsPrivateError, NodeInvalidOperationError, NodeShownAsError } from './errors.ts';
 import type { NodeAttrs, NodeId, NodeType } from './node.ts';
 import type { NodeAttrsUpdate, NodePropsUpdate } from './types.ts';
 import { PROCESSING_ATTR, UNLISTED_ATTR } from './types/directory.ts';
 import { NODE_TYPE_GROUP } from './types/group.ts';
 import { NODE_TYPE_SESSION } from './types/session.ts';
 import { NODE_TYPE_USER } from './types/user.ts';
+
+/**
+ * The refusal of `level` on `node` to `access`: one that says it shows things as a group
+ * (`NodeShownAsError`) when that is why it may not write, else the VFS's plain one.
+ */
+export const accessDenied = (access: Access, node: string, level: AccessLevel): NodeAccessDeniedError =>
+  level === 'w' && access.showAs !== undefined ? new NodeShownAsError(node, level) : new NodeAccessDeniedError(node, level);
 
 /**
  * @description Assert that access has the required level for the node.
@@ -18,7 +25,7 @@ export const assertAccess = (
   level: AccessLevel,
 ) => {
   if (!verifyAccess(access, node.props, level)) {
-    throw new NodeAccessDeniedError(node.id, level);
+    throw accessDenied(access, node.id, level);
   }
 };
 

@@ -1,11 +1,12 @@
 import { Alert, Button, Card, Container, Group, PasswordInput, Stack, Tabs, Text, TextInput } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
-import { IconAdjustments, IconAlertTriangle, IconCheck, IconShield, IconUser } from '@tabler/icons-react';
+import { IconAdjustments, IconAlertTriangle, IconCheck, IconEye, IconShield, IconUser } from '@tabler/icons-react';
 import { EntityDetailHeader, PageLoader, SettingsForm } from '@ein/ui/components';
 import { useConfig } from '@ein/ui/hooks';
 import { changePassword, currentUser, updateUser } from '@ein/ui/signals';
 import { type CSSProperties, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { groupName } from '../components/Layout/ShowAsDialog.tsx';
 
 const TABS = ['account', 'preferences', 'security'];
 
@@ -22,6 +23,7 @@ const errorMessage = (err: unknown): string => err instanceof Error ? err.messag
 export default function ProfilePage() {
   useSignals();
   const user = currentUser.value;
+  const shownAs = user?.showAs;
   // The tab is in the URL, so the documentation can link to Preferences.
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = TABS.includes(searchParams.get('tab') ?? '') ? searchParams.get('tab')! : 'account';
@@ -54,17 +56,25 @@ export default function ProfilePage() {
       />
 
       <Container py='md' px='md' style={{ '--mrx-body-padding': 'var(--mantine-spacing-md)' } as CSSProperties}>
-        <Tabs.Panel value='account'>
-          <AccountForm />
-        </Tabs.Panel>
+        {shownAs && (
+          <Alert color='teal' variant='light' icon={<IconEye size={16} />} mb='md' maw={560} data-shown-as-notice>
+            This sign-in shows things as {groupName(shownAs)}, so nothing here changes. Stop with <b>Showing as {groupName(shownAs)}</b> at the top first.
+          </Alert>
+        )}
+        {/* A sign-in shown as a group writes nothing, so every field and button is off rather than refused when used. */}
+        <fieldset disabled={shownAs !== undefined} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+          <Tabs.Panel value='account'>
+            <AccountForm />
+          </Tabs.Panel>
 
-        <Tabs.Panel value='preferences'>
-          <PreferencesForm />
-        </Tabs.Panel>
+          <Tabs.Panel value='preferences'>
+            <PreferencesForm />
+          </Tabs.Panel>
 
-        <Tabs.Panel value='security'>
-          <PasswordForm />
-        </Tabs.Panel>
+          <Tabs.Panel value='security'>
+            <PasswordForm />
+          </Tabs.Panel>
+        </fieldset>
       </Container>
     </Tabs>
   );

@@ -17,6 +17,13 @@ export const currentUser = signal<Whoami | null>(null);
 export const isAuthenticated = computed(() => currentUser.value !== null);
 
 /**
+ * Whether the reader may change anything at all: signed in, and not showing things as a group
+ * (`show-as --session`), which writes nothing but a device's controls. What only writes — a
+ * **New** button, a heart, an upload — is offered by it.
+ */
+export const mayWrite = computed(() => currentUser.value !== null && currentUser.value.showAs === undefined);
+
+/**
  * The private groups of the signed-in account (`group-use`), each with whether it is on in this
  * sign-in: off at sign-in, so what they hold shows only once turned on with the password. Empty for
  * an account in none, and for the guest.

@@ -733,3 +733,35 @@ pgTest('PgStore aggregate counts only what the reader can reach', async () => {
     await dispose();
   }
 });
+
+// One pass over several groups: a node without one of their attrs is kept under the group's
+// `missing` key, as the memory store keeps it, where a group without one drops the node.
+pgTest('PgStore aggregate keeps a node without the attr under a missing key', async () => {
+  const ctx = pgTestContext();
+  const { vfs, dispose } = await createPgVfs(ctx.pool, ctx.prefix);
+
+  try {
+    await vfs.create(ADMIN_ACCESS, 'directory', '/', 'pile', { props: { mode: 0o755 } });
+    await vfs.create(ADMIN_ACCESS, 'file', '/pile', 'a.jpg', { attrs: { mimetype: 'image/jpeg', takenAt: '2011-07-02T10:00:00' } });
+    await vfs.create(ADMIN_ACCESS, 'file', '/pile', 'b.jpg', { attrs: { mimetype: 'image/jpeg', takenAt: '2011-07-02T18:00:00' } });
+    await vfs.create(ADMIN_ACCESS, 'file', '/pile', 'scan.jpg', { attrs: { mimetype: 'image/jpeg' } });
+    await vfs.create(ADMIN_ACCESS, 'file', '/pile', 'blob', { attrs: {} });
+
+    const buckets = await vfs.aggregate(ADMIN_ACCESS, {
+      within: '/pile',
+      types: ['file'],
+      group: [{ column: 'type' }, { ref: 'mimetype', missing: '' }, { ref: 'takenAt', prefixLength: 10, missing: '' }],
+    });
+    assertEquals(
+      buckets.map((bucket) => [...bucket.key, bucket.count]).sort(),
+      [
+        ['file', '', '', 1],
+        ['file', 'image/jpeg', '', 1],
+        ['file', 'image/jpeg', '2011-07-02', 2],
+      ].sort(),
+    );
+  } finally {
+    await dispose();
+    await ctx.teardown();
+  }
+});

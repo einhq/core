@@ -77,6 +77,11 @@ export type NavLink = {
   admin?: boolean;
   /** Shown to someone signed in only, never to the guest: a page of their own, or one that writes. */
   signedIn?: boolean;
+  /**
+   * What writes (Create, Upload, the chat): shown to someone signed in only, and not while the
+   * sign-in shows things as a group (`show-as --session`), which writes nothing.
+   */
+  writes?: boolean;
   /** Shown to this group's members and administrators only: what only they may do (`devices`). */
   group?: string;
   /** Shown inside the EiN app only (`withoutAppEntries`): what only the app can do. */
@@ -109,6 +114,8 @@ type TopbarEntry = {
   order?: number;
   admin?: boolean;
   signedIn?: boolean;
+  /** As a sidebar entry's: not for the guest, nor for a sign-in shown as a group. */
+  writes?: boolean;
   /** As a sidebar entry's: this group's members and administrators only. */
   group?: string;
   /** As a sidebar entry's: inside the EiN app only. */
@@ -173,6 +180,8 @@ export type PanelEntry = {
   order?: number;
   admin?: boolean;
   signedIn?: boolean;
+  /** As a sidebar entry's: not for the guest, nor for a sign-in shown as a group. */
+  writes?: boolean;
   /** As a sidebar entry's: inside the EiN app only. */
   app?: boolean;
   /** Whose fragment gives it, which `ui-nav` fills in: the module's name, or `ui` for the shell's own. */
@@ -268,7 +277,7 @@ export type NamedLayer = { source: string; layer: NavLayer };
 
 const KINDS = ['sections', 'sidebar', 'topbar', 'panels', 'styles', 'layers'] as const;
 type Kind = typeof KINDS[number];
-type Entry = { id: string; order?: number; admin?: boolean; signedIn?: boolean; group?: string } & Record<string, unknown>;
+type Entry = { id: string; order?: number; admin?: boolean; signedIn?: boolean; writes?: boolean; group?: string } & Record<string, unknown>;
 
 /** The order of an entry that gives none. */
 export const DEFAULT_ORDER = 1000;
@@ -349,12 +358,19 @@ const byOrder = <T extends { order?: number }>(entries: T[]): T[] =>
  * the order a directory lists in; two modules giving the same id is a warning and the first
  * keeps it, since neither has the right to change the other's entry. Overlays may.
  */
-export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], reader: { admin: boolean; guest: boolean; groups?: string[] }): UiNav => {
+/**
+ * Who the navigation is resolved for: an administrator, the guest (or a share link's visitor), a
+ * sign-in shown as a group (`shownAs`, `show-as --session`), and the groups entries are kept to that
+ * it is a member of.
+ */
+type NavReader = { admin: boolean; guest: boolean; shownAs?: boolean; groups?: string[] };
+
+export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], reader: NavReader): UiNav => {
   const warnings: string[] = [];
   const merged = Object.fromEntries(KINDS.map((kind) => [kind, new Map<string, Entry>()])) as Record<Kind, Map<string, Entry>>;
   const owner = new Map<string, string>();
   const hidden = new Set<string>();
-  /** Entries this reader may not see (`admin`, `signedIn`, `group`); what names one as its parent goes with it, quietly. */
+  /** Entries this reader may not see (`admin`, `signedIn`, `writes`, `group`); what names one as its parent goes with it, quietly. */
   const withheld = new Set<string>();
 
   const lay = ({ source, layer }: NamedLayer, overlay: boolean) => {
@@ -423,6 +439,7 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
       }
       if (
         (entry.admin === true && !reader.admin) || (entry.signedIn === true && reader.guest) ||
+        (entry.writes === true && (reader.guest || reader.shownAs === true)) ||
         (typeof entry.group === 'string' && !reader.admin && !(reader.groups ?? []).includes(entry.group))
       ) {
         withheld.add(entry.id);

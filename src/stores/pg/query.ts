@@ -452,6 +452,7 @@ export const buildAggregateSql = (
     }
 
     const expr = attrTextExpr(group.ref, column);
+    if (group.missing !== undefined) return `COALESCE(${cut(expr)}, ${params.bind(group.missing)}::text)`;
     clauses.push(`(${expr}) IS NOT NULL`);
     return cut(expr);
   });

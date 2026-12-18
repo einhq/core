@@ -49,6 +49,7 @@ import { NODE_TYPE_STREAM } from './types/stream.ts';
 import { NODE_TYPE_LOG } from './types/log.ts';
 import { DeviceWriteHandle } from './device-write-handle.ts';
 import {
+  accessDenied,
   assertAccess,
   assertAdminAttrsUnchanged,
   assertHardLinkable,
@@ -4851,7 +4852,7 @@ export class LocalNodeVFS implements NodeVFS {
         const [parent, node] = [nodes.get(item.parent.id), nodes.get(item.childId)];
         if (!parent || !node) continue;
         const shown = verifyAccess(access, parent.props, 'r') ? named(item.parent) : named(root);
-        if (!verifyAccess(access, parent.props, 'w')) throw new NodeAccessDeniedError(shown, 'w');
+        if (!verifyAccess(access, parent.props, 'w')) throw accessDenied(access, shown, 'w');
         if (!verifyAccess(access, parent.props, 'x')) throw new NodeAccessDeniedError(shown, 'x');
         assertStickyAllows(access, parent, node, verifyAccess(access, node.props, 'r') ? item.path : named(root));
       }

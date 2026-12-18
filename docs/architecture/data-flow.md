@@ -130,7 +130,10 @@ so it is independently visible and retryable without holding the detection job o
 and `media.transcript.generated` (the transcript gaining `transcribedAt`) starts their voices. A
 video's `media.faces.completed` is derived only on the write that sets `facesAt`; on a video whose
 voices came first it ties them to the faces (`media-speaker-faces`), and a face of such a video
-changing person is `media.speakers.face-changed`, which decides its voices again.
+changing person is `media.speakers.face-changed`, which decides its voices again. An image's is
+derived only on that write too: an update that names the attrs it changed and not `facesAt` (another
+step's attr, or its group, mode or access list changed with its album's) says nothing of its faces,
+and neither does such an update of an `exif` node say its metadata was read.
 
 The transcode term needs its own read because `media-transcode` writes under
 `thumbnails/` next to the poster frames: a video with still frames and no transcode has

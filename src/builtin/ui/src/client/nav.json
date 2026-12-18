@@ -95,7 +95,7 @@
   "topbar": [
     {
       "id": "ui.create",
-      "signedIn": true,
+      "writes": true,
       "title": "Create",
       "label": "Create New",
       "icon": "plus",

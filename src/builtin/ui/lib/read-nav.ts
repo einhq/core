@@ -93,6 +93,11 @@ export const readUiNav = async (cmd: Command): Promise<UiNav> => {
   if (own && ownLayer) overlays.push({ source: own, layer: ownLayer });
 
   const memberOf = await groupsNamed(cmd, [...fragments, ...overlays]);
-  const nav = resolveNav(fragments, overlays, { admin: isAdmin(cmd.access), guest: isVisitor(cmd.access), groups: memberOf });
+  const nav = resolveNav(fragments, overlays, {
+    admin: isAdmin(cmd.access),
+    guest: isVisitor(cmd.access),
+    shownAs: cmd.access.showAs !== undefined,
+    groups: memberOf,
+  });
   return { ...nav, warnings: [...warnings, ...nav.warnings] };
 };

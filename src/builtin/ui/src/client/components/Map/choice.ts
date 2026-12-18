@@ -6,7 +6,7 @@
 import { userConfig } from '../../signals/config.ts';
 import { mapLayers, mapStyles } from '../../signals/nav.ts';
 import { execCommand } from '../../signals/shell-client.ts';
-import { isAuthenticated } from '../../signals/user.ts';
+import { mayWrite } from '../../signals/user.ts';
 import { shq } from '../../lib/shquote.ts';
 
 /** The style a map shows when it names none: the reader's own while it is still offered, else the first. */
@@ -30,13 +30,13 @@ export const chosenMapLayers = (): string[] => {
   return offeredMapLayers(own.split(',').map((id) => id.trim()));
 };
 
-/** Keep what the reader chose as their own settings, for the next map that opens; the guest's is not kept. */
+/** Keep what the reader chose as their own settings, for the next map that opens; the guest's is not kept, nor a sign-in's shown as a group, which writes nothing. */
 export const keepMapChoice = (choice: { style?: string; layers?: string[] }): void => {
   const values: Record<string, string> = {};
   if (choice.style !== undefined) values.CFG_USER_MAP_STYLE = choice.style;
   if (choice.layers !== undefined) values.CFG_USER_MAP_LAYERS = choice.layers.length > 0 ? choice.layers.join(',') : 'none';
   const changed = Object.entries(values).filter(([key, value]) => userConfig.value[key] !== value);
-  if (changed.length === 0 || !isAuthenticated.value) return;
+  if (changed.length === 0 || !mayWrite.value) return;
   userConfig.value = { ...userConfig.value, ...values };
   execCommand(`config set ${changed.map(([key, value]) => shq(`${key}=${value}`)).join(' ')}`).catch(() => {});
 };

@@ -3,7 +3,7 @@ import { IconHeart, IconHeartOff } from '@tabler/icons-react';
 import type { MediaSelection } from '../../hooks/useMediaSelection.ts';
 import { notify } from '../../signals/notify.ts';
 import { setStarred, starredPaths } from '../../signals/stars.ts';
-import { isAuthenticated } from '../../signals/user.ts';
+import { mayWrite } from '../../signals/user.ts';
 import { SelectionActionButton, useSelectionBar } from './SelectionActionButton.tsx';
 
 /**
@@ -33,7 +33,7 @@ export function FavouriteAction({ selection }: { selection: MediaSelection }) {
     }
   };
 
-  if (!isAuthenticated.value) return null;
+  if (!mayWrite.value) return null;
   return (
     <SelectionActionButton icon={removing ? <IconHeartOff size={14} /> : <IconHeart size={14} />} onClick={apply} disabled={paths.length === 0}>
       {removing ? 'Unfavourite' : 'Favourite'}

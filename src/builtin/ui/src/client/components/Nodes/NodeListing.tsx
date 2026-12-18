@@ -4,7 +4,7 @@ import { useSignals } from '@preact/signals-react/runtime';
 import { type DragEvent, type FocusEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
-import { canList, describeNodeError, isGuest } from '../../lib/access.ts';
+import { canList, describeNodeError, writesNothing } from '../../lib/access.ts';
 import type { Identities } from '../../hooks/useIdentities.ts';
 import { useNodeOps } from '../../hooks/useNodeOps.ts';
 import { useNodeTree } from '../../hooks/useNodeTree.ts';
@@ -116,8 +116,8 @@ export function NodeListing(
   const selection = tree.selectedState;
   const clipboard = nodeClipboard.value;
   const cutPaths = useMemo(() => new Set(clipboard?.mode === 'cut' ? clipboard.paths : []), [clipboard]);
-  // The server decides for real; this only keeps a guest from being offered writes.
-  const writable = access !== null && !isGuest(access);
+  // The server decides for real; this only keeps a guest, or a sign-in shown as a group, from being offered writes.
+  const writable = access !== null && !writesNothing(access);
 
   // The callers' handlers are read when they fire, not watched: one made afresh on every
   // render would otherwise re-run the effects below each time, and a caller that keeps the

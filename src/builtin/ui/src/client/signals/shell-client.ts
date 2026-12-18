@@ -416,6 +416,15 @@ const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: st
 };
 
 /**
+ * The answer this device keeps for a read, `undefined` when it keeps none: for a page that shows
+ * it while it asks again, where the answer is slow to come and close enough when it is not quite
+ * today's. It is the signed-in reader's own, as everything `execCommand` keeps is.
+ */
+export async function keptAnswer<T>(command: string): Promise<T | undefined> {
+  return (await savedAnswer(command))?.data as T | undefined;
+}
+
+/**
  * Run a script as a person would in a terminal: no `JSON_OUTPUT`, stdout back as text. For
  * the chat's approval card, whose output is read, not parsed.
  */

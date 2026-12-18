@@ -71,6 +71,24 @@ Deno.test("ui-nav: the guest gets no signed-in entries, and a withheld dropdown'
   assertEquals(signedIn.panels.map((panel) => panel.id), ['own.tasks']);
 });
 
+Deno.test('ui-nav: what writes is left out for the guest and for a sign-in shown as a group, with its rows', () => {
+  const writes: NamedLayer = {
+    source: '/etc/ui/nav.json',
+    layer: { topbar: [{ id: 'ui.create', writes: true }, { id: 'ui.chat', writes: true }] },
+  };
+  const panels: NamedLayer = { source: 'own', layer: { panels: [{ id: 'own.upload', slot: 'home.start', label: 'Upload', route: '/start/upload', writes: true }] } };
+
+  for (const reader of [guest, { ...user, shownAs: true }]) {
+    const nav = resolveNav([ui, device, panels], [writes], reader);
+    assertEquals(nav.topbar, []);
+    assertEquals(nav.panels, []);
+    assertEquals(nav.warnings, []);
+  }
+  const signedIn = resolveNav([ui, device, panels], [writes], user);
+  assertEquals(signedIn.topbar.map((e) => e.id), ['ui.chat', 'ui.create']);
+  assertEquals(signedIn.panels.map((panel) => panel.id), ['own.upload']);
+});
+
 Deno.test('ui-nav: an overlay changes fields, adds entries and hides them; the user comes last', () => {
   const site: NamedLayer = {
     source: '/etc/ui/nav.json',

@@ -215,7 +215,13 @@ export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPane
   return (
     <>
       <Stack gap='lg'>
-        {!editable && <Text size='sm' c='dimmed'>Only {ownerName} and people who can edit it can change who it is shared with.</Text>}
+        {!editable && (
+          <Text size='sm' c='dimmed'>
+            {access?.showAs !== undefined
+              ? 'This sign-in shows things as a group, so it changes nothing. Stop with Showing as … at the top to change who it is shared with.'
+              : `Only ${ownerName} and people who can edit it can change who it is shared with.`}
+          </Text>
+        )}
 
         <AccessSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} privateIn={privateName} />}>
           <Text size='sm' c='dimmed'>

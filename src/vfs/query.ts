@@ -210,8 +210,12 @@ type NodeAggregateGroup =
    * `each` reads an array attr element by element: a node counts once under each distinct
    * element (`labels: ['a', 'b']` is one in `a` and one in `b`), and a value that is not an
    * array counts under itself. `prefixLength` then applies to each element.
+   *
+   * `missing` keeps a node without the attr, under that key, where it would otherwise drop out:
+   * what lets one pass group on attrs not every node has (a mimetype, a capture day) and still
+   * count every node. Not with `each`.
    */
-  | { ref: AttrRef; prefixLength?: number; each?: boolean }
+  | { ref: AttrRef; prefixLength?: number; each?: boolean; missing?: string }
   /**
    * Group on a node column rather than an attr projection. Neither node type
    * nor birthtime has a counterpart in the attrs JSONB, so this is the only way
@@ -289,6 +293,7 @@ export const validateAggregateGroup = (group: NodeAggregateGroup): void => {
     return;
   }
 
+  if (group.each && group.missing !== undefined) throw new Error('a group read element by element cannot keep a missing value');
   if (group.prefixLength !== undefined) {
     const length = group.prefixLength;
     if (!Number.isInteger(length) || length < 1 || length > 64) {

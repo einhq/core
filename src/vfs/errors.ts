@@ -26,6 +26,22 @@ export class NodeAccessDeniedError extends NodeError {
   }
 }
 
+/** What a refusal to an access shown as a group adds to the VFS's own words (`NodeShownAsError`). */
+const SHOWN_AS_REFUSAL = 'shown as a group, which changes nothing (show-as --off --session stops it for the sign-in)';
+
+/**
+ * Refused because the caller shows things as a group (`Access.showAs`: `show-as`, or a whole sign-in
+ * with `show-as --session`), which writes nothing but a device's controls. The message says so and
+ * how a sign-in stops, so a page can tell it from a missing permission (`SHOWN_AS_REFUSAL`).
+ */
+export class NodeShownAsError extends NodeAccessDeniedError {
+  constructor(nodeId: string, operation: string) {
+    super(nodeId, operation);
+    this.message = `${this.message}: ${SHOWN_AS_REFUSAL}`;
+    this.name = 'NodeShownAsError';
+  }
+}
+
 /**
  * Refused because the node is, or holds, private media the caller cannot see now (`hidesPrivate`):
  * nobody moves or removes what they do not see. `path` is the one the caller named, never the

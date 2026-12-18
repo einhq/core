@@ -226,6 +226,10 @@ export const runAggregate = (nodes: Iterable<Node>, query: Omit<NodeAggregateQue
         continue;
       }
       const values = group.each ? projectAttrElements(node.attrs, group.ref) : [projectAttrText(node.attrs, group.ref)].filter((value) => value !== undefined);
+      if (values.length === 0 && group.missing !== undefined) {
+        parts.push([group.missing]);
+        continue;
+      }
       if (values.length === 0) break;
       parts.push([...new Set(group.prefixLength === undefined ? values : values.map((value) => value.slice(0, group.prefixLength)))]);
     }

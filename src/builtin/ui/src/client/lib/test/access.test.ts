@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { canAccess, canList, canWrite, canWriteEach, describeNodeError, isAccessDenied, type NodeOwnership } from '../access.ts';
+import { canAccess, canList, canWrite, canWriteEach, describeNodeError, isAccessDenied, type NodeOwnership, SHOWN_AS_REFUSED, writesNothing } from '../access.ts';
 
 const readOnly: NodeOwnership = { uid: 2000, gid: 3000, mode: 0o444 };
 
@@ -38,6 +38,23 @@ Deno.test('the guest reads what is shared with everyone and writes nothing, even
   // A row whose list carried no ownership is offered to anyone signed in, not to the guest.
   assertEquals(canWriteEach([{}], { uid: 2000, gids: [] }), true);
   assertEquals(canWriteEach([{}], guest), false);
+});
+
+Deno.test('a sign-in shown as a group reads as its bits say and writes nothing, even what it owns', () => {
+  const shown = { uid: 2000, gids: [3000, 7700], showAs: 7700 };
+  const own = { uid: 2000, gid: 7700, mode: 0o770 };
+  assertEquals(writesNothing(shown), true);
+  assertEquals(writesNothing({ uid: 2000, gids: [3000] }), false);
+  assertEquals(canAccess(own, shown, 'r'), true);
+  assertEquals(canWrite(own, shown), false);
+  assertEquals(canWriteEach([{ ownership: own }], shown), false);
+  assertEquals(canWriteEach([{}], shown), false);
+  // A refusal that says why is said as such, and still counts as one.
+  const refused = new Error(
+    "touch: Access denied for operation 'w' on node: 01ABC: shown as a group, which changes nothing (show-as --off --session stops it for the sign-in)",
+  );
+  assertEquals(describeNodeError(refused), SHOWN_AS_REFUSED);
+  assertEquals(isAccessDenied(refused), true);
 });
 
 Deno.test('canList wants read and execute, and locks nothing before the reader is known', () => {

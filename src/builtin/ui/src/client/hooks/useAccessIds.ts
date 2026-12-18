@@ -15,7 +15,13 @@ async function fetchAccessIds(): Promise<AccessIds | null> {
     if (!who || typeof who.uid !== 'number') {
       return null;
     }
-    return { uid: who.uid, gids: who.gids, ...(who.adminGids?.length ? { adminGids: who.adminGids } : {}), admin: who.admin === true };
+    return {
+      uid: who.uid,
+      gids: who.gids,
+      ...(who.adminGids?.length ? { adminGids: who.adminGids } : {}),
+      admin: who.admin === true,
+      ...(who.showAs ? { showAs: who.showAs.gid } : {}),
+    };
   } catch {
     return null;
   }
@@ -28,7 +34,7 @@ export const loadAccessIds = (): Promise<AccessIds | null> =>
     return result;
   });
 
-/** The reader's uid and group ids — the guest's too, whom `canAccess` never lets write; null while loading. */
+/** The reader's uid and group ids — the guest's too, whom `canAccess` never lets write, nor a sign-in shown as a group; null while loading. */
 export function useAccessIds(): AccessIds | null {
   const [ids, setIds] = useState<AccessIds | null>(cached);
 

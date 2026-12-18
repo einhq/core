@@ -221,7 +221,8 @@ An entry is known by its id (`<module>.<name>`): a later layer naming an id chan
 gives and keeps the rest, a field set to `null` is taken away, a new id adds an entry, `hide` takes
 entries (or whole sections) away. Two
 modules giving one id is a warning and the first keeps it; an overlay may change anything. Entries
-marked `admin` are left out for everyone else, those marked `signedIn` for the guest (a top-bar
+marked `admin` are left out for everyone else, those marked `signedIn` for the guest, those marked
+`writes` (Create, Upload, Staging, the chat) for the guest and for a sign-in shown as a group (a top-bar
 dropdown takes its rows with it), those marked `app` by the page itself everywhere but in the EiN
 app's WebView (`withoutAppEntries`, since `ui-nav` cannot tell the two apart; the app's bridge,
 `window.EinApp`, is `lib/ein-app.ts`), and an entry missing a field, naming an unknown
@@ -449,6 +450,14 @@ environment). Then the guest browses what is shared with everyone:
 - the access ids the pages decide by (`useAccessIds`) are the guest's own, and `canAccess` never
   lets the guest write, so what write access offers stays hidden; so do the hearts, since
   favourites live in the reader's home.
+
+A sign-in shown as a group (`show-as --session`, `Whoami.showAs`) reads only what the group may
+read too and writes nothing but a device's controls, so the page offers nothing else that writes:
+`ui-nav` leaves out the `writes` entries, `useAccessIds` carries `showAs`, so `canAccess` and
+`writesNothing` refuse write as they do the guest's, `mayWrite` (signed in, not shown as a group)
+keeps the **New** buttons and the hearts away, and the profile's forms are disabled under a note
+saying why. A write that is refused all the same — the VFS's `NodeShownAsError` — says it is shown
+as a group and how to stop, and `describeNodeError` puts that in words (`SHOWN_AS_REFUSED`).
 
 The administrator's note, the first paragraph of `/etc/ui/notice.md`, is `ui-notice`'s answer; it
 is part of signing in (`guest` in its spec), so the guest runs it while visitors must sign in too, and
