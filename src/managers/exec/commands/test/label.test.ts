@@ -107,6 +107,30 @@ Deno.test({
       const links = await client.execString(`ls ${TAGS_ROOT}/misc`);
       assertEquals(links.includes('tmp.txt'), false, links);
     });
+
+    await t.step('prune keeps links to what only others may read, and sweeps past them', async () => {
+      await cmd.shouldSucceed('user-create pruner && user-passwd pruner --new-password secret1');
+      await client.exec('mkdir -p /scratch/own && echo secret > /scratch/own/own.txt');
+      await cmd.shouldSucceed('label add /scratch/own/own.txt shared');
+      await client.exec('echo tmp > /scratch/x/gone.txt');
+      await cmd.shouldSucceed('label add /scratch/x/gone.txt shared');
+      await testCtx.context.vfs.update(ADMIN_ACCESS, '/scratch/x/gone.txt', { attrs: { labels: [] } });
+      await client.exec('rm /scratch/x/gone.txt');
+      await cmd.shouldSucceed('chmod 700 /scratch/own');
+      await cmd.shouldSucceed(`chmod 777 ${TAGS_ROOT} ${TAGS_ROOT}/shared`);
+      const pruner = await testCtx.server.createShellClient({ username: 'pruner', password: 'secret1' });
+      try {
+        const seen = await pruner.execString(`ls ${TAGS_ROOT}/shared`);
+        assertEquals(seen.includes('own.txt'), true, seen);
+        const out = await pruner.execJson<{ ok: boolean; pruned: number }>('label prune');
+        assertEquals(out.pruned, 1, JSON.stringify(out));
+      } finally {
+        pruner.close();
+      }
+      const links = await client.execString(`ls ${TAGS_ROOT}/shared`);
+      assertEquals(links.includes('own.txt'), true, links);
+      assertEquals(links.includes('gone.txt'), false, links);
+    });
   } finally {
     client.close();
     await testCtx.teardown();

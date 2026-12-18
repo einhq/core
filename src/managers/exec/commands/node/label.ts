@@ -132,6 +132,8 @@ const labelList = async (cmd: Command, path?: string): Promise<number> => {
   return 0;
 };
 
+// A link is dangling when its target is gone, whoever runs this: whether the target exists is
+// asked as the administrator, so a link to what only others may read stays.
 const labelPrune = async (cmd: Command): Promise<number> => {
   let pruned = 0;
   try {
@@ -142,7 +144,7 @@ const labelPrune = async (cmd: Command): Promise<number> => {
       for (const link of links) {
         const target = link.node.props.softlink;
         if (!target) continue;
-        if (!await cmd.sys.vfs.exists(cmd.access, target)) {
+        if (!await cmd.sys.vfs.exists(ADMIN_ACCESS, target)) {
           await cmd.sys.vfs.unlink(cmd.access, `${tagDir}/${link.name}`, tagDir, { readlink: true });
           pruned++;
         }
