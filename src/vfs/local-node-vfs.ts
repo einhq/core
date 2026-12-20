@@ -56,12 +56,12 @@ import {
   assertIdentityCreatable,
   assertIdentityUnchanged,
   assertModeAllowed,
-  assertNotHiddenPrivate,
+  assertNotHidden,
   assertOwnerAttrsUnchanged,
   assertOwnershipAllowed,
   assertSoftlinkWritable,
   assertStickyAllows,
-  hidesPrivate,
+  hidesHidden,
   storedProps,
 } from './assert-access.ts';
 import { NODE_TYPE_DIRECTORY } from './types/directory.ts';
@@ -74,7 +74,7 @@ import {
   NodeAlreadyExistsError,
   NodeBusyError,
   NodeFrozenError,
-  NodeHoldsPrivateError,
+  NodeHoldsHiddenError,
   NodeInvalidOperationError,
   NodeNotFoundError,
   NodeNotSupportedError,
@@ -141,8 +141,11 @@ import {
 } from './types.ts';
 import type { IndexDecl } from '../lib/contributions/types.ts';
 
-/** Admin passes every check `verifyAccess` makes, so reachability need not be computed for it. */
-const bypassesAccess = isAdmin;
+/**
+ * An administrator that sees hidden nodes passes every check `verifyAccess` makes, so reachability
+ * need not be computed for it. One that does not is judged like anyone, every hidden node aside.
+ */
+const bypassesAccess = (access: Access): boolean => isAdmin(access) && access.seesHidden === true;
 
 /** A device's endpoint: right under a device in `/dev`. */
 const DEVICE_ENDPOINT_RE = /^\/dev\/[^/]+\/[^/.][^/]*$/;
@@ -2314,7 +2317,7 @@ export class LocalNodeVFS implements NodeVFS {
     listings: NodeChildEntry<T>[][],
     opts?: ChildCountOptions,
   ): Promise<NodeChildEntry<T>[][]> {
-    if (opts?.all || isAdmin(access)) return listings;
+    if (opts?.all || bypassesAccess(access)) return listings;
 
     const parents = listings.flat().filter((child) => child.childCount > 0).map((child) => child.node.id);
     if (parents.length === 0) return listings;
@@ -2340,7 +2343,7 @@ export class LocalNodeVFS implements NodeVFS {
 
   /** Child edges without those to children the caller may not read, judged by one read of their access columns. */
   private async readableLinks(access: Access, links: Map<NodeId, NodeChild[]>): Promise<Map<NodeId, NodeChild[]>> {
-    if (isAdmin(access)) return links;
+    if (bypassesAccess(access)) return links;
 
     const owners = await this.ownershipOf([...links.values()].flat().map((link) => link.id));
     const readable = (link: NodeChild) => {
@@ -2394,7 +2397,7 @@ export class LocalNodeVFS implements NodeVFS {
       const node = await this.store.getNode(entry.id);
       assertAccess(access, node, 'r');
 
-      if (opts?.all || isAdmin(access)) return await this.store.countChildren(entry.id);
+      if (opts?.all || bypassesAccess(access)) return await this.store.countChildren(entry.id);
       return (await this.readableChildCounts(access, [entry.id])).get(entry.id) ?? 0;
     }
 
@@ -3574,8 +3577,8 @@ export class LocalNodeVFS implements NodeVFS {
 
       // A folder leaving its folder takes all it holds along, so not what the caller does not see.
       if (oldParentEntry.id !== newParentEntry.id) {
-        const hidden = (await this.hiddenPrivateIn(access, [child.id])).get(child.id);
-        if (hidden) throw new NodeHoldsPrivateError(join(oldParentEntry.absPath || oldParentEntry.vfsAbsPath, oldName), 'move', hidden === 'itself');
+        const hidden = (await this.hiddenIn(access, [child.id])).get(child.id);
+        if (hidden) throw new NodeHoldsHiddenError(join(oldParentEntry.absPath || oldParentEntry.vfsAbsPath, oldName), 'move', hidden === 'itself');
       }
 
       // A node already at the destination name is replaced, so it is locked too
@@ -3895,10 +3898,10 @@ export class LocalNodeVFS implements NodeVFS {
       const plan = await this.readMoves<T>(screened, opts, results);
       // A folder leaving its folder takes all it holds along, so not what the caller does not see.
       const leaving = plan.moves.filter((move) => move.fromParent.id !== move.toParent.id);
-      const hidden = await this.hiddenPrivateIn(access, leaving.map((move) => move.childId));
+      const hidden = await this.hiddenIn(access, leaving.map((move) => move.childId));
       for (const move of leaving) {
         const found = hidden.get(move.childId);
-        if (found) reject(move, new NodeHoldsPrivateError(move.from, 'move', found === 'itself'));
+        if (found) reject(move, new NodeHoldsHiddenError(move.from, 'move', found === 'itself'));
       }
       if (hidden.size > 0) plan.moves = plan.moves.filter((move) => move.fromParent.id === move.toParent.id || !hidden.has(move.childId));
       if (plan.moves.length === 0) return;
@@ -4598,7 +4601,7 @@ export class LocalNodeVFS implements NodeVFS {
         const node = edges.get(edgeKey(item.parent.id, item.name)) === item.childId ? nodes.get(item.childId) : undefined;
         if (!node) throw new NodeNotFoundError(item.path);
         assertStickyAllows(access, parentNode, node, item.path);
-        assertNotHiddenPrivate(access, node, item.path);
+        assertNotHidden(access, node, item.path);
         accepted.push({ ...item, parentNode, node });
       } catch (reason) {
         refused.set(item.index, reason);
@@ -4735,7 +4738,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     const path = nodePath || join(parentEntry.vfsAbsPath, childInfo.name);
     assertStickyAllows(access, parent, node, join(parentEntry.absPath || parentEntry.vfsAbsPath, basename(path)));
-    assertNotHiddenPrivate(access, node, join(parentEntry.absPath || parentEntry.vfsAbsPath, basename(path)));
+    assertNotHidden(access, node, join(parentEntry.absPath || parentEntry.vfsAbsPath, basename(path)));
 
     const newCount = node.props.count - 1;
 
@@ -4785,19 +4788,19 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
-   * Those of `ids` that are private media `access` cannot see now (`itself`), or that hold some
-   * (`holds`), looked for below every node that is neither a file nor a softlink, as a folder is
-   * moved with all it holds: what a file holds is its own, and a softlink is not followed. None for
-   * an administrator, who sees it all.
+   * Those of `ids` that are hidden from `access` now (`hidesHidden`, `itself`), or that hold a node
+   * that is (`holds`), looked for below every node that is neither a file nor a softlink, as a
+   * folder is moved with all it holds: what a file holds is its own, and a softlink is not followed.
+   * None for an access that sees hidden things.
    */
-  private async hiddenPrivateIn(access: Access, ids: NodeId[]): Promise<Map<NodeId, 'itself' | 'holds'>> {
+  private async hiddenIn(access: Access, ids: NodeId[]): Promise<Map<NodeId, 'itself' | 'holds'>> {
     const found = new Map<NodeId, 'itself' | 'holds'>();
     if (ids.length === 0 || bypassesAccess(access)) return found;
     const opens = (node: Node) => node.type !== NODE_TYPE_FILE && !node.props.softlink;
     // Each node to look in, with the one of `ids` it is under; met again under another, it counts for the first.
     let frontier = new Map<NodeId, NodeId>();
     for (const [id, node] of await this.readNodes(ids)) {
-      if (hidesPrivate(access, node)) found.set(id, 'itself');
+      if (hidesHidden(access, node)) found.set(id, 'itself');
       else if (opens(node)) frontier.set(id, id);
     }
     const seen = new Set(frontier.keys());
@@ -4809,7 +4812,7 @@ export class LocalNodeVFS implements NodeVFS {
           const root = frontier.get(parentId)!;
           for (const child of children) {
             if (found.has(root)) break;
-            if (hidesPrivate(access, child.node)) found.set(root, 'holds');
+            if (hidesHidden(access, child.node)) found.set(root, 'holds');
             else if (child.childCount > 0 && opens(child.node) && !seen.has(child.node.id)) {
               seen.add(child.node.id);
               next.set(child.node.id, root);
@@ -4824,11 +4827,11 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * Refuse to empty `roots` before anything goes when the walk `levels` found what would stop it
-   * part-way, or what the caller does not see: private media hidden from them (`hidesPrivate`),
+   * part-way, or what the caller does not see: a node hidden from them (`hidesHidden`),
    * under any root, or a folder of the walk they may not empty — one they may not write and enter,
    * or a sticky one that keeps a node from them. Either names the root, as a hidden folder's own
    * path would give it away; a folder the caller sees is named itself. `walked` holds the props
-   * of every node the walk met. An administrator is refused nothing.
+   * of every node the walk met. An administrator that sees hidden things is refused nothing.
    */
   private async assertReapable(access: Access, roots: NodeEntry[], levels: (PlannedUnlink & { childId: NodeId })[][], walked: Map<NodeId, NodeProps>): Promise<void> {
     if (bypassesAccess(access)) return;
@@ -4837,14 +4840,14 @@ export class LocalNodeVFS implements NodeVFS {
     const named = (entry: NodeEntry) => entry.absPath || entry.vfsAbsPath;
     for (const root of roots) {
       const node = nodes.get(root.id);
-      if (node && hidesPrivate(access, node)) throw new NodeHoldsPrivateError(named(root), 'remove', true);
+      if (node && hidesHidden(access, node)) throw new NodeHoldsHiddenError(named(root), 'remove', true);
     }
     const rootOf = new Map<NodeId, NodeEntry>(roots.map((root) => [root.id, root]));
     for (const item of levels.flat()) {
       const root = rootOf.get(item.parent.id)!;
       if (!rootOf.has(item.childId)) rootOf.set(item.childId, root);
       const node = nodes.get(item.childId);
-      if (node && hidesPrivate(access, node)) throw new NodeHoldsPrivateError(named(root), 'remove');
+      if (node && hidesHidden(access, node)) throw new NodeHoldsHiddenError(named(root), 'remove');
     }
     for (const level of levels) {
       for (const item of level) {

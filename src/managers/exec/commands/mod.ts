@@ -13,9 +13,9 @@ import { groupList } from './auth/group-list.ts';
 import { groupMembers } from './auth/group-members.ts';
 import { groupRemoveMember } from './auth/group-remove-member.ts';
 import { groupSetRole } from './auth/group-set-role.ts';
-import { groupUse } from './auth/group-use.ts';
 import { groupRename } from './auth/group-rename.ts';
 import { groupResolve } from './auth/group-resolve.ts';
+import { hidden } from './auth/hidden.ts';
 import { groupUpdate } from './auth/group-update.ts';
 import { group } from './auth/group.ts';
 import { userCreate } from './auth/user-create.ts';
@@ -261,10 +261,10 @@ export const COMMAND_NAMES: CmdFunction[] = [
   groupMembers,
   groupRemoveMember,
   groupSetRole,
-  groupUse,
   groupRename,
   groupResolve,
   groupUpdate,
+  hidden,
 
   // Configuration
   config,

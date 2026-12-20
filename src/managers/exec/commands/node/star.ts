@@ -6,7 +6,7 @@
 import { basename, join, resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
-import { matchLinkAccess } from '../../../../lib/access/private-links.ts';
+import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
@@ -79,7 +79,7 @@ export const star = async (cmd: Command): CmdReturn => {
       props: { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o755 },
     });
 
-    // Every name taken, a star of private media the caller does not see now included.
+    // Every name taken, a star of a hidden node the caller does not see now included.
     const usedNames = new Set((await cmd.sys.vfs.children(ADMIN_ACCESS, starsPath)).map((entry) => entry.name));
     const starred: string[] = [];
     for (const target of targets) {

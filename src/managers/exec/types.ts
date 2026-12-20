@@ -150,14 +150,14 @@ export interface TtyIf extends ShellIf {
   /** Make this tty's sign-in, and with `session` its session's, no longer an administrator's (`user-elevate --off`). */
   unelevate(session?: boolean): Promise<string | undefined>;
 
-  /** Turn the private group on in this tty's sign-in and, with `session`, its session's (`group-use`). */
-  privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined>;
+  /** Show hidden nodes in this tty's sign-in and, with `session`, its session's (`hidden on`). */
+  hiddenOn(password: string, session?: boolean): Promise<string | undefined>;
 
   /**
-   * Turn the private group off in this tty's sign-in and, with `session`, its session's
-   * (`group-use --off`), killing what runs there with it on but the command `caller`.
+   * Hide hidden nodes again in this tty's sign-in and, with `session`, its session's
+   * (`hidden off`), killing what runs there seeing them but the command `caller`.
    */
-  privateGroupOff(groupname: string, session?: boolean, caller?: string): Promise<string | undefined>;
+  hiddenOff(session?: boolean, caller?: string): Promise<string | undefined>;
 
   /** Make this tty's sign-in and, with `session`, its session's show things as the group (`show-as --session`). */
   showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined>;

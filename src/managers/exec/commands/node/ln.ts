@@ -1,6 +1,6 @@
 import { basename, dirname, resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { matchLinkAccess } from '../../../../lib/access/private-links.ts';
+import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -59,7 +59,7 @@ export const ln = async (cmd: Command): CmdReturn => {
           },
         },
       );
-      // A link to private media is listed only to whoever may read it.
+      // A link to a hidden node is listed only to whoever may read it.
       await matchLinkAccess(cmd.sys.vfs, [resolve(linkParent, targetArg)]);
     } else {
       // A hard link: the existing node is linked into the new parent.

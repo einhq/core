@@ -1,6 +1,6 @@
 import type { PrimaryGroupSet } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { GroupAttrs, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -33,12 +33,6 @@ export const userSetPrimaryGroup = async (cmd: Command): CmdReturn => {
     const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);
     if (!group) {
       await cmd.writeError(`user set-primary-group: group '${groupname}' not found\n`);
-      return 1;
-    }
-
-    // A primary group counts in every sign-in, so it could never be off.
-    if (isPrivateGroup(group)) {
-      await cmd.writeError(`user set-primary-group: '${groupname}' is a private group, which is never anyone's primary group\n`);
       return 1;
     }
 

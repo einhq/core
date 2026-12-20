@@ -55,7 +55,7 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
             admin: isAdmin(cmd.access),
             gids: cmd.access.gids,
             adminGids: cmd.access.adminGids ?? [],
-            privateGids: cmd.access.privateGids ?? [],
+            seesHidden: cmd.access.seesHidden === true,
             elevated: cmd.access.elevated === true,
             mayElevate,
             ...(shownAs ? { showAs: { groupname: shownAs.name, gid: shownAs.node.attrs.gid, ...(shownAs.node.attrs.title ? { title: shownAs.node.attrs.title } : {}) } } : {}),

@@ -1,22 +1,20 @@
 import { Alert, Button, PasswordInput, Text } from '@mantine/core';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useState } from 'react';
-import type { PrivateGroupUse } from '@ein/api';
-import { privateGroupOn } from '../../signals/user.ts';
-import { privateGroupName } from '../../signals/private-media.ts';
+import { showHidden } from '../../signals/user.ts';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 
-/** `group-use`'s refusal in words, without the command's name in front. */
+/** `hidden`'s refusal in words, without the command's name in front. */
 const problem = (error: unknown): string => {
-  const message = (error instanceof Error ? error.message : String(error)).replace(/^group use:\s*/, '').trim();
+  const message = (error instanceof Error ? error.message : String(error)).replace(/^hidden:\s*/, '').trim();
   return message === 'authentication failed' ? 'That is not your password.' : message;
 };
 
 /**
- * Asks for the password again and turns the private group `group` on in this session's sign-in,
- * then loads the page again, so what the group holds is read and shown.
+ * Asks for the password again and shows hidden things in this session's sign-in (`hidden on`), then
+ * loads the page again, so they are read and shown.
  */
-export function PrivateGroupDialog({ group, onClose }: { group: PrivateGroupUse | null; onClose: () => void }) {
+export function ShowHiddenDialog({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -28,11 +26,11 @@ export function PrivateGroupDialog({ group, onClose }: { group: PrivateGroupUse 
   };
 
   const submit = async () => {
-    if (!group || password === '' || busy) return;
+    if (password === '' || busy) return;
     setBusy(true);
     setError('');
     try {
-      await privateGroupOn(group.groupname, password);
+      await showHidden(password);
       globalThis.location.reload();
     } catch (err) {
       setError(problem(err));
@@ -40,11 +38,10 @@ export function PrivateGroupDialog({ group, onClose }: { group: PrivateGroupUse 
     }
   };
 
-  const name = group ? privateGroupName(group) : '';
   return (
-    <Dialog opened={group !== null} onClose={close} title={`Show ${name}`} icon='eye' pattern='system' size='sm' floating onSubmit={() => void submit()}>
+    <Dialog opened={opened} onClose={close} title='Show hidden' icon='eye' pattern='system' size='sm' floating onSubmit={() => void submit()}>
       <Text size='sm' mb='md'>
-        Enter your password again to see what is private in {name}, in every tab of this sign-in, until you hide it again or sign out.
+        Enter your password again to see what is hidden, in every tab of this sign-in, until you hide it again or sign out.
       </Text>
       {error && (
         <Alert icon={<IconAlertCircle size={16} />} color='red' variant='light' mb='md'>

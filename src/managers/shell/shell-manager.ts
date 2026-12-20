@@ -5,7 +5,6 @@ import { createLogger } from '../logger/mod.ts';
 import type { ManagerIf } from '../types.ts';
 import type { EventSubscription } from '../../vfs/types.ts';
 import { watchElevations } from './elevations.ts';
-import { watchPrivateGroups } from './private-groups.ts';
 import { Shell, ShellConfig } from './shell.ts';
 
 const logger = createLogger('shell-manager');
@@ -35,7 +34,6 @@ export class ShellManager implements ShellManagerIf {
   async init(): Promise<void> {
     this.accessWatch = [
       ...await watchElevations(this.config.vfs, this.config.cem),
-      ...await watchPrivateGroups(this.config.vfs, this.config.cem),
     ];
   }
 
@@ -70,10 +68,12 @@ export class ShellManager implements ShellManagerIf {
         },
         attrs: {
           secret: crypto.randomUUID().replaceAll('-', ''),
+          // The system's own work, which sees hidden nodes as `ADMIN_ACCESS` does.
           access: {
             uid: ADMIN_UID,
             gid: ADMIN_GID,
             gids: [ADMIN_GID],
+            seesHidden: true,
           },
           createdAt: Date.now(),
           lastActivity: Date.now(),

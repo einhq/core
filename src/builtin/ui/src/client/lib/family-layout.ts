@@ -36,6 +36,8 @@ export type FamilyNode = {
   diedQualifier?: 'about' | 'before' | 'after';
   /** Drawn parents — always a subset of `parentCount`. */
   parents: string[];
+  /** The parents who are not blood parents, by path: `foster`, `adoptive` or `step`. */
+  parentKinds?: Record<string, string>;
   children: string[];
   partners: FamilyPartner[];
   /** Every parent, including the ones outside the slice. */
@@ -97,6 +99,8 @@ export type FamilyLines = {
   toY: number;
   /** Who the lines join: the parents, then the children. */
   people: string[];
+  /** What the parents are to the children when not their blood parents: `foster`, `adoptive` or `step`. */
+  kind?: string;
 };
 
 /** The bar joining two partners, and the years the partnership ran: `from` over it, `to` under it. */
@@ -485,33 +489,39 @@ function unionEdges(units: Unit[], graph: FamilyGraph, y: (generation: number) =
 
 /**
  * The families' lines: the children on a row grouped by which of their parents are drawn on one
- * row above them. A child whose parents are on two different rows belongs to a family on each.
+ * row above them, and by what those parents are to them. A child whose parents are on two
+ * different rows belongs to a family on each, and one with a mother and two foster parents to two
+ * families on one row: their blood parent's, and their foster parents'.
  */
 function familyLines(graph: FamilyGraph, cards: Map<string, FamilyCard>): FamilyLines[] {
-  const families = new Map<string, { parents: FamilyCard[]; children: FamilyCard[] }>();
+  const families = new Map<string, { parents: FamilyCard[]; children: FamilyCard[]; kind?: string }>();
 
   for (const card of cards.values()) {
     const node = graph.nodes[card.path];
     if (!node) continue;
-    const byRow = new Map<number, FamilyCard[]>();
+    const byRow = new Map<string, { parents: FamilyCard[]; kind?: string }>();
     for (const parent of node.parents) {
       const from = cards.get(parent);
       // A child drawn on or above its parent's row is not descent as this
       // chart reads it — it is the same tie seen from the other end, and
       // drawing it would put a line through the row between them.
       if (!from || from.generation >= card.generation) continue;
-      byRow.set(from.generation, [...(byRow.get(from.generation) ?? []), from]);
+      const kind = node.parentKinds?.[parent];
+      const group = `${from.generation}:${kind ?? ''}`;
+      const held = byRow.get(group);
+      if (held) held.parents.push(from);
+      else byRow.set(group, { parents: [from], ...(kind ? { kind } : {}) });
     }
-    for (const parents of byRow.values()) {
+    for (const { parents, kind } of byRow.values()) {
       parents.sort((a, b) => a.x - b.x);
-      const key = `${parents.map((parent) => parent.path).join('+')}>${card.generation}`;
+      const key = `${parents.map((parent) => parent.path).join('+')}>${card.generation}${kind ? `:${kind}` : ''}`;
       const family = families.get(key);
       if (family) family.children.push(card);
-      else families.set(key, { parents, children: [card] });
+      else families.set(key, { parents, children: [card], ...(kind ? { kind } : {}) });
     }
   }
 
-  return [...families].map(([key, { parents, children }]) => {
+  return [...families].map(([key, { parents, children, kind }]) => {
     const xs = parents.map((parent) => parent.x + CARD_WIDTH / 2);
     const fromY = parents[0].y + CARD_HEIGHT;
     const toY = children[0].y;
@@ -525,6 +535,7 @@ function familyLines(graph: FamilyGraph, cards: Map<string, FamilyCard>): Family
       children: children.map((child) => child.x + CARD_WIDTH / 2).sort((a, b) => a - b),
       toY,
       people: [...parents, ...children].map((card) => card.path),
+      ...(kind ? { kind } : {}),
     };
   });
 }

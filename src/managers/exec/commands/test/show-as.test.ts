@@ -19,7 +19,6 @@ import type { SessionAttrs } from '../../../../vfs/types/session.ts';
 
 const FAMILY = 7700;
 const FRIENDS = 7701;
-const HIDDEN = 7702;
 const USERS = 1002;
 
 const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => {
@@ -49,11 +48,11 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
 
   try {
     await t.step("setup: anna's albums, shared with the family, with friends, with every account and with no one", async () => {
-      await cmd.shouldSucceed(`group-create family --gid ${FAMILY} && group-create friends --gid ${FRIENDS} && group-create hidden --gid ${HIDDEN} --private`);
+      await cmd.shouldSucceed(`group-create family --gid ${FAMILY} && group-create friends --gid ${FRIENDS}`);
       for (const name of ['anna', 'bo']) {
         await cmd.shouldSucceed(`user-create ${name} && user-passwd ${name} --new-password hunter2 && group-add-member family ${name}`);
       }
-      await cmd.shouldSucceed('group-add-member friends anna && group-add-member hidden anna');
+      await cmd.shouldSucceed('group-add-member friends anna');
       await cmd.shouldSucceed('mkdir -p /share/summer /share/party /share/everyone /share/mine');
       const anna = await accessOf('anna');
       await own(anna.uid, FAMILY, 0o750, '/share/summer');
@@ -125,10 +124,9 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertFalse(await vfs.exists(ADMIN_ACCESS, '/share/summer/new.jpg'));
     });
 
-    await t.step('only a group of the caller is shown as, and neither the administrators nor a private group', async () => {
+    await t.step('only a group of the caller is shown as, and not the administrators', async () => {
       const anna = testCommands(await signIn('anna'));
       await anna.shouldFailWith('show-as admin ls /', "'admin' sees everything");
-      await anna.shouldFailWith('show-as hidden ls /', "'hidden' is a private group");
       await anna.shouldFailWith('show-as nobody-here ls /', "no group 'nobody-here'");
       await testCommands(await signIn('bo')).shouldFailWith('show-as friends ls /', "not in the group 'friends'");
       await anna.shouldFailWith("show-as family 'show-as friends ls /'", 'already shows things as another group');
@@ -189,7 +187,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
         await shell.execString("show-as family 'echo /share/summer > /dev/hall-tv/show'");
         assertEquals([given.at(-1)?.showAs, given.at(-1)?.uid], [FAMILY, anna.uid]);
         await testCommands(shell).shouldFail("show-as family 'echo note > /share/mine/note.jpg'");
-        assertEquals(await show('?as=hidden'), { status: 400, text: "'hidden' is a private group, what is kept from others: show things as one of your other groups" });
+        assertEquals(await show('?as=admin'), { status: 400, text: "'admin' sees everything: show things as one of your other groups" });
       } finally {
         unregister();
       }
@@ -222,7 +220,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       const nav = await page.execJson<{ topbar: { id: string }[] }>('ui-nav');
       assertFalse(nav.topbar.some((entry) => entry.id === 'ui.create'));
       await testCommands(terminal).shouldFailWith('show-as friends ls /', 'already shows things as another group');
-      await testCommands(terminal).shouldFailWith('group-use --session hidden --password=hunter2', 'shows things as a group');
+      await testCommands(terminal).shouldFailWith('hidden on --session --password=hunter2', 'shows things as a group');
       // A line shown as the same group runs as it is.
       assertEquals(await listed(terminal, 'show-as family ls /share/summer'), ['beach.jpg']);
 

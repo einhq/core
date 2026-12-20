@@ -52,11 +52,13 @@ export { DEVICES_GROUPNAME } from '../api/devices.ts';
  */
 export const modeUnder = (parentMode: number): number => 0o750 | (parentMode & 0o025);
 
+/** The system's own work: an administrator that sees hidden nodes too. */
 export const ADMIN_ACCESS: Access = {
   uid: ADMIN_UID,
   gid: ADMIN_GID,
   gids: [ADMIN_GID],
   admin: true,
+  seesHidden: true,
 };
 
 export const GUEST_ACCESS: Access = {

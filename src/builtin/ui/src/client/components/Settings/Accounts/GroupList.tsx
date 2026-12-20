@@ -1,4 +1,4 @@
-import { Badge, Box, Switch, Text, VisuallyHidden } from '@mantine/core';
+import { Box, Switch, Text, VisuallyHidden } from '@mantine/core';
 import type { ReactNode } from 'react';
 import type { GroupEntry, UserEntry } from '@ein/api';
 import { displayName, membershipOf } from '../../../lib/accounts.ts';
@@ -54,13 +54,6 @@ function Members({ group, users }: { group: GroupEntry; users: UserEntry[] }) {
   );
 }
 
-/** The mark of a private group, which is off in its members' sign-ins until they turn it on with their password. */
-export const OffAtSignIn = () => (
-  <Badge size='xs' variant='light' color='grape' tt='none' style={{ flex: 'none' }} title='Its members see what it holds only once they turn it on with their password'>
-    Off at sign-in
-  </Badge>
-);
-
 /** The groups, narrowed by the filter, each opening its panel; the switch at the foot shows personal groups too. */
 export function GroupList({ groups, users, selected, onSelect, filter, onFilter, loading, action, scrolls, showPersonal, onShowPersonal }: GroupListProps) {
   const shown = groups.filter((group) => matchesText([group.title, group.groupname, group.description], filter));
@@ -74,12 +67,7 @@ export function GroupList({ groups, users, selected, onSelect, filter, onFilter,
       avatar={<GroupAvatar role={group.role} size={36} />}
       title={displayName(group)}
       subtitle={group.groupname}
-      aside={
-        <>
-          {group.private && <OffAtSignIn />}
-          <Members group={group} users={users} />
-        </>
-      }
+      aside={<Members group={group} users={users} />}
     />
   );
   return (

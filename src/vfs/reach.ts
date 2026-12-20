@@ -7,6 +7,7 @@
 
 import {
   type Access,
+  hidesBelow,
   normalizeReach,
   passes,
   REACH_EVERYONE,
@@ -133,17 +134,18 @@ export class ReachClasses {
   /** The reach of a child through `parent` alone. */
   async under(parent: ReachParent): Promise<number> {
     const grants = passes(parent.ownership);
-    const memo = `${parent.reach}|${grants.join(',')}`;
+    const hidden = hidesBelow(parent.ownership);
+    const memo = `${parent.reach}|${grants.join(',')}|${hidden ? 'h' : ''}`;
     const known = this.through.get(memo);
     if (known !== undefined) return known;
     const reach = parent.reach === null ? REACH_NOBODY : this.formula(parent.reach);
     if (reach === undefined) throw new Error(`reach class ${parent.reach} is unknown`);
-    const id = await this.intern(reachThrough(reach, grants));
+    const id = await this.intern(reachThrough(reach, grants, hidden));
     this.through.set(memo, id);
     return id;
   }
 
-  /** The classes admitting `access` (administrators aside), among those known. */
+  /** The classes admitting `access`, among those known. */
   admitted(access: Access, now = Date.now()): Set<number> {
     const key = reachAccessKey(access, now);
     let entry = this.admittedBy.get(key);
@@ -224,4 +226,5 @@ export const namedBy = (formulas: ReachFormula[]): { uids: number[]; gids: numbe
 };
 
 /** Whether who `before` and `after` let through differ, so what is below them must be refreshed. */
-export const passesChanged = (before: Ownership, after: Ownership): boolean => passes(before).join(',') !== passes(after).join(',');
+export const passesChanged = (before: Ownership, after: Ownership): boolean =>
+  passes(before).join(',') !== passes(after).join(',') || hidesBelow(before) !== hidesBelow(after);

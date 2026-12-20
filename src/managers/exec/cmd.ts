@@ -404,12 +404,12 @@ export class Cmd implements Command {
     return this._opts.tty.unelevate(session);
   }
 
-  async privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined> {
-    return this._opts.tty.privateGroupOn(groupname, password, session);
+  async hiddenOn(password: string, session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.hiddenOn(password, session);
   }
 
-  async privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined> {
-    return this._opts.tty.privateGroupOff(groupname, session, this.id);
+  async hiddenOff(session?: boolean): Promise<string | undefined> {
+    return this._opts.tty.hiddenOff(session, this.id);
   }
 
   async showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined> {

@@ -8,7 +8,7 @@
 import { basename, resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
-import { matchLinkAccess } from '../../../../lib/access/private-links.ts';
+import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
@@ -61,7 +61,7 @@ const labelAdd = async (cmd: Command, path: string, labels: string[]): Promise<n
     const tagDir = await ensureTagDir(cmd, label);
     if (await findTagLink(cmd, tagDir, path)) continue;
 
-    // Every name taken, a link to private media the caller does not see included.
+    // Every name taken, a link to a hidden node the caller does not see included.
     const children = await cmd.sys.vfs.children(ADMIN_ACCESS, tagDir);
     const usedNames = new Set(children.map((c) => c.name));
     let name = basename(path);
@@ -73,7 +73,7 @@ const labelAdd = async (cmd: Command, path: string, labels: string[]): Promise<n
     });
     linked = true;
   }
-  // A tag's link to private media is listed only to whoever may read it.
+  // A tag's link to a hidden node is listed only to whoever may read it.
   if (linked) await matchLinkAccess(cmd.sys.vfs, [path]);
 
   if (cmd.json) {
@@ -118,7 +118,7 @@ const labelList = async (cmd: Command, path?: string): Promise<number> => {
   }
 
   // Every label in use, by the nodes that carry it and the reader may read: a tag link is anyone's
-  // to read, whatever it points at, so counting the links would count private media too.
+  // to read, whatever it points at, so counting the links would count hidden nodes too.
   const buckets = await cmd.sys.vfs.aggregate(cmd.access, { where: [{ ref: 'labels', op: 'exists' }], group: [{ ref: 'labels', each: true }] });
   const entries: LabelEntry[] = buckets.filter((bucket) => bucket.count > 0 && validLabel(bucket.key[0]))
     .map((bucket) => ({ label: bucket.key[0], count: bucket.count }))

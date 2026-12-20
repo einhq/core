@@ -18,16 +18,16 @@ import { savedAnswerShown, shellClientConnected } from './shell-client.ts';
 
 /**
  * Who reads, as what is kept is kept for: an account, apart when its sign-in is an administrator's,
- * for each set of private groups it has on (`group-use`) and for each group it shows things as
+ * apart when it shows hidden things (`hidden on`), and for each group it shows things as
  * (`show-as --session`), or null for the guest and for a share link's visitor, for whom nothing is kept.
  */
 export const readerOf = (whoami: Whoami): string | null => {
   if (whoami.username === 'guest') return null;
-  // A private group turned on reads more, which must not be shown once it is off again.
-  const on = (whoami.privateGids ?? []).filter((gid) => whoami.gids.includes(gid)).sort((a, b) => a - b);
+  // Showing hidden things reads more, which must not be shown once they are hidden again.
+  const hidden = whoami.seesHidden ? ':hidden' : '';
   // A sign-in shown as a group reads less, and is kept apart so that what it keeps holds nothing more.
   const as = whoami.showAs ? `:as${whoami.showAs.gid}` : '';
-  return `${whoami.uid}${whoami.admin ? ':admin' : ''}${on.length > 0 ? `:${on.join(',')}` : ''}${as}`;
+  return `${whoami.uid}${whoami.admin ? ':admin' : ''}${hidden}${as}`;
 };
 
 /** Empty what this device keeps for a reader, the answers, the files and the recent searches, and keep what follows for `next`. */

@@ -92,8 +92,8 @@ export type AuditEntry = AuditRecord & { username?: string };
 
 /**
  * What happened. `download` is an original file's contents sent to someone, saved or shown;
- * `download-archive` a selection sent as one zip; `link-open` a share link opened; `group-on` a
- * private group turned on with the password (`group-use`); `show-as` a sign-in made to show things as
+ * `download-archive` a selection sent as one zip; `link-open` a share link opened; `hidden-on`
+ * hidden nodes shown with the password (`hidden on`); `show-as` a sign-in made to show things as
  * one of its groups and `show-as-stop` the password given to show everything again (`show-as --session`).
  */
 export type AccessEvent =
@@ -102,8 +102,8 @@ export type AccessEvent =
   | 'sign-out'
   | 'elevate'
   | 'elevate-failed'
-  | 'group-on'
-  | 'group-on-failed'
+  | 'hidden-on'
+  | 'hidden-on-failed'
   | 'show-as'
   | 'show-as-stop'
   | 'show-as-stop-failed'
@@ -117,8 +117,8 @@ export const ACCESS_EVENTS: readonly AccessEvent[] = [
   'sign-out',
   'elevate',
   'elevate-failed',
-  'group-on',
-  'group-on-failed',
+  'hidden-on',
+  'hidden-on-failed',
   'show-as',
   'show-as-stop',
   'show-as-stop-failed',
@@ -158,13 +158,13 @@ export type AccessRecord = {
    * a pairing code when it is paired, and with its token when it opens a session.
    */
   method?: 'password' | 'publickey' | 'pairing' | 'token';
-  /** A failed sign-in, elevation or `group-on`: why, as the client was told. */
+  /** A failed sign-in, elevation or `hidden-on`: why, as the client was told. */
   reason?: string;
   /** `link-open`, and a download made through a share link: the link's id. */
   linkId?: string;
   /**
    * `link-open`: what the link opens. `download`: the file. `download-archive`: the folder holding
-   * the selection. `group-on`: the group.
+   * the selection.
    */
   path?: NodePath;
   /** `download-archive`: how many files the zip holds. */

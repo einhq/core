@@ -13,7 +13,6 @@ import { GroupAvatar } from '../../Identity/GroupAvatar.tsx';
 import { Checklist, type ChecklistItem } from './Checklist.tsx';
 import { DeleteConfirm, Done, Note, PanelHeader, PanelSection, useInlineConfirm } from './PanelParts.tsx';
 import { RenameSection } from './RenameSection.tsx';
-import { OffAtSignIn } from './GroupList.tsx';
 import type { Accounts } from './useAccounts.ts';
 
 type GroupPanelProps = {
@@ -80,7 +79,6 @@ export function GroupPanel({ group, users, groups, run, administrator, onDeleted
           badges={
             <>
               <Badge size='sm' variant='light' tt='none'>You are its admin</Badge>
-              {group.private && <OffAtSignIn />}
               <Badge size='sm' variant='default' tt='none'>{countOf(memberCount(group, users), 'member', 'members')}</Badge>
             </>
           }
@@ -102,7 +100,6 @@ export function GroupPanel({ group, users, groups, run, administrator, onDeleted
           <>
             {group.role && <Badge size='sm' variant='outline' color='gray' tt='none'>Built in</Badge>}
             {owner && <Badge size='sm' variant='light' color='gray' tt='none'>{owner.username}'s own group</Badge>}
-            {group.private && <OffAtSignIn />}
             <Badge size='sm' variant='default' tt='none'>{countOf(memberCount(group, users), 'member', 'members')}</Badge>
           </>
         }
@@ -127,12 +124,6 @@ export function GroupPanel({ group, users, groups, run, administrator, onDeleted
       )}
       <MembersSection group={group} users={users} run={run} administrator onOpenUser={onOpenUser} />
       <Divider />
-      {!group.role && !owner && (
-        <>
-          <PrivateSection group={group} run={run} />
-          <Divider />
-        </>
-      )}
       {(!group.role || group.role === 'everyone') && !owner && (
         <>
           <HomeSection group={group} run={run} />
@@ -372,45 +363,6 @@ function MembersSection({ group, users, run, administrator, onOpenUser }: Sectio
           ))}.{hasAdmins(group) && " They can't be its admins."}
         </Note>
       )}
-    </PanelSection>
-  );
-}
-
-/**
- * Whether the group is private: off in its members' sign-ins until each turns it on with their
- * password, from the account menu, and what is private media in it shows only then.
- */
-function PrivateSection({ group, run }: SectionProps) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const on = group.private === true;
-
-  const toggle = async (next: boolean) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await run<GroupUpdated>(`group-update ${shq(group.groupname)} ${next ? '--private' : '--no-private'}`);
-    } catch (err) {
-      setError(describeNodeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <PanelSection
-      title='Private'
-      lead='A private group is off when its members sign in. Each turns it on with their password from the account menu, and only then sees what is private in it.'
-      error={error}
-      onDismiss={() => setError(null)}
-    >
-      <Switch
-        checked={on}
-        disabled={busy}
-        onChange={(event) => toggle(event.currentTarget.checked)}
-        label={on ? 'Off at sign-in' : 'On whenever its members sign in'}
-        description={on ? 'Making it ordinary shows what it holds in every sign-in of its members at once.' : undefined}
-      />
     </PanelSection>
   );
 }

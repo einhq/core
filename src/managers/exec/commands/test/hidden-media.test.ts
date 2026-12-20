@@ -1,12 +1,11 @@
 /**
- * Private media (EIN-2042) gives nothing away through what is derived from it or kept of it. A
- * folder holding private media its caller cannot see is neither removed nor moved by them, and
- * nothing of it goes first; a recursive delete that would stop part-way stops before anything goes.
- * A file read only through a private group that is on is not kept by the browser. A screen never
- * reads with a private group. Labels count only what the reader may read, and a share link's or a
- * screen's session loses a group made private. A softlink to private media, or into a private
- * album, is listed only to whoever may read what it leads to (EIN-2075). Run on the memory store,
- * and on PostgreSQL when EIN_TEST_PG is set.
+ * Hidden media (EIN-2042, EIN-2119) gives nothing away through what is derived from it or kept of
+ * it. A folder holding a hidden node its caller does not see is neither removed nor moved by them,
+ * and nothing of it goes first; a recursive delete that would stop part-way stops before anything
+ * goes. A file read only by showing hidden things is not kept by the browser. A screen never sees
+ * hidden things. Labels count only what the reader may read. A softlink to a hidden node, or into a
+ * hidden album, is listed only to whoever may read what it leads to (EIN-2075). Run on the memory
+ * store, and on PostgreSQL when EIN_TEST_PG is set.
  */
 
 import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
@@ -15,17 +14,20 @@ import { type Access, ADMIN_ACCESS, storedAccess } from '../../../../lib/access/
 import { TAGS_ROOT } from '../../../../lib/paths.ts';
 import type { LabelEntry, StarEntry } from '../../../../lib/api/mod.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
+import { MODE_HIDDEN } from '../../../../lib/mode/mod.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
 import { ShellClient, testCommands } from '../../../../testing/mod.ts';
 import { SystemTestHarness, type SystemTestOptions } from '../../../../testing/system-test-harness.ts';
-import { NodeHoldsPrivateError } from '../../../../vfs/errors.ts';
+import { NodeHoldsHiddenError } from '../../../../vfs/errors.ts';
 import type { SessionAttrs } from '../../../../vfs/types/session.ts';
 
 const FAMILY = 7600;
-const HIDDEN = 7601;
 
-/** What hides a node from everyone but the private group's members while the group is on. */
-const MAKE_PRIVATE = `access-set --group hidden --mode 0070 -b --drop-links --pin`;
+/** What makes a node its owner's alone, and hidden. */
+const MAKE_PRIVATE = `access-set --mode 0700 -b --drop-links --pin --hide`;
+
+/** Private media's mode. */
+const PRIVATE = 0o700 | MODE_HIDDEN;
 
 const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => {
   const harness = new SystemTestHarness({ ssh: false, boot: true, ...options });
@@ -39,10 +41,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
     return shell;
   };
   const accessOf = (username: string): Promise<Access> => accessOfUser(vfs, ADMIN_ACCESS, username);
-  const withHidden = async (username: string): Promise<Access> => {
-    const access = await accessOf(username);
-    return { ...access, gids: [...access.gids, HIDDEN] };
-  };
+  const withHidden = async (username: string): Promise<Access> => ({ ...await accessOf(username), seesHidden: true });
   const fails = async (shell: ShellClient, command: string, message: string) => {
     const result = await shell.exec(command);
     assertFalse(result.success, `${command} succeeded`);
@@ -71,48 +70,47 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
   };
 
   try {
-    await t.step('setup: a family, a private group, and an album with a private photo among others', async () => {
-      await cmd.shouldSucceed(`group-create family --gid ${FAMILY} && group-create hidden --gid ${HIDDEN} --private`);
+    await t.step('setup: a family, and an album with a private photo among others', async () => {
+      await cmd.shouldSucceed(`group-create family --gid ${FAMILY}`);
       for (const name of ['anna', 'bo']) {
         await cmd.shouldSucceed(`user-create ${name} && user-passwd ${name} --new-password hunter2 && group-add-member family ${name}`);
       }
-      await cmd.shouldSucceed('group-add-member hidden anna');
       await cmd.shouldSucceed('mkdir -p /share && chmod 1777 /share');
       await cmd.shouldSucceed('mkdir /share/album /share/other');
       await own((await accessOf('anna')).uid, FAMILY, 0o770, '/share/album', '/share/other');
       await photo('/share/album', 'beach.jpg');
       await photo('/share/album', 'secret.jpg');
       await testCommands(await signIn('anna')).shouldSucceed(`${MAKE_PRIVATE} /share/album/secret.jpg`);
-      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/album/secret.jpg/thumbnails/grid.webp')).props.mode, 0o070);
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/album/secret.jpg/thumbnails/grid.webp')).props.mode, PRIVATE);
     });
 
-    await t.step('a folder holding private media is not removed by whoever cannot see it, and nothing in it goes', async () => {
+    await t.step('a folder holding hidden media is not removed by whoever does not see it, and nothing in it goes', async () => {
       const kept = ['/share/album/beach.jpg/thumbnails/grid.webp', '/share/album/secret.jpg/thumbnails/grid.webp'];
       for (const name of ['anna', 'bo']) {
         const shell = await signIn(name);
-        await fails(shell, 'rm -r /share/album', "'/share/album' holds private media you cannot see");
-        await fails(shell, 'trash put /share/album', "'/share/album' holds private media you cannot see");
+        await fails(shell, 'rm -r /share/album', "'/share/album' holds something hidden");
+        await fails(shell, 'trash put /share/album', "'/share/album' holds something hidden");
         await there('/share/album', ...kept);
       }
-      // Its owner cannot remove it by name with the group off either, alone or with what it holds.
+      // Its owner cannot remove it by name with hidden things hidden either, alone or with what it holds.
       const anna = await accessOf('anna');
       for (const recursive of [false, true]) {
         await assertRejects(
           () => vfs.unlink(anna, '/share/album/secret.jpg', '/share/album', { recursive }),
-          NodeHoldsPrivateError,
-          "'/share/album/secret.jpg' is private media you cannot see",
+          NodeHoldsHiddenError,
+          "'/share/album/secret.jpg' is something hidden",
         );
       }
-      await fails(await signIn('anna'), 'rm -r /share/album/secret.jpg', "'/share/album/secret.jpg' is private media you cannot see");
+      await fails(await signIn('anna'), 'rm -r /share/album/secret.jpg', "'/share/album/secret.jpg' is something hidden");
       await there(...kept);
     });
 
-    await t.step('a folder holding private media moves only within its folder, or once the group is on', async () => {
+    await t.step('a folder holding hidden media moves only within its folder, or once hidden things show', async () => {
       const anna = await signIn('anna');
-      await fails(anna, 'mv /share/album /share/other/', "'/share/album' holds private media you cannot see");
+      await fails(anna, 'mv /share/album /share/other/', "'/share/album' holds something hidden");
       await there('/share/album/secret.jpg');
       await testCommands(anna).shouldSucceed('mv /share/album /share/renamed && mv /share/renamed /share/album');
-      await testCommands(anna).shouldSucceed('group-use hidden --password=hunter2');
+      await testCommands(anna).shouldSucceed('hidden on --password=hunter2');
       await testCommands(anna).shouldSucceed('mv /share/album /share/other/album && mv /share/other/album /share/album');
       await there('/share/album/secret.jpg/thumbnails/grid.webp');
     });
@@ -127,7 +125,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       await cmd.shouldSucceed('rm -r /share/mixed');
     });
 
-    await t.step('a file read only through a private group that is on goes out not to be stored', async () => {
+    await t.step('a file read only by showing hidden things goes out not to be stored', async () => {
       const on = await harness.createHttpSession({ ...await withHidden('anna'), sid: crypto.randomUUID() });
       const off = await harness.createHttpSession({ ...await accessOf('anna'), sid: crypto.randomUUID() });
       const get = async (cookie: string, path: string) => {
@@ -142,11 +140,11 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertFalse((await get(off.cookie, '/share/album/secret.jpg/thumbnails/grid.webp')).status === 200);
     });
 
-    await t.step('a screen never reads with a private group, whoever casts with it on', async () => {
+    await t.step('a screen never sees hidden things, whoever casts showing them', async () => {
       const on = await withHidden('anna');
       await assertRejects(() => devices.fileTicket(on, '/share/album/secret.jpg'));
       const ticket = await devices.fileTicket(on, '/share/album/beach.jpg');
-      assertFalse(devices.fileTicketAccess(ticket, '/share/album/beach.jpg')?.gids.includes(HIDDEN));
+      assertEquals(devices.fileTicketAccess(ticket, '/share/album/beach.jpg')?.seesHidden, undefined);
       const page = devices.pageSignIn(on, '/');
       const res = await fetch(`${baseUrl}${page}`, { redirect: 'manual' });
       await res.body?.cancel();
@@ -154,13 +152,13 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       const sessions = await vfs.children<SessionAttrs>(ADMIN_ACCESS, '/var/sessions');
       const opened = sessions.map((entry) => storedAccess(entry.node.attrs.access)).find((access) => access.link?.id === 'page');
       assert(opened);
-      assertFalse(opened.gids.includes(HIDDEN));
+      assertEquals(opened.seesHidden, undefined);
       await devices.endPageSignIn(page);
     });
 
     await t.step('labels count only what the reader may read', async () => {
       const anna = await signIn('anna');
-      await testCommands(anna).shouldSucceed('group-use hidden --password=hunter2');
+      await testCommands(anna).shouldSucceed('hidden on --password=hunter2');
       await testCommands(anna).shouldSucceed('label add /share/album/secret.jpg sailboat && label add /share/album/beach.jpg sailboat harbour');
       const labels = async (shell: ShellClient) => await shell.execJson<LabelEntry[]>('label list');
       assertEquals(await labels(anna), [{ label: 'harbour', count: 1 }, { label: 'sailboat', count: 2 }]);
@@ -184,7 +182,7 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       await anna.shouldSucceed(`${MAKE_PRIVATE} /share/album/harbour.jpg`);
       for (const link of links) {
         const { props } = await vfs.get(ADMIN_ACCESS, link, { readlink: true });
-        assertEquals([props.gid, props.mode], [HIDDEN, 0o070], link);
+        assertEquals([props.uid, props.mode], [(await accessOf('anna')).uid, PRIVATE], link);
       }
       assertEquals(await listed(await accessOf('bo')), []);
       assertEquals(await listed(await accessOf('anna')), []);
@@ -192,8 +190,8 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
 
       // Shared with the family again: anyone's links once more.
       const on = testCommands(await signIn('anna'));
-      await on.shouldSucceed('group-use hidden --password=hunter2');
-      await on.shouldSucceed('access-set --group family --mode 0770 --unpin /share/album/harbour.jpg');
+      await on.shouldSucceed('hidden on --password=hunter2');
+      await on.shouldSucceed('access-set --group family --mode 0770 --unpin --unhide /share/album/harbour.jpg');
       assertEquals(await listed(await accessOf('bo')), links);
       for (const link of links) {
         const { props } = await vfs.get(ADMIN_ACCESS, link, { readlink: true });
@@ -209,36 +207,26 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       const bo = testCommands(await signIn('bo'));
       await bo.shouldSucceed('ln -s /share/trip/pier.jpg /share/other/pier && mkdir /share/bo && ln -s /share/trip/pier.jpg /share/bo/pier');
       await testCommands(await signIn('anna')).shouldSucceed(`${MAKE_PRIVATE} --no-recursive /share/trip`);
-      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, 0o070);
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, PRIVATE);
       assertFalse((await vfs.children(await accessOf('bo'), '/share/other')).some((entry) => entry.name === 'pier'));
 
       // A folder's access changed from above leaves the hidden link as it is; a link holds no
-      // private media, so its folder goes as any other.
+      // hidden media, so its folder goes as any other.
       await cmd.shouldSucceed('access-set --mode 0775 /share/other');
-      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, 0o070);
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/share/other/pier', { readlink: true })).props.mode, PRIVATE);
       await bo.shouldSucceed('rm -r /share/bo');
       assertFalse(await vfs.exists(ADMIN_ACCESS, '/share/bo'));
 
       const shell = await signIn('anna');
       const on = testCommands(shell);
-      await on.shouldSucceed('group-use hidden --password=hunter2');
+      await on.shouldSucceed('hidden on --password=hunter2');
       await on.shouldSucceed('label add /share/album/secret.jpg lighthouse && star /share/album/secret.jpg');
       const tagged = await vfs.children(ADMIN_ACCESS, `${TAGS_ROOT}/lighthouse`);
       const secret = tagged.find((entry) => entry.node.props.softlink === '/share/album/secret.jpg');
-      assertEquals([secret?.node.props.gid, secret?.node.props.mode], [HIDDEN, 0o070]);
+      assertEquals(secret?.node.props.mode, PRIVATE);
       assertFalse((await vfs.children(await accessOf('bo'), `${TAGS_ROOT}/lighthouse`)).some((entry) => entry.name === secret?.name));
       assertEquals((await shell.execJson<StarEntry[]>('star list')).map((star) => star.target), ['/share/album/secret.jpg']);
       assertEquals(await (await signIn('anna')).execJson<StarEntry[]>('star list'), []);
-    });
-
-    await t.step("a share link's session showing things as an account loses a group made private", async () => {
-      const bo = await accessOf('bo');
-      const { sessionPath } = await harness.createHttpSession({ uid: bo.uid, gid: bo.gid, gids: [...bo.gids], link: { id: 'shown-as-bo' } });
-      const stored = () => vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath).then((node) => storedAccess(node.attrs.access));
-      assert((await stored()).gids.includes(FAMILY));
-      await cmd.shouldSucceed('group-update family --private');
-      assertFalse((await stored()).gids.includes(FAMILY));
-      await cmd.shouldSucceed('group-update family --no-private');
     });
   } finally {
     for (const shell of shells) shell.close();
@@ -247,9 +235,9 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
   }
 };
 
-Deno.test({ name: 'private media: memory store', sanitizeResources: false, sanitizeOps: false }, scenario({}));
+Deno.test({ name: 'hidden media: memory store', sanitizeResources: false, sanitizeOps: false }, scenario({}));
 
-Deno.test({ name: 'private media: PostgreSQL', ignore: !PG_URL, sanitizeResources: false, sanitizeOps: false }, async (t) => {
+Deno.test({ name: 'hidden media: PostgreSQL', ignore: !PG_URL, sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const pg = pgTestContext();
   try {
     await scenario({ pg: { pool: pg.pool, prefix: pg.prefix } })(t);

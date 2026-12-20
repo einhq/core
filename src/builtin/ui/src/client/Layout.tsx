@@ -259,7 +259,7 @@ function Frame({ children }: Props) {
   useEffect(() => {
     if (authenticated) return watchSession();
   }, [authenticated]);
-  // A private group turned off in another tab takes what it held out of this one too.
+  // Hidden things hidden again in another tab take what they showed out of this one too.
   useEffect(() => {
     if (authenticated) return watchSignInChanges();
   }, [authenticated]);

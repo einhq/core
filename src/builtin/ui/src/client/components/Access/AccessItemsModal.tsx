@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Radio, Stack, Text } from '@mantine/core';
-import { IconAlertCircle, IconEye, IconEyeOff, IconLockAccess } from '@tabler/icons-react';
+import { IconAlertCircle, IconEye, IconEyeOff, IconLock, IconLockAccess, IconLockOpen } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { useEffect, useState } from 'react';
 import type { AccessInfo, AccessSetResult } from '@ein/api';
@@ -7,12 +7,12 @@ import type { MediaSelection } from '../../hooks/useMediaSelection.ts';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { useShare } from '../../hooks/useShare.ts';
 import { countOf } from '../../lib/count-of.ts';
-import { buildReferenceCommand, buildShareCommand, lockedPrivateGrant, openingDraft, type ShareDraft } from '../../lib/share.ts';
+import { buildReferenceCommand, buildShareCommand, openingDraft, type ShareDraft } from '../../lib/share.ts';
 import { shq } from '../../lib/shquote.ts';
 import type { MediaItem } from '../../signals/album.ts';
 import { notify } from '../../signals/notify.ts';
 import { noteSharingChanged } from '../../signals/share.ts';
-import { isOwnPrivateMedia, makeNotPrivate, mayMakePrivate, openMakePrivate } from '../../signals/private-media.ts';
+import { isHiddenMedia, isOwnPrivateMedia, makeNotPrivate, mayHide, mayMakePrivate, openMakePrivate, setHidden } from '../../signals/private-media.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
@@ -151,7 +151,6 @@ function AccessItemsModal({ opened, onClose, album, items, onSaved }: AccessItem
                 count={items.length}
                 editable
                 showMembers={access?.admin === true}
-                lockedKey={lockedPrivateGrant(draft, info.groups)}
               />
             </AccessSection>
           )}
@@ -192,9 +191,8 @@ export function AccessSelectionAction({ selection, items, album }: { selection: 
 }
 
 /**
- * The selection bar's Make private, for someone in a private group: the chosen media in one of their
- * private groups, shown only while it is on. When all of it is private already it is Make not
- * private, which shares each like what holds it, its album, again.
+ * The selection bar's Make private: the chosen media made its owner's alone. When all of it is
+ * private already it is Make not private, which shares each like what holds it, its album, again.
  */
 export function PrivateSelectionAction({ selection, items }: { selection: MediaSelection; items: MediaItem[] }) {
   useSignals();
@@ -214,7 +212,7 @@ export function PrivateSelectionAction({ selection, items }: { selection: MediaS
       }
     };
     return (
-      <SelectionActionButton icon={<IconEye size={14} />} onClick={() => void unhide()} loading={busy}>
+      <SelectionActionButton icon={<IconLockOpen size={14} />} onClick={() => void unhide()} loading={busy}>
         Make not private
       </SelectionActionButton>
     );
@@ -223,7 +221,7 @@ export function PrivateSelectionAction({ selection, items }: { selection: MediaS
   const hidden = selected.filter((item) => !isOwnPrivateMedia(item.ownership));
   return (
     <SelectionActionButton
-      icon={<IconEyeOff size={14} />}
+      icon={<IconLock size={14} />}
       disabled={hidden.length === 0}
       onClick={() =>
         openMakePrivate({
@@ -233,6 +231,32 @@ export function PrivateSelectionAction({ selection, items }: { selection: MediaS
         })}
     >
       Make private
+    </SelectionActionButton>
+  );
+}
+
+/**
+ * The selection bar's Hide: the chosen media hidden, its sharing as it is, so it shows only while a
+ * sign-in shows hidden things. When all of it is hidden already it is Unhide. Offered for what the
+ * reader may hide, its own or as an administrator, and done to that alone.
+ */
+export function HiddenSelectionAction({ selection, items }: { selection: MediaSelection; items: MediaItem[] }) {
+  useSignals();
+  const [busy, setBusy] = useState(false);
+  const selected = items.filter((item) => selection.selected.has(item.path) && mayHide(item.ownership));
+  if (!mayMakePrivate() || selected.length === 0) return null;
+  const allHidden = selected.every((item) => isHiddenMedia(item.ownership));
+  const change = async () => {
+    setBusy(true);
+    try {
+      if (await setHidden(selected.filter((item) => isHiddenMedia(item.ownership) === allHidden).map((item) => item.path), !allHidden)) selection.clear();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SelectionActionButton icon={allHidden ? <IconEye size={14} /> : <IconEyeOff size={14} />} onClick={() => void change()} loading={busy}>
+      {allHidden ? 'Unhide' : 'Hide'}
     </SelectionActionButton>
   );
 }

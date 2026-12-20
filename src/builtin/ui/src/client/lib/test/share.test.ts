@@ -5,18 +5,19 @@ import {
   audienceWords,
   buildDefaultSharingCommand,
   buildFollowAllCommand,
+  buildHideCommand,
   buildMakePrivateCommand,
   buildReferenceCommand,
   buildShareCommand,
   defaultDraft,
-  draftPrivateGroup,
   draftVisibility,
   everyoneLevel,
   grantKey,
   groupLevel,
+  HIDDEN_BIT,
+  isHiddenNode,
   isPrivateMedia,
   listedGrants,
-  lockedPrivateGrant,
   openingDraft,
   ownershipAudience,
   ownershipVisibility,
@@ -24,7 +25,6 @@ import {
   visitorsSee,
   withEveryoneLevel,
   withGrant,
-  withGrantLevel,
   withGroupLevel,
   withoutGrant,
   withVisitors,
@@ -239,39 +239,33 @@ Deno.test('the admins who edit are named, the rest counted', () => {
   assertEquals(adminsEditText({ count: 3 }), 'Its 3 admins can edit');
 });
 
-Deno.test('private media is a private group with bits and an owner without: made so in one access-set, kept out of every link', () => {
-  assertEquals(isPrivateMedia({ mode: 0o070, gid: 7501 }, [7501]), true);
-  assertEquals(isPrivateMedia({ mode: 0o050, gid: 7501 }, [7501]), true);
-  // An ordinary group, an owner with bits, or a group with none is not.
-  assertEquals(isPrivateMedia({ mode: 0o070, gid: 2000 }, [7501]), false);
-  assertEquals(isPrivateMedia({ mode: 0o770, gid: 7501 }, [7501]), false);
-  assertEquals(isPrivateMedia({ mode: 0o000, gid: 7501 }, [7501]), false);
-  assertEquals(buildMakePrivateCommand(['/a/1.jpg', '/a/2.jpg'], 'anna-private'), "access-set '/a/1.jpg' '/a/2.jpg' --group 'anna-private' --mode 0070 -b --drop-links --pin");
-  // An album alone: what it holds is hidden with it, and has its own access for when it is not.
-  assertEquals(
-    buildMakePrivateCommand(['/a'], 'anna-private', { recursive: false }),
-    "access-set '/a' --group 'anna-private' --mode 0070 -b --drop-links --pin --no-recursive",
-  );
+Deno.test("private is its owner's alone and hidden is apart from it: each made in one access-set", () => {
+  assertEquals(isPrivateMedia({ mode: 0o700, uid: 42 }, 42), true);
+  assertEquals(isPrivateMedia({ mode: 0o700 | HIDDEN_BIT, uid: 42 }, 42), true);
+  // Shared, or someone else's, it is not; hidden or not says nothing of it.
+  assertEquals(isPrivateMedia({ mode: 0o750, uid: 42 }, 42), false);
+  assertEquals(isPrivateMedia({ mode: 0o700, uid: 42, acl: [{ gid: 6, mode: 4 }] }, 42), false);
+  assertEquals(isPrivateMedia({ mode: 0o700, uid: 7 }, 42), false);
+  assertEquals(isHiddenNode({ mode: 0o750 | HIDDEN_BIT }), true);
+  assertEquals(buildMakePrivateCommand(['/a/1.jpg', '/a/2.jpg']), "access-set '/a/1.jpg' '/a/2.jpg' --mode 0700 -b --drop-links --pin");
+  // An album alone: what it holds keeps its own access for when it is shared again.
+  assertEquals(buildMakePrivateCommand(['/a'], { container: true }), "access-set '/a' --mode 0700 -b --drop-links --pin --no-recursive");
+  assertEquals(buildHideCommand(['/a/1.jpg', '/a'], true), "access-set '/a/1.jpg' '/a' --hide");
+  assertEquals(buildHideCommand(['/a/1.jpg'], false), "access-set '/a/1.jpg' --unhide");
   assertEquals(buildDefaultSharingCommand('/a', 'users', 0o750), "access-set '/a' --group 'users' --mode 0750 -b --unpin --no-recursive");
+  assertEquals(buildReferenceCommand(['/a/1.jpg'], '/a'), "access-set '/a/1.jpg' --reference '/a' --unpin");
 });
 
-Deno.test("the dialog names a private node's group, keeps its owner without bits, and the owner alone gets them back", () => {
-  const hidden = { gid: 7501, groupname: 'anna-private', members: 1, private: true as const };
-  const primary: AccessGrant = { kind: 'group', id: 7501, name: 'anna-private', source: 'primary', level: 'edit' };
-  const stored = openingDraft({ mode: 0o070, grants: [primary], groups: [hidden] });
-  assertEquals(draftPrivateGroup(stored, { groups: [hidden], links: [] })?.groupname, 'anna-private');
-  // A save of what it opened on, or with its group's level changed, keeps the owner out.
-  assertEquals(buildShareCommand('/a/1.jpg', stored), "access-set '/a/1.jpg' --mode 0070 -b");
-  assertEquals(buildShareCommand('/a/1.jpg', withGrantLevel(stored, grantKey(primary), 'view')), "access-set '/a/1.jpg' --mode 0050 -b");
-  assertEquals(buildShareCommand('/a', stored, { noRecursive: true }), "access-set '/a' --mode 0070 -b --no-recursive");
-  // Someone else given it, or an ordinary group, is no longer private media.
-  const anna: AccessGrant = { kind: 'user', id: 42, name: 'anna', source: 'acl', level: 'view' };
-  assertEquals(draftPrivateGroup(withGrant(stored, anna), { groups: [hidden], links: [] }), undefined);
-  assertEquals(draftPrivateGroup(stored, { groups: [{ ...hidden, private: undefined }], links: [] }), undefined);
-  // Its group stays at Can edit, through which alone its members change it; the owner's bits back free it.
-  assertEquals(lockedPrivateGrant(stored, [hidden]), grantKey(primary));
-  assertEquals(lockedPrivateGrant(privateDraft(stored), [hidden]), undefined);
-  assertEquals(lockedPrivateGrant(stored, [{ ...hidden, private: undefined }]), undefined);
-  // The owner alone: the owner has their bits back, rather than nobody seeing it at all.
+Deno.test('a save hides or shows the node only when the draft says so', () => {
+  const primary: AccessGrant = { kind: 'group', id: 7501, name: 'family', source: 'primary', level: 'view' };
+  const stored = openingDraft({ mode: 0o750 | HIDDEN_BIT, grants: [primary], groups: [] });
+  assertEquals(buildShareCommand('/a', stored), "access-set '/a' --mode 0750 -b");
+  assertEquals(buildShareCommand('/a', { ...stored, hide: false }), "access-set '/a' --mode 0750 -b --unhide");
+  assertEquals(buildShareCommand('/a', { ...stored, hide: true }, { noRecursive: true }), "access-set '/a' --mode 0750 -b --no-recursive --hide");
+});
+
+Deno.test('the owner alone gets their bits back, rather than nobody seeing it at all', () => {
+  const primary: AccessGrant = { kind: 'group', id: 7501, name: 'family', source: 'primary', level: 'edit' };
+  const stored = openingDraft({ mode: 0o070, grants: [primary], groups: [] });
   assertEquals(buildShareCommand('/a/1.jpg', privateDraft(stored)), "access-set '/a/1.jpg' --mode 0700 -b");
 });

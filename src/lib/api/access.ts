@@ -21,6 +21,11 @@ export type AccessInfo = {
   preset: AccessPreset;
   everyone: GrantLevel;
   pinned: boolean;
+  /**
+   * Hidden (`MODE_HIDDEN`, EIN-2119): only a sign-in showing hidden things sees it, whatever the
+   * grants say; `effective` lists who sees it then.
+   */
+  hidden: boolean;
   grants: AccessGrant[];
   /**
    * The system default, resolved against the node's owner, and whether this node is
@@ -39,8 +44,6 @@ export type AccessInfo = {
     title?: string;
     members: number;
     role?: GroupRole;
-    /** A private group, whose members see what it grants only while they have it on (`group-use`). */
-    private?: true;
     /** A feature group (`ssh`, `sudo`, one a module is kept to), which the dialog offers last. */
     feature?: true;
     /**
@@ -88,8 +91,8 @@ export type AccessException = {
   name: string;
   /** Its own sharing, in the dialog's three states. */
   preset: AccessPreset;
-  /** Private media (EIN-2040): the title, or the name, of the private group it is in, seen only while that group is on. */
-  privateIn?: string;
+  /** Hidden (`MODE_HIDDEN`, EIN-2119): seen only by a sign-in showing hidden things. */
+  hidden?: true;
 };
 
 /** A share link, as `share-link` and `access-info` answer about it. */
@@ -187,11 +190,6 @@ export type EffectiveEntry = {
   via: 'admin' | 'owner' | 'group' | 'everyone' | 'direct' | 'group-admin';
   /** The group whose membership carried it, when `via` names one. */
   viaGroup?: string;
-  /**
-   * The private group the person has this level through: they have it only while they have that
-   * group on (`group-use`), and less, or nothing, while it is off, as it is at sign-in.
-   */
-  whileOn?: string;
 };
 
 /** One editable row in the access dialog. */
@@ -222,8 +220,6 @@ export type AccessGrant = {
   admins?: number;
   /** Groups only: which group made at boot it is — `everyone` is every signed-in person's. */
   role?: GroupRole;
-  /** Groups only: a private group, whose members see what it grants only while they have it on (`group-use`). */
-  private?: true;
 };
 
 /** What one `access-set` did, over every path it was given. */

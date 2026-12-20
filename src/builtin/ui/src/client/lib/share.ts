@@ -61,6 +61,11 @@ export type ShareDraft = {
   grants: AccessGrant[];
   /** Give the node the configured default owner and group, which the Default preset sets when they differ from its own. */
   defaultOwner?: boolean;
+  /**
+   * Hide the node (`HIDDEN_BIT`), or show it again, with what it holds; left out, the save leaves
+   * every node's hidden bit as it is. Only its owner or an administrator changes it.
+   */
+  hide?: boolean;
 };
 
 /**
@@ -181,9 +186,8 @@ const octal = (mode: number): string => (mode & 0o7777).toString(8).padStart(4, 
 const OWNER_BITS = 0o700;
 
 /**
- * Nobody but the owner: no group, person, or visitor reads it, and the owner does, which private
- * media's owner (`isPrivateMedia`) does not until this gives them their bits back. Its links are not
- * in the draft.
+ * Nobody but the owner: no group, person, or visitor reads it, and the owner does, even when they
+ * had no bits of it. Its links are not in the draft.
  */
 export const privateDraft = (draft: ShareDraft): ShareDraft => ({
   ...draft,
@@ -192,60 +196,33 @@ export const privateDraft = (draft: ShareDraft): ShareDraft => ({
 });
 
 /**
- * The mode private media is given (EIN-2040): nothing for its owner or anyone else, everything for
- * its group, a private group, which is off at sign-in until a member turns it on with the password.
+ * The hidden bit (the server's `MODE_HIDDEN`, EIN-2119): a node with it is seen only by a sign-in
+ * that shows hidden things (`hidden on`), whatever else grants it.
  */
-const PRIVATE_MEDIA_MODE = 0o070;
+export const HIDDEN_BIT = 0o10000;
+
+/** Whether a node is hidden (`HIDDEN_BIT`), as its ownership says. */
+export const isHiddenNode = (ownership: Pick<NodeOwnership, 'mode'>): boolean => (ownership.mode & HIDDEN_BIT) !== 0;
 
 /**
- * Whether a node is private media: its owner has none of its bits, its group some, and that group
- * is among `privateGids`, the private groups the reader knows of.
+ * Whether a node is private media of the account `uid`: its, and its alone — no group, everyone or
+ * access-list bits — as making it private leaves it (`buildMakePrivateCommand`). Hidden or not
+ * (`isHiddenNode`) is apart from it.
  */
-export const isPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'gid'>, privateGids: readonly number[]): boolean =>
-  (ownership.mode & OWNER_BITS) === 0 && groupLevel(ownership.mode) !== 'none' && privateGids.includes(ownership.gid);
+export const isPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'uid' | 'acl'>, uid: number | undefined): boolean =>
+  ownership.uid === uid && (ownership.mode & 0o077) === 0 && !ownership.acl?.length;
 
 /**
- * The private group a draft keeps a node private in, as `access-info` lists it: the node's own group
- * when it is a private one, its owner has no bits and nobody else is given it, visitors and links
- * included. Undefined when the draft shares it otherwise.
+ * The command that makes `paths` private: its owner's alone (`0700`, no other entries, no links),
+ * kept so against changes from above. A folder or an album (`container`) is changed alone: nobody
+ * else gets through it to what it holds, which keeps its own access for when it is shared again.
+ * Hiding is apart from it (`buildHideCommand`).
  */
-export const draftPrivateGroup = (draft: ShareDraft, info: Pick<AccessInfo, 'groups' | 'links'>): AccessInfo['groups'][number] | undefined => {
-  const primary = draft.grants.find((grant) => grant.source === 'primary');
-  if (!primary || primary.level === 'none' || info.links.length > 0 || visitorsSee(draft)) return undefined;
-  if (listedGrants(draft).length !== 1) return undefined;
-  const group = info.groups.find((each) => each.gid === primary.id && each.private);
-  return group && isPrivateMedia({ mode: withGroupLevel(draft.mode, primary.level), gid: primary.id }, [group.gid]) ? group : undefined;
-};
+export const buildMakePrivateCommand = (paths: readonly string[], { container = false }: { container?: boolean } = {}): string =>
+  ['access-set', ...paths.map(quote), '--mode', '0700', '-b', '--drop-links', '--pin', ...(container ? ['--no-recursive'] : [])].join(' ');
 
-/**
- * The grant a draft must leave at Can edit: the node's own group, when it is a private one among
- * `groups` and the owner has no bits. Its members, the owner among them, change the node only
- * through it, so lowering or removing it would leave nobody but the administrator able to make it
- * not private again.
- */
-export const lockedPrivateGrant = (draft: ShareDraft, groups: Pick<AccessInfo, 'groups'>['groups']): string | undefined => {
-  const primary = draft.grants.find((grant) => grant.source === 'primary');
-  if (!primary || (draft.mode & OWNER_BITS) !== 0) return undefined;
-  return groups.some((group) => group.gid === primary.id && group.private) ? grantKey(primary) : undefined;
-};
-
-/** `access-set`'s flags that make nodes private media in the private group `groupname`; `--no-recursive` for a folder or album, whose content it hides with it. */
-export const buildMakePrivateCommand = (paths: readonly string[], groupname: string, { recursive = true }: { recursive?: boolean } = {}): string =>
-  [
-    'access-set',
-    ...paths.map(quote),
-    '--group',
-    quote(groupname),
-    '--mode',
-    octal(PRIVATE_MEDIA_MODE),
-    '-b',
-    '--drop-links',
-    '--pin',
-    ...(recursive ? [] : ['--no-recursive']),
-  ]
-    .join(
-      ' ',
-    );
+/** The command that hides `paths`, or with `hide` false shows them again, each with what it holds, leaving their sharing as it is. */
+export const buildHideCommand = (paths: readonly string[], hide: boolean): string => ['access-set', ...paths.map(quote), hide ? '--hide' : '--unhide'].join(' ');
 
 /**
  * The configured default sharing (`CFG_DEFAULT_ACCESS_*`), as `access-info` resolves it for the node:
@@ -301,6 +278,7 @@ export const buildShareCommand = (paths: string | readonly string[], draft: Shar
   if (opts.dropLinks) parts.push('--drop-links');
   if (opts.pin) parts.push('--pin');
   if (opts.noRecursive) parts.push('--no-recursive');
+  if (draft.hide !== undefined) parts.push(draft.hide ? '--hide' : '--unhide');
 
   for (const grant of draft.grants) {
     if (grant.source === 'primary' || grant.level === 'none') continue;

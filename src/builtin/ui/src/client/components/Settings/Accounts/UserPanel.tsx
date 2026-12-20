@@ -1,8 +1,8 @@
 import { ActionIcon, Anchor, Badge, Box, Button, Divider, Group, Loader, PasswordInput, Select, SimpleGrid, Stack, Text, Textarea, TextInput, Tooltip } from '@mantine/core';
-import { IconCheck, IconCopy, IconDeviceFloppy, IconEyeOff, IconKey, IconLink, IconLinkOff, IconLock, IconLockOpen, IconTrash } from '@tabler/icons-react';
+import { IconCheck, IconCopy, IconDeviceFloppy, IconKey, IconLink, IconLinkOff, IconLock, IconLockOpen, IconTrash } from '@tabler/icons-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { emailProblem, normalizeEmail } from '@ein/api';
-import type { GroupCreated, GroupEntry, MembershipChanged, PrimaryGroupSet, SessionEntry, UserDeleted, UserEntry, UserInactive, UserInvite, UserUpdated } from '@ein/api';
+import type { GroupEntry, MembershipChanged, PrimaryGroupSet, SessionEntry, UserDeleted, UserEntry, UserInactive, UserInvite, UserUpdated } from '@ein/api';
 import { accountOption, accountStatus, displayName, isPersonalGroup, membershipOf, personalGroupOf, signedIn } from '../../../lib/accounts.ts';
 import { describeNodeError } from '../../../lib/access.ts';
 import { copyText } from '../../../lib/clipboard.ts';
@@ -223,32 +223,9 @@ function GroupsSection({ user, users, groups, signedInNow, run }: SectionProps &
       if (kind === 'none') return 'taken out of what is shared with everyone';
       return group.admins?.includes(user.username) ? 'everyone who signs in; its admin' : 'everyone who signs in';
     }
-    const off = group.private ? ', off at sign-in' : '';
-    if (group.admins?.includes(user.username)) return `its admin${off}`;
+    if (group.admins?.includes(user.username)) return 'its admin';
     if (isPersonalGroup(group, users)) return `${group.groupname}'s own group`;
-    return group.private ? 'off at sign-in' : undefined;
-  };
-
-  // A private group of their own, for media they hide from their own sign-in: one click makes it,
-  // named after them, with them in it.
-  const mayHide = user.role === undefined && !groups.some((group) => group.private && membershipOf(user, group) !== 'none');
-  const [making, setMaking] = useState(false);
-  const makePrivateGroup = async () => {
-    setMaking(true);
-    setError(null);
-    try {
-      const taken = new Set(groups.map((group) => group.groupname));
-      const base = `${user.username}-private`;
-      let name = base;
-      for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
-      const created = await run<GroupCreated>(`group-create ${shq(name)} --private`);
-      await run<MembershipChanged>(`group-add-member ${shq(created.groupname)} ${shq(user.username)}`);
-      notify({ message: `Made ${created.groupname}, off when ${displayName(user)} signs in.`, color: 'green' });
-    } catch (err) {
-      setError(describeNodeError(err));
-    } finally {
-      setMaking(false);
-    }
+    return undefined;
   };
 
   const items = listed.map((group): ChecklistItem => {
@@ -323,17 +300,6 @@ function GroupsSection({ user, users, groups, signedInNow, run }: SectionProps &
       <Note>
         {signedInNow ? `${name} is signed in now; group changes apply the next time they sign in.` : `Group changes apply the next time ${name} signs in.`}
       </Note>
-
-      {mayHide && (
-        <Stack gap={4} align='flex-start'>
-          <Button variant='default' size='compact-sm' leftSection={<IconEyeOff size={14} />} loading={making} onClick={() => void makePrivateGroup()}>
-            Make a private group
-          </Button>
-          <Text size='xs' c='dimmed'>
-            A group of their own that is off when they sign in. What they make private in it shows only once they turn it on with their password.
-          </Text>
-        </Stack>
-      )}
     </PanelSection>
   );
 }

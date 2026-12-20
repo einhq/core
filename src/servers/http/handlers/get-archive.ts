@@ -1,12 +1,11 @@
 import { configure, ZipWriter } from '@zip-js/zip-js';
 import { Access } from '../../../lib/access/mod.ts';
-import { holdThroughPrivateGroups } from '../../../lib/auth/private-groups.ts';
-import type { GroupId } from '../../../lib/mode/types.ts';
+import { holdThroughHidden } from '../../../lib/auth/hidden.ts';
 import { createLogger } from '../../../managers/logger/mod.ts';
 import { NodeAccessDeniedError, NodeNotFoundError, NodePath } from '../../../vfs/mod.ts';
 import { ArchiveTicket, ArchiveTicketStore } from '../archive-tickets.ts';
 import type { DownloadLog } from '../download-log.ts';
-import { privateGroupsTaken } from '../private-groups-taken.ts';
+import { hiddenTaken } from '../hidden-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import { HttpServerConfig } from '../types.ts';
 
@@ -74,12 +73,12 @@ export async function handleGetArchive(
 
   await downloads?.archive(access, sessionPath, from, ticket.entries.map((entry) => entry.path));
 
-  // An archive with a file the session reads only through a private group that is on ends when
-  // the session turns it off.
-  let taken: GroupId[] = [];
+  // An archive with a file the session reads only because it sees hidden nodes ends when the
+  // session hides them again.
+  let taken = false;
   for (const entry of ticket.entries) {
-    taken = await privateGroupsTaken(config.vfs, access, entry.path);
-    if (taken.length > 0) break;
+    taken = await hiddenTaken(config.vfs, access, entry.path);
+    if (taken) break;
   }
 
   // The zip is assembled into one side of this and served from the other. There is no
@@ -108,7 +107,7 @@ export async function handleGetArchive(
     logger.info('an archive under way ended', { reason });
     fail(new Error(reason));
   };
-  const held = sessionPath && taken.length > 0 ? holdThroughPrivateGroups(sessionPath, taken, end) : undefined;
+  const held = sessionPath && taken ? holdThroughHidden(sessionPath, end) : undefined;
   void writeEntries(config, access, ticket, zipOut.writable).catch((error) => {
     if (!cut) logger.error('archive stream failed', { token, error });
     fail(error);

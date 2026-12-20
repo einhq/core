@@ -8,7 +8,7 @@ import { defaultUserGroups } from '../../../../lib/config/read-settings.ts';
 import { HOME_MODE } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { join } from '@std/path';
-import { GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { isUserNode, NODE_TYPE_USER, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
@@ -87,10 +87,6 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   const role = groupRole(name, ownGroup?.node.attrs.gid);
   if (role === 'everyone' || role === 'ssh' || role === 'sudo') {
     await cmd.writeError(`user create: '${name}' is the name of a built-in group\n`);
-    return 1;
-  }
-  if (ownGroup && isPrivateGroup(ownGroup.node)) {
-    await cmd.writeError(`user create: '${name}' is a private group, which is never anyone's primary group\n`);
     return 1;
   }
   if (ownGroup) {

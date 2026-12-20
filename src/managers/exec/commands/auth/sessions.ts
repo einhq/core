@@ -1,6 +1,6 @@
 import { join } from '@std/path';
 import { ADMIN_ACCESS, GUEST_GID, GUEST_UID, GUEST_USERNAME } from '../../../../lib/access/mod.ts';
-import { endPrivateGroupHolds } from '../../../../lib/auth/private-groups.ts';
+import { endHiddenHolds } from '../../../../lib/auth/hidden.ts';
 import { signOutShellsOf } from '../../../shell/shell.ts';
 import { endSshConnectionsOf } from '../../../../servers/ssh/ssh-server.ts';
 import { NODE_TYPE_SESSION, type SessionAttrs } from '../../../../vfs/types/session.ts';
@@ -10,8 +10,8 @@ import type { Command } from '../../command.ts';
  * Sign the account `uid` out everywhere: each session node it holds becomes an
  * expired guest session, each open shell acting as it is logged out, each SSH
  * connection signed in as it is ended, each command still running as it —
- * detached jobs included — is killed, and what a session read only through a
- * private group it had on ends. A cookie naming such a session is then
+ * detached jobs included — is killed, and what a session read only because it
+ * saw hidden nodes ends. A cookie naming such a session is then
  * refused, and the terminals and API sockets bound to it close when they see
  * the change. Returns how many session nodes were ended. The caller decides who
  * may: the sessions are read and ended as the administrator.
@@ -67,7 +67,7 @@ async function endSessions(cmd: Command, uid: number, spared: (sid: string | und
         },
       },
     });
-    endPrivateGroupHolds(join(sessionsPath, entry.name));
+    endHiddenHolds(join(sessionsPath, entry.name));
     for (const sid of sids) ended.add(sid);
     count++;
   }

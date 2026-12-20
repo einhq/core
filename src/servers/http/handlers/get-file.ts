@@ -1,15 +1,14 @@
 import { parseByteRange } from '../../../lib/utils/mod.ts';
 import { ResourceSeekMode } from '../../../registries/types.ts';
 import type { Access } from '../../../lib/access/mod.ts';
-import { privateGroupsSignal } from '../../../lib/auth/private-groups.ts';
-import type { GroupId } from '../../../lib/mode/types.ts';
+import { hiddenSignal } from '../../../lib/auth/hidden.ts';
 import type { AccessVia } from '../../../lib/api/mod.ts';
 import { type Node, type NodeEntry, NodeNotFoundError } from '../../../vfs/mod.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
 import { FileAttrs } from '../../../vfs/types/file.ts';
 import { UI_CACHE_PATH } from '../../../builtin/ui/lib/ui-cache.ts';
 import type { DownloadLog } from '../download-log.ts';
-import { privateGroupsTaken } from '../private-groups-taken.ts';
+import { hiddenTaken } from '../hidden-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import { HttpServerConfig } from '../types.ts';
 import { fileBody } from './file-body.ts';
@@ -126,13 +125,13 @@ async function shownRendition(
 }
 
 /**
- * What ends a response the session at `sessionPath` reads only through the private groups `gids`:
- * the client going (`req.signal`), or the session turning one of them off. `release` lets the hold
- * go once the response is over.
+ * What ends a response the session at `sessionPath` reads only because it sees hidden nodes
+ * (`taken`): the client going (`req.signal`), or the session hiding them again. `release` lets the
+ * hold go once the response is over.
  */
-function responseSignal(req: Request, sessionPath: string | undefined, gids: GroupId[]): { signal: AbortSignal; release: () => void } {
-  if (!sessionPath || gids.length === 0) return { signal: req.signal, release: () => {} };
-  const held = privateGroupsSignal(sessionPath, gids);
+function responseSignal(req: Request, sessionPath: string | undefined, taken: boolean): { signal: AbortSignal; release: () => void } {
+  if (!sessionPath || !taken) return { signal: req.signal, release: () => {} };
+  const held = hiddenSignal(sessionPath);
   return { signal: AbortSignal.any([req.signal, held.signal]), release: held.release };
 }
 
@@ -197,10 +196,10 @@ export async function serveFile(
     if (shown) ({ entry, node } = shown);
   }
 
-  // What is read only through a private group that is on ends when the session turns it off, and
+  // What is read only because the session sees hidden nodes ends when it hides them again, and
   // goes out with `no-store`, so the browser keeps nothing of it to show, by its address or
-  // offline, once the group is off.
-  const taken = await privateGroupsTaken(config.vfs, access, vfsPath);
+  // offline, once they are hidden.
+  const taken = await hiddenTaken(config.vfs, access, vfsPath);
 
   // A stream keeps no bytes: what is read of it is what its writer writes from now on. Its type
   // goes out as a file's does, so a stream a member writes cannot be a page that runs.
@@ -271,7 +270,7 @@ export async function serveFile(
     responseHeaders.set('Cache-Control', 'private, max-age=31536000, immutable');
   }
 
-  if (taken.length > 0) {
+  if (taken) {
     responseHeaders.set('Cache-Control', 'no-store');
   }
 

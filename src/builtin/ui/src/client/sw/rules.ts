@@ -73,8 +73,8 @@ const KEPT_TYPES = /^(image\/|text\/|application\/json\b|application\/pdf\b)/;
 
 /**
  * Whether a `file` answer is kept: a picture or a document of up to `FILE_MAX_BYTES`, not a video,
- * a sound or a download, nor what the server says is not to be stored, such as private media read
- * while its group is on.
+ * a sound or a download, nor what the server says is not to be stored, such as hidden media read
+ * while hidden things show.
  */
 export function keepsFile(status: number, headers: { get(name: string): string | null }, size: number): boolean {
   return status === 200 && size <= FILE_MAX_BYTES && KEPT_TYPES.test(headers.get('content-type') ?? '') &&

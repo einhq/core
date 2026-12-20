@@ -16,15 +16,14 @@
  * that connects as the link's creator, and closes when the link expires or is turned off. A softlink
  * below what the link opens is followed when its creator or an administrator made it, so a socket
  * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens. A
- * socket a session opens only through a private group it has on closes when it turns the group off.
+ * socket a session opens only because it sees hidden nodes closes when it hides them again.
  *
  * What is refused before the socket opens is said in its close frame, which a page can read, as
  * 4000 + the HTTP status the same refusal would get (`NODE_SOCKET_CLOSE`).
  */
 
 import { ADMIN_UID, isVisitor, linkLive } from '../../../lib/access/mod.ts';
-import { holdThroughPrivateGroups } from '../../../lib/auth/private-groups.ts';
-import type { GroupId } from '../../../lib/mode/types.ts';
+import { holdThroughHidden } from '../../../lib/auth/hidden.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import type { Access } from '../../../lib/access/types.ts';
 import { holdLinkSocket, isLinkExpired, linkSocketAccess, readLinkRecord } from '../../../lib/links/mod.ts';
@@ -35,7 +34,7 @@ import { NodeAccessDeniedError, NodeFrozenError, NodeNotFoundError, NodeReadonly
 import { isSocketConnection } from '../../../registries/socket/types.ts';
 import { NODE_TYPE_SOCKET } from '../../../vfs/types/socket.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
-import { privateGroupsTaken } from '../private-groups-taken.ts';
+import { hiddenTaken } from '../hidden-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import type { HttpServerConfig } from '../types.ts';
 import type { OpenSockets } from '../ws/open-sockets.ts';
@@ -168,7 +167,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
   let opened: ResourceHandleIf | Refusal;
   let visitor: string | undefined;
   let viaLink: ViaLink | undefined;
-  let heldBy: { sessionPath: string; gids: GroupId[] } | undefined;
+  let heldBy: string | undefined;
   if (path.split('/').some((segment) => segment === '.' || segment === '..')) {
     opened = refusal(NODE_SOCKET_CLOSE.notFound, `no node at ${path}`);
   } else if (!mode) {
@@ -192,8 +191,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
       } else {
         opened = through ?? await openNode(config, grant.access, path, mode);
         if (grant.sessionPath && !('code' in opened)) {
-          const gids = await privateGroupsTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode]);
-          if (gids.length > 0) heldBy = { sessionPath: grant.sessionPath, gids };
+          if (await hiddenTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode])) heldBy = grant.sessionPath;
         }
       }
     }
@@ -214,7 +212,7 @@ export async function handleFileSocket(config: SocketConfig, req: Request, url: 
     logger.debug('a socket opened a node', { path, mode, from });
   }
   if (heldBy) {
-    const release = holdThroughPrivateGroups(heldBy.sessionPath, heldBy.gids, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
+    const release = holdThroughHidden(heldBy, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
     socket.addEventListener('close', release, { once: true });
   }
   if (mode === 'w') writeFromSocket(socket, handle, path);

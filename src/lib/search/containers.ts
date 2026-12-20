@@ -250,7 +250,7 @@ const members = async (cmd: Command, path: string): Promise<Members> => {
   const cache = cacheFor(cmd.sys.vfs);
   if (!await cache.watched) return await readMembers(cmd, path);
 
-  const { uid, gid, gids, adminGids, admin, elevated, link, showAs } = cmd.access;
+  const { uid, gid, gids, adminGids, admin, elevated, seesHidden, link, showAs } = cmd.access;
   const key = JSON.stringify([
     uid,
     gid,
@@ -258,6 +258,7 @@ const members = async (cmd: Command, path: string): Promise<Members> => {
     [...adminGids ?? []].sort(),
     admin === true,
     elevated === true,
+    seesHidden === true,
     link?.id ?? null,
     showAs ?? null,
     cmd.env.PATH ?? '',

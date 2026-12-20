@@ -35,12 +35,12 @@ export type Access = {
    */
   adminGids?: GroupId[];
   /**
-   * The private groups the account is a member of (`GroupAttrs.private`): off at sign-in, so not in
-   * `gids`, until turned on (`group-use`), when they are in `gids` too, and in `adminGids` where
-   * the account is an admin. A node may be put into one of them while it is off. Absent when the
-   * account is in none.
+   * Set when the access sees hidden nodes (`MODE_HIDDEN`, EIN-2119): the system's own work
+   * (`ADMIN_ACCESS`), or a sign-in whose account entered its password again to show them
+   * (`hidden on`). Without it a hidden node and everything under it is closed to the access,
+   * whatever else grants it, an administrator's included. A visitor never has it.
    */
-  privateGids?: GroupId[];
+  seesHidden?: boolean;
   /**
    * Set when the access shows things as one of its account's groups sees them (`show-as`, EIN-2043):
    * it reads only what both that group alone — no account, no other group, no admin role — and the

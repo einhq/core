@@ -39,8 +39,8 @@ type ExceptionsSectionProps = {
 
 /**
  * What inside the node has its own access: the photos someone shared apart in a shared album.
- * The node's access, and its links, do not reach them until they are given its access again. Private
- * media says the private group it is in, and giving all of them the node's access leaves it alone.
+ * The node's access, and its links, do not reach them until they are given its access again. A
+ * hidden one says so, and giving all of them the node's access leaves it alone.
  */
 export function ExceptionsSection({ exceptions, count, noun, editable, onFollow, onFollowAll }: ExceptionsSectionProps) {
   const [all, setAll] = useState(false);
@@ -64,7 +64,7 @@ export function ExceptionsSection({ exceptions, count, noun, editable, onFollow,
           {count === 1 ? 'This has' : 'These have'} {count === 1 ? 'its' : 'their'} own access: changes to the {noun}'s access, and its link, do not reach{' '}
           {count === 1 ? 'it' : 'them'}.
         </Text>
-        {editable && count > 1 && !exceptions.every((exception) => exception.privateIn) && (
+        {editable && count > 1 && !exceptions.every((exception) => exception.hidden) && (
           <Button
             variant='subtle'
             size='compact-xs'
@@ -84,14 +84,14 @@ export function ExceptionsSection({ exceptions, count, noun, editable, onFollow,
             <ExceptionThumb exception={exception} />
             <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
               <Text size='sm' truncate>{exception.name}</Text>
-              <Text size='xs' c='dimmed'>{exception.privateIn ? `Private, in ${exception.privateIn}` : REACH[exception.preset]}</Text>
+              <Text size='xs' c='dimmed'>{exception.hidden ? `${REACH[exception.preset]}, hidden` : REACH[exception.preset]}</Text>
             </Stack>
             {editable && (
               <Button
                 variant='subtle'
                 color='gray'
                 size='compact-xs'
-                title={exception.privateIn ? 'Makes it not private' : undefined}
+                title={exception.hidden ? 'It stays hidden' : undefined}
                 loading={busy === exception.path}
                 disabled={busy !== null}
                 onClick={() => follow(exception.path, () => onFollow([exception.path]))}

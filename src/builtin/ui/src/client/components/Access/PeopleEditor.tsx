@@ -62,8 +62,6 @@ type PeopleEditorProps = {
   editable: boolean;
   /** An administrator may see who is in a group. */
   showMembers: boolean;
-  /** The grant whose level stays as it is (`lockedPrivateGrant`): private media's group. */
-  lockedKey?: string;
 };
 
 /**
@@ -71,7 +69,7 @@ type PeopleEditorProps = {
  * do, and someone new added from the box at the top. Visitors who are not signed in are one more
  * row, a grant to the guest's group, where they may browse or that grant is already there.
  */
-export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers, lockedKey }: PeopleEditorProps) {
+export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers }: PeopleEditorProps) {
   const rows = listedGrants(draft);
 
   // Everyone not listed, the group of everyone with an account first, then groups, then people.
@@ -152,7 +150,7 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
             <GrantIdentity grant={grant} showMembers={showMembers} admins={adminsWhoEdit(grant, info.groups, owner?.uid)} />
             <LevelControl
               level={grant.level as Exclude<GrantLevel, 'none'>}
-              editable={editable && grantKey(grant) !== lockedKey}
+              editable={editable}
               label={grant.title ?? grant.name}
               onLevel={(level) => onChange(withGrantLevel(draft, grantKey(grant), level))}
               onRemove={() => onChange(withoutGrant(draft, grantKey(grant)))}

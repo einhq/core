@@ -11,7 +11,7 @@ import { bust, bustSrcSet } from '../../lib/derivative-version.ts';
 import { hasPreview, observeForPreview, pointerCanHover, releasePreview, requestPreview } from '../../lib/video-preview.ts';
 import { endMediaDrag, type MediaDragPayload, startMediaDrag } from '../../lib/media-drag.ts';
 import { TilePreview } from './TilePreview.tsx';
-import { privateGroupName, privateMediaGroup } from '../../signals/private-media.ts';
+import { isHiddenNode } from '../../lib/share.ts';
 
 /**
  * How long the pointer must rest on a video tile before its clip is fetched.
@@ -120,9 +120,8 @@ export function MediaTile({
   const [exhausted, setExhausted] = useState(false);
   // A document's picture is its first page, and its original is no picture at all.
   const isDocument = media.type === 'document';
-  // Private media shows only while its group is on, and is marked so then.
-  const privateIn = privateMediaGroup(media.ownership);
-  const privateMark = privateIn ? `Private, in ${privateGroupName(privateIn)}` : undefined;
+  // Hidden media shows only while hidden things show, and is marked so then.
+  const privateMark = media.ownership && isHiddenNode(media.ownership) ? 'Hidden' : undefined;
   // The last step of the fallback chain: the original, unless it is not to be fetched.
   const lastStep = originals && !isDocument ? 3 : 2;
   const isVideo = media.type === 'video';

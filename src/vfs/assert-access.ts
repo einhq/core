@@ -1,7 +1,7 @@
 import { Access, AccessLevel, ADMIN_UID, isAdmin, verifyAccess } from '../lib/access/mod.ts';
-import { isPrivateMediaMode, mergeAcl, MODE_STICKY } from '../lib/mode/mod.ts';
+import { isHiddenMode, mergeAcl, MODE_HIDDEN, MODE_STICKY } from '../lib/mode/mod.ts';
 import type { GroupId, ModeACL, Ownership, UserId } from '../lib/mode/mod.ts';
-import { NodeAccessDeniedError, NodeHoldsPrivateError, NodeInvalidOperationError, NodeShownAsError } from './errors.ts';
+import { NodeAccessDeniedError, NodeHoldsHiddenError, NodeInvalidOperationError, NodeShownAsError } from './errors.ts';
 import type { NodeAttrs, NodeId, NodeType } from './node.ts';
 import type { NodeAttrsUpdate, NodePropsUpdate } from './types.ts';
 import { PROCESSING_ATTR, UNLISTED_ATTR } from './types/directory.ts';
@@ -46,22 +46,20 @@ export const assertStickyAllows = (access: Access, dir: { props: Ownership }, no
 };
 
 /**
- * Whether `node` is private media `access` cannot see now: its mode gives the owner nothing and a
- * group something (`isPrivateMediaMode`), and `access` may not read it — its owner while their
- * private group is off, or anyone outside that group. An administrator sees it. A softlink is not:
- * one hidden with the private media it leads to (EIN-2075) holds none of it, and removing it takes
- * nothing away.
+ * Whether `node` is hidden (`MODE_HIDDEN`) from `access`, which does not see hidden things now. A
+ * softlink is not: one hidden with the hidden node it leads to (EIN-2075) holds none of it, and
+ * removing it takes nothing away.
  */
-export const hidesPrivate = (access: Access, node: { props: Ownership & { softlink?: string } }): boolean =>
-  !node.props.softlink && isPrivateMediaMode(node.props.mode) && !verifyAccess(access, node.props, 'r');
+export const hidesHidden = (access: Access, node: { props: Ownership & { softlink?: string } }): boolean =>
+  !node.props.softlink && isHiddenMode(node.props.mode) && access.seesHidden !== true;
 
 /**
- * Assert that `node` may be unlinked by `access` as far as private media goes: not when it is
- * private media `access` cannot see now (`hidesPrivate`), as write on its folder would otherwise
- * let anyone who may write there, its owner with the group off among them, remove it unseen.
+ * Assert that `node` may be unlinked by `access` as far as hidden nodes go: not when it is hidden
+ * from `access` (`hidesHidden`), as write on its folder would otherwise let anyone who may write
+ * there, its owner with hidden things not shown among them, remove it unseen.
  */
-export const assertNotHiddenPrivate = (access: Access, node: { props: Ownership }, path: string) => {
-  if (hidesPrivate(access, node)) throw new NodeHoldsPrivateError(path, 'remove', true);
+export const assertNotHidden = (access: Access, node: { props: Ownership }, path: string) => {
+  if (hidesHidden(access, node)) throw new NodeHoldsHiddenError(path, 'remove', true);
 };
 
 /**
@@ -71,8 +69,7 @@ export const assertNotHiddenPrivate = (access: Access, node: { props: Ownership 
  *
  * As on Linux, only the administrator gives a node to another user, and anyone else may move it
  * only into a group they are in: otherwise a user could make what they wrote read as someone
- * else's, or file it in a group they are not in. A private group of theirs counts while it is off
- * too (`Access.privateGids`), so hiding something needs no password. A configured default owner is
+ * else's, or file it in a group they are not in. A configured default owner is
  * applied by the server, not under this rule (`access-set --default-owner`).
  */
 export const assertOwnershipAllowed = (
@@ -86,21 +83,20 @@ export const assertOwnershipAllowed = (
     throw new NodeAccessDeniedError(node, 'change uid');
   }
   if (
-    props.gid !== undefined && props.gid !== current.gid && props.gid !== access.gid && !access.gids.includes(props.gid) &&
-    !access.privateGids?.includes(props.gid)
+    props.gid !== undefined && props.gid !== current.gid && props.gid !== access.gid && !access.gids.includes(props.gid)
   ) {
     throw new NodeAccessDeniedError(node, 'change gid');
   }
 };
 
-/** The bits a mode may carry: read, write and execute for each class, and the sticky bit. */
+/** The bits a client's mode may set: read, write and execute for each class, and the sticky bit. */
 export const MODE_BITS = MODE_STICKY | 0o777;
 
 /** The setuid and setgid bits, which EiN does not have. */
 const MODE_SETID = 0o6000;
 
-/** The bits of a mode only the node's owner or an administrator changes: the owner's own, and the sticky bit. */
-export const MODE_OWNER_BITS = MODE_STICKY | 0o700;
+/** The bits of a mode only the node's owner or an administrator changes: the owner's own, the sticky bit and the hidden bit. */
+export const MODE_OWNER_BITS = MODE_HIDDEN | MODE_STICKY | 0o700;
 
 /**
  * Assert that `access` may give a node the mode in `props`. `current` is the node's owner and mode
@@ -108,8 +104,8 @@ export const MODE_OWNER_BITS = MODE_STICKY | 0o700;
  *
  * Write is enough to change the group's and everyone else's bits, which is what lets **Can edit**
  * share a node further. The owner's bits and the sticky bit stay the owner's: someone else could
- * otherwise take the owner's write away, locking them out of their own node, or take the sticky bit
- * off a folder to remove what others keep in it.
+ * otherwise take the owner's write away, locking them out of their own node, take the sticky bit
+ * off a folder to remove what others keep in it, or hide the owner's node from them.
  */
 export const assertModeAllowed = (
   access: Access,

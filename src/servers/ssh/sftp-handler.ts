@@ -15,6 +15,7 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import { OPEN_MODE, type SFTP, STATUS_CODE } from 'ssh2';
 import type { Access } from '../../lib/access/mod.ts';
+import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mime.ts';
 import { retypeMovedUpload } from '../../lib/media/moved-upload.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
@@ -1346,9 +1347,11 @@ export class SFTPHandler {
 
     const updates: Record<string, unknown> = {};
 
-    // A client's setuid and setgid bits are dropped, as EiN has neither; the file type bits too.
+    // A client's setuid and setgid bits are dropped, as EiN has neither; the file type bits too. The
+    // node keeps its hidden bit, which no client sees.
     if (attrs.mode !== undefined) {
-      updates.mode = (attrs.mode as number) & MODE_BITS;
+      const hidden = (await vfs.get(access, vfsPath)).props.mode & MODE_HIDDEN;
+      updates.mode = ((attrs.mode as number) & MODE_BITS) | hidden;
     }
     if (attrs.uid !== undefined) {
       updates.uid = attrs.uid;

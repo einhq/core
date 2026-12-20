@@ -1151,53 +1151,62 @@ with the membership links; `access-info`'s effective list says `via: 'group-admi
 its grants count the admins editing through a view grant, `user-whoami` answers `adminGids` for the
 browser's `canAccess`, and the search caches keyed by an access take `adminGids` in.
 
-A group may be **private** (EIN-2040, `GroupAttrs.private`, set by `group-create --private` and
-`group-update --[no-]private`, never on a group made at boot, `devices`, a group a module is kept to
-or anyone's primary group): `userAccess` leaves it out of `gids` and `adminGids` and names it in
-`access.privateGids`, so every sign-in — the shell's `login`, SSH, SFTP, WebDAV, and `accessOfUser`
-for work done on someone's behalf — starts with it off. `group-use` turns it on (`Shell.privateGroupOn`,
-after the account's password and a fresh membership check, for the shell or with `--session` the
-session and every shell of it under a new secret, as `user-elevate` does) and off
-(`privateGroupOff`, no password). `verifyAccess` does not change: a node at `0070` in such a group
-gives its owner nothing by the owner bits, so the owner too has it only while the gid is in
-`gids`. `assertOwnershipAllowed` also lets a node into a gid of `privateGids`, so hiding needs no
-password. `watchPrivateGroups` (`src/managers/shell/private-groups.ts`) revises every open shell,
-stored session and running command after any change under `/etc/groups`: a private group left or
-deleted goes, one made private since goes off, one made ordinary goes on, and the commands running
-with a lapsed group are killed (`signalUid` with `where`). `privateGroupOff` kills the commands
-running with the group in the shell, or with `--session` in the session, all but the `group-use` that
-asked. What a session reads only through a private group it has on (`privateGroupsTaken`,
-`src/servers/http/private-groups-taken.ts`) is held (`holdThroughPrivateGroups`,
-`src/lib/auth/private-groups.ts`): a node socket, closed with 4403, and a response of `get-file.ts`
-(a file, a range, a stream) or `get-archive.ts`, cut off, when the session turns the group off, loses
-it, signs in or out (`login`/`logout --session`) or is ended (`sessions.ts`). `access-info`'s effective list judges each person with their private groups off and on, and says
-`whileOn` with the group when only on grants the level shown. A visitor's session — a share link
-showing things as an account, a page for a screen — never has a private group on, and loses a group
-made private.
+A node may be **hidden** (EIN-2119, `MODE_HIDDEN`, the mode bit `0o10000` above the permission
+bits): only an access that sees hidden things (`Access.seesHidden`) reads or passes it, whatever its
+owner bits, group, access list or an administrator's role grant. All three places a read is judged
+take it: `verifyAccess` refuses a hidden node before its administrator shortcut; reach
+(`src/lib/access/reach.ts`) adds the grantee `h`, which only `seesHidden` passes, to the term of
+whatever lies below a hidden node, so a hidden folder hides everything under it, and an
+administrator is judged by reach too, passing every grantee but `h` (`reachAdmits`, with
+`reachAccessKey` keeping admin and `seesHidden` apart); and PostgreSQL's `readsSql` reads a hidden
+row only for a reader that sees hidden things. The VFS skips reach for an administrator that sees
+hidden things alone (`bypassesAccess`). `ADMIN_ACCESS`, the system's own sessions (services and
+the shells the shell manager runs) see hidden nodes; a sign-in never does at first — `userAccess`,
+the shell's `login`, SSH, SFTP, WebDAV and `accessOfUser` — an elevated administrator's included.
+`hidden on` (`Shell.hiddenOn`, after the account's password, for the shell or with `--session` the
+session and every shell of it under a new secret, as `user-elevate` does) sets `seesHidden`, and
+`hidden off` (`hiddenOff`, no password) clears it and kills the commands running with it in the
+shell, or with `--session` in the session, all but the `hidden off` that asked. A share link's
+session, the guest, a device's file ticket and a page signed in for a screen never see hidden
+things (`storedAccess`, `withoutHidden`), nor does an access showing things as a group, whose
+group part never has it.
 
-Private media gives nothing away through what is derived from it (EIN-2042). The VFS refuses to
-unlink a node that is private media the caller cannot see now (`hidesPrivate`,
-`src/vfs/assert-access.ts`: an `isPrivateMediaMode` mode the caller may not read), and to move a
-folder holding one to another folder (`hiddenPrivateIn`), with `NodeHoldsPrivateError`. A recursive
-unlink checks its whole first walk before anything goes (`assertReapable`): hidden private media, or
-a folder the caller may not empty, refuses it whole. A file read only through a private group that
-is on goes out with `Cache-Control: no-store` (`get-file.ts`), and the service worker keeps no
-`no-store` answer offline. A device's file ticket and a page signed in for a screen read with every
-private group off (`DeviceManager.fileTicket`, `pageSignIn`). What a module works out as the
-administrator for everyone — covers, counts, spans, profiles — leaves `isPrivateMediaMode` nodes
-out, and what it hands a reader by path (a cover link's target) it checks against the reader.
+The hidden bit is the owner's, with the owner's bits and the sticky bit (`MODE_OWNER_BITS`):
+only the node's owner or an administrator sets it (`access-set --hide`) or clears it
+(`--unhide`), and clearing it takes seeing it. Every other change keeps each node's own bit:
+`access-set --mode`, `--reference` and `chmod` give a subtree a mode but not the bit
+(`propsFor`, `src/managers/exec/commands/node/access/walk.ts`), `chmodToMode` leaves it, and SFTP's
+setstat keeps the node's. `access-set --pinned-below` leaves hidden nodes alone, and `access-info`
+says `hidden` of a node and of each exception below it; its effective list judges each person as
+they are once they show hidden things. What a session reads only because it sees hidden things
+(`hiddenTaken`, `src/servers/http/hidden-taken.ts`) is held (`holdThroughHidden`,
+`src/lib/auth/hidden.ts`): a node socket, closed with 4403, and a response of `get-file.ts` (a file,
+a range, a stream) or `get-archive.ts`, cut off, when the session hides them again, signs in or out
+(`login`/`logout --session`) or is ended (`sessions.ts`).
 
-A softlink names what it points at to whoever lists its folder, so a link whose target lies in
-private media takes that node's group, mode and access list (EIN-2075, `matchLinkAccess`,
-`src/lib/access/private-links.ts`, in `@ein/client`): it finds the links at or under some paths as
-the administrator, walks each target's path from the root to the first `isPrivateMediaMode` node,
-and gives the link that node's access, or `0777` again to a hidden link whose way is open. The
-access walk (`applySubtrees`, behind `chmod`, `chown`, `acl`, `access-set`) calls it for every node
-it writes that was private media or is now, and whatever makes a link on a person's behalf —
-`ln -s`, `label add`, `star`, `setCover`, the Archive's `album add` — for the target it linked.
-The walk passes such a link over as it does a pinned node, so a change from above does not give it
-its folder's access back, and `hidesPrivate` leaves softlinks out: a hidden link holds none of the
-media, and its folder is removed or moved by whoever may write it.
+Hidden media gives nothing away through what is derived from it (EIN-2042). The VFS refuses to
+unlink a hidden node the caller does not see (`hidesHidden`, `src/vfs/assert-access.ts`), and to
+move a folder holding one to another folder (`hiddenIn`), with `NodeHoldsHiddenError`. A recursive
+unlink checks its whole first walk before anything goes (`assertReapable`): a hidden node, or a
+folder the caller may not empty, refuses it whole. A file read only by seeing hidden things goes out
+with `Cache-Control: no-store` (`get-file.ts`), and the service worker keeps no `no-store` answer
+offline. What a module works out as the administrator for everyone — covers, counts, spans,
+profiles — leaves `isHiddenMode` nodes out, and what it hands a reader by path (a cover link's
+target) it checks against the reader. The Web UI's **Make private** makes a node its owner's alone
+(`0700`, no entries, no links, pinned) and hidden, a folder or an album alone made its owner's and
+everything in it hidden.
+
+A softlink names what it points at to whoever lists its folder, so a link whose target lies in a
+hidden node takes that node's owner, group, mode and access list (EIN-2075, `matchLinkAccess`,
+`src/lib/access/hidden-links.ts`, in `@ein/client`): it finds the links at or under some paths as
+the administrator, walks each target's path from the root to the first hidden node, and gives the
+link that node's access, or `0777` again to a hidden link whose way is open. The access walk
+(`applySubtrees`, behind `chmod`, `chown`, `acl`, `access-set`) calls it for every node it writes
+that was hidden or is now, and whatever makes a link on a person's behalf — `ln -s`, `label add`,
+`star`, `setCover`, the Archive's `album add` — for the target it linked. The walk passes such a
+link over as it does a pinned node, so a change from above does not give it its folder's access
+back, and `hidesHidden` leaves softlinks out: a hidden link holds none of the media, and its folder
+is removed or moved by whoever may write it.
 
 An access may **show things as a group** (EIN-2043, `Access.showAs`): `show-as <group> <line>` runs a
 line in a session of its own whose access names one of the caller's groups that is on (not `admin`,

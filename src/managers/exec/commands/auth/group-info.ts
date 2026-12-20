@@ -1,7 +1,7 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { GroupInfo } from '../../../../lib/api/mod.ts';
 import { groupMembership } from '../../../../lib/auth/member-gids.ts';
-import { GroupAttrs, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { groupManager } from './group-admins.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -39,7 +39,6 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
           memberCount,
           admins: [...admins].sort(),
           mayManage,
-          ...(isPrivateGroup(group) ? { private: true as const } : {}),
         } satisfies GroupInfo,
       );
     } else {
@@ -51,7 +50,6 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
       }
 
       await cmd.write(`Members: ${memberCount}\n`);
-      if (isPrivateGroup(group)) await cmd.write('Private: off at sign-in until a member turns it on (group-use)\n');
       if (admins.length > 0) await cmd.write(`Admins: ${[...admins].sort().join(', ')}\n`);
     }
 

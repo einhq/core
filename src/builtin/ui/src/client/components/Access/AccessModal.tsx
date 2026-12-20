@@ -1,30 +1,23 @@
-import { Alert, Badge, Button, Group, Stack, Text, Tooltip } from '@mantine/core';
+import { Alert, Badge, Button, Group, Stack, Switch, Text, Tooltip } from '@mantine/core';
 import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AccessInfo, AccessSetResult } from '@ein/api';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { type LinkExpiry, useShare, useShareHolder } from '../../hooks/useShare.ts';
 import { countOf } from '../../lib/count-of.ts';
-import {
-  buildShareCommand,
-  defaultDraft,
-  draftPrivateGroup,
-  draftVisibility,
-  isPrivateMedia,
-  lockedPrivateGrant,
-  openingDraft,
-  privateDraft,
-  type ShareDraft,
-} from '../../lib/share.ts';
+import { buildShareCommand, defaultDraft, draftVisibility, isHiddenNode, isPrivateMedia, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { nounOf, patternOf, shareLinkOf } from '../../signals/module-ui.ts';
+import { closeLightboxWithoutReturn, currentMediaItem } from '../../signals/album.ts';
+import { notify } from '../../signals/notify.ts';
 import { noteSharingChanged, type ShareLinkOptions } from '../../signals/share.ts';
+import { hiddenShown } from '../../signals/user.ts';
 import { isHatPattern } from '../EntityDetail/HatField.tsx';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 import { ExceptionsSection } from './ExceptionsSection.tsx';
 import { LinkSection } from './LinkSection.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
-import { privateMediaExplain, VISIBILITY, VisibilityBadge } from './AccessChip.tsx';
+import { hiddenExplain, VISIBILITY, VisibilityBadge } from './AccessChip.tsx';
 
 /** A titled part of the dialog. */
 export function AccessSection({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
@@ -163,12 +156,13 @@ export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPane
   const defaultOwner = draft.defaultOwner && info.default.uid !== info.owner.uid ? info.users.find((user) => user.uid === info.default.uid) : undefined;
   const changed = follow || buildShareCommand(path, draft) !== buildShareCommand(path, openingDraft(info));
   const visibility = draftVisibility(draft, info.links.length > 0, info.guestBrowsing);
-  // Private media, in a group off at sign-in, whose owner has no bits of it: a save keeps them so.
-  const privateIn = draftPrivateGroup(draft, info);
-  const privateName = privateIn && (privateIn.title ?? privateIn.groupname);
-  // A private folder or album hides what it holds, which has its own access: a save changes it alone.
-  const storedPrivate = isPrivateMedia({ mode: info.mode, gid: info.group.gid }, info.groups.filter((group) => group.private).map((group) => group.gid));
-  const noRecursive = storedPrivate && info.type !== 'file';
+  // Hidden as stored, or as the draft will make it; the switch is the owner's or an administrator's.
+  const hidden = draft.hide ?? isHiddenNode(info);
+  const mayHide = editable && (info.owner.uid === access?.uid || access?.admin === true);
+  const own = isPrivateMedia({ mode: info.mode, uid: info.owner.uid, acl: [] }, access?.uid) &&
+    info.grants.every((grant) => grant.source === 'primary' || grant.level === 'none');
+  // A folder or album made private keeps its owner alone out front, and what it holds its own access: a save changes it alone.
+  const noRecursive = own && info.pinned && info.type !== 'file';
   const holderNoun = holder && nounOf(holder.type);
   const presets = [
     { label: 'Default', explain: defaultExplain(info), draft: defaultDraft(info) },
@@ -199,8 +193,17 @@ export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPane
 
   const save = async () => {
     setSaving(true);
+    // Hidden while this sign-in does not show hidden things, it is gone from here once saved: the
+    // dialog, and a viewer on it, close rather than read it again.
+    const goes = draft.hide === true && !hiddenShown.peek();
     try {
       await write(async () => saveReport(follow && holder ? await share.shareLike(holder.path) : await share.save(draft, { noRecursive })));
+      if (goes) {
+        const viewed = currentMediaItem.peek()?.path;
+        if (viewed && (viewed === path || viewed.startsWith(`${path}/`))) closeLightboxWithoutReturn();
+        notify({ message: 'Hidden: it shows again once you show hidden things.' });
+        onClose?.();
+      }
     } finally {
       setSaving(false);
     }
@@ -223,10 +226,22 @@ export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPane
           </Text>
         )}
 
-        <AccessSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} privateIn={privateName} />}>
+        <AccessSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} hidden={hidden} />}>
           <Text size='sm' c='dimmed'>
-            {privateName ? privateMediaExplain(privateName) : visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.
+            {visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.
           </Text>
+          {(mayHide || hidden) && (
+            <Switch
+              checked={hidden}
+              disabled={!mayHide || busy}
+              onChange={(event) => {
+                const next = event.currentTarget.checked;
+                setDraft({ ...draft, hide: next === isHiddenNode(info) ? undefined : next });
+              }}
+              label='Hidden'
+              description={`${hiddenExplain}${info.type === 'file' ? '' : ', with everything in it'}.`}
+            />
+          )}
           {info.pinned && holder && !follow && <Text size='sm' c='dimmed'>It has its own access: changes to that of the {holderNoun} “{holder.title}” do not reach it.</Text>}
           {editable && (
             <Group gap='xs'>
@@ -273,9 +288,7 @@ export function AccessPanel({ path, link, enabled, onClose, onInfo }: AccessPane
               }}
             editable={editable}
             showMembers={access?.admin === true}
-            lockedKey={lockedPrivateGrant(draft, info.groups)}
           />
-          {editable && privateName && <Text size='xs' c='dimmed'>{privateName} keeps Can edit: its members, you among them, make it not private again through it.</Text>}
         </AccessSection>
 
         {(linkKind !== undefined || info.links.length > 0) && (

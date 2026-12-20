@@ -30,7 +30,7 @@ import {
 } from '../../lib/api/devices.ts';
 import { createLogger } from '../logger/mod.ts';
 import { groupGid } from '../../lib/auth/member-gids.ts';
-import { withPrivateGroupsOff } from '../../lib/auth/private-groups.ts';
+import { withoutHidden } from '../../lib/auth/hidden.ts';
 import { readTail } from '../../lib/metrics/read.ts';
 import { DEV_PATH, DEV_RESERVED_NAMES, DEVICE_SECRET_NAME, devicePath, USERS_PATH } from '../../lib/paths.ts';
 import { endAppSessions } from './app-tokens.ts';
@@ -276,8 +276,8 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   // ===== Tickets for a device to read a file with =====
 
   async fileTicket(access: Access, path: string): Promise<string> {
-    // A device is seen by whoever is in the room, so it reads with every private group off.
-    const screen = withPrivateGroupsOff(access);
+    // A device is seen by whoever is in the room, so it reads without seeing hidden nodes.
+    const screen = withoutHidden(access);
     const node = await this.sys.vfs.get(screen, path);
     if (node.type !== NODE_TYPE_FILE && node.type !== NODE_TYPE_STREAM) throw new DeviceError(`${path}: not a file or a stream`);
     assertAccess(screen, node, 'r');
@@ -303,8 +303,8 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     if (!isOwnPath(route)) throw new DeviceError(`${route}: a page is a path of this server`);
     // Whoever opens the page reads what its access reads, so it is never the administrator's.
     if (access.uid === ADMIN_UID || access.gids.includes(ADMIN_GID)) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member`);
-    // A screen is seen by whoever is in the room, so the page reads with every private group off.
-    return `${PAGE_PREFIX}${this.pageTickets.issue(withPrivateGroupsOff(access), route)}`;
+    // A screen is seen by whoever is in the room, so the page reads without seeing hidden nodes.
+    return `${PAGE_PREFIX}${this.pageTickets.issue(withoutHidden(access), route)}`;
   }
 
   /** What a page ticket opens, once; undefined when it has run out or was taken. */

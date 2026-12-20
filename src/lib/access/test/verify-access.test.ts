@@ -1,5 +1,6 @@
 import { assertEquals } from '@std/assert';
-import { GUEST_ACCESS, GUEST_GID, GUEST_UID, LINK_UID_BASE } from '../constants.ts';
+import { ADMIN_ACCESS, GUEST_ACCESS, GUEST_GID, GUEST_UID, LINK_UID_BASE } from '../constants.ts';
+import { MODE_HIDDEN } from '../../mode/constants.ts';
 import { linkLive, showAsParts, storedAccess, verifyAccess, withoutShowAs } from '../verify-access.ts';
 
 const own = { uid: GUEST_UID, gid: GUEST_GID, mode: 0o777 };
@@ -79,7 +80,7 @@ Deno.test('an access showing things as a group reads only what the group alone a
   assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o700, acl: [{ gid: 6, mode: 0o5 }] }), 'r'), true);
   assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o700, acl: [{ uid: 5, mode: 0o5 }] }), 'r'), false);
   assertEquals(verifyAccess(family, node({ uid: 0, gid: 0, mode: 0o755 }), 'r'), true);
-  // Private media is its group's alone, and the family is not that group.
+  // What is its group's alone is not the family's.
   assertEquals(verifyAccess(family, node({ gid: 8, mode: 0o070 }), 'r'), false);
   // Neither an administrator's account nor a call granted the administrator's reads more.
   assertEquals(verifyAccess({ uid: 0, gid: 0, gids: [0, 6], showAs: 6, admin: true }, node({ uid: 9, gid: 9, mode: 0o700 }), 'r'), false);
@@ -98,4 +99,17 @@ Deno.test('a stored access keeps the group it shows things as, and one that is n
   });
   assertEquals(storedAccess({ uid: 5, gid: 5, gids: [5, 6], showAs: 'family' }), GUEST_ACCESS);
   assertEquals(storedAccess({ uid: GUEST_UID, gid: GUEST_GID, gids: [GUEST_GID], showAs: 6 }), GUEST_ACCESS);
+});
+
+Deno.test('a hidden node grants nothing to an access that does not see hidden things, its owner and an administrator included', () => {
+  const node = { mode: 0o770 | MODE_HIDDEN, uid: 5, gid: 6 };
+  const owner = { uid: 5, gid: 5, gids: [5, 6] };
+  assertEquals(verifyAccess(owner, node, 'r'), false);
+  assertEquals(verifyAccess({ ...owner, seesHidden: true }, node, 'w'), true);
+  assertEquals(verifyAccess({ uid: 7, gid: 7, gids: [7], seesHidden: true }, node, 'r'), false);
+  assertEquals(verifyAccess({ uid: 0, gid: 0, gids: [0], elevated: true }, node, 'r'), false);
+  assertEquals(verifyAccess(ADMIN_ACCESS, node, 'w'), true);
+  // A stored session keeps seeing them, a share link's never.
+  assertEquals(storedAccess({ ...owner, seesHidden: true }).seesHidden, true);
+  assertEquals(storedAccess({ ...owner, seesHidden: true, link: { id: 'x' } }).seesHidden, undefined);
 });

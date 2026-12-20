@@ -8,7 +8,7 @@ import { NodeNotFoundError } from '../../vfs/errors.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { Node } from '../../vfs/node.ts';
 import type { NodeChildEntry } from '../../vfs/types.ts';
-import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../vfs/types/group.ts';
+import { type GroupAttrs, isGroupNode } from '../../vfs/types/group.ts';
 import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { isUserNode, type UserAttrs } from '../../vfs/types/user.ts';
 
@@ -70,24 +70,22 @@ export const isMemberOf = async (vfs: ModuleVFS, access: Access, groupname: stri
 
 /**
  * The gids of every group under `GROUPS_PATH` whose membership directory makes `username` a
- * member, of those the ones it is an admin of, and the private ones among them
- * (`GroupAttrs.private`). Groups `access` may not list, and nodes there that are not groups, are
+ * member, and of those the ones it is an admin of. Groups `access` may not list, and nodes there that are not groups, are
  * skipped.
  */
 export const memberGidsOf = async (
   vfs: ModuleVFS,
   access: Access,
   username: string,
-): Promise<{ gids: GroupId[]; adminGids: GroupId[]; privateGids: GroupId[] }> => {
+): Promise<{ gids: GroupId[]; adminGids: GroupId[] }> => {
   const gids: GroupId[] = [];
   const adminGids: GroupId[] = [];
-  const privateGids: GroupId[] = [];
 
   let groups;
   try {
     groups = await vfs.children<GroupAttrs>(access, GROUPS_PATH);
   } catch {
-    return { gids, adminGids, privateGids };
+    return { gids, adminGids };
   }
 
   for (const group of groups) {
@@ -100,7 +98,6 @@ export const memberGidsOf = async (
       continue; // group has no users directory or is not accessible
     }
     gids.push(group.node.attrs.gid);
-    if (isPrivateGroup(group.node)) privateGids.push(group.node.attrs.gid);
     const adminsPath = join(groupPath, ADMINS_DIR);
     try {
       if (memberNames(adminsPath, await vfs.children(access, adminsPath)).includes(username)) adminGids.push(group.node.attrs.gid);
@@ -109,7 +106,7 @@ export const memberGidsOf = async (
     }
   }
 
-  return { gids, adminGids, privateGids };
+  return { gids, adminGids };
 };
 
 /**
@@ -134,8 +131,8 @@ export const sessionGids = (attrs: UserAttrs, memberGids: GroupId[]): GroupId[] 
  * so group ownership and group ACL entries take effect — `verifyAccess`
  * consults `gids`, never `gid`. This is only as correct as the gid on the
  * account. See ein/core#270. `adminGids` holds the groups among them the account is an admin of
- * (EIN-2038), never `admin` or `guest`. A private group (`GroupAttrs.private`) is in neither: it is
- * off at sign-in, and `privateGids` names it until the account turns it on (`group-use`, EIN-2040).
+ * (EIN-2038), never `admin` or `guest`. It never sees hidden nodes (`seesHidden`): the account
+ * shows them with its password (`hidden on`).
  */
 export const userAccess = async (
   vfs: ModuleVFS,
@@ -144,23 +141,20 @@ export const userAccess = async (
   userNode: Node<UserAttrs>,
 ): Promise<Access> => {
   const member = await memberGidsOf(vfs, access, username);
-  // The primary group counts whatever: a private group is never one.
-  const privateGids = member.privateGids.filter((gid) => gid !== userNode.attrs.gid);
-  const gids = sessionGids(userNode.attrs, member.gids.filter((gid) => !privateGids.includes(gid)));
+  const gids = sessionGids(userNode.attrs, member.gids);
   const adminGids = member.adminGids.filter((gid) => gids.includes(gid) && gid !== ADMIN_GID && gid !== GUEST_GID);
   return {
     uid: userNode.attrs.uid,
     gid: userNode.attrs.gid,
     gids,
     ...(adminGids.length > 0 ? { adminGids } : {}),
-    ...(privateGids.length > 0 ? { privateGids } : {}),
   };
 };
 
 /**
  * The access `username` would sign in with (`userAccess`), read from the account's user node at
  * `<USERS_PATH>/<username>` with `access`. For work done on someone's behalf — a service sorting
- * their inbox — that must see only what they could see: their private groups off.
+ * their inbox — that must see only what they could see: nothing hidden.
  */
 export const accessOfUser = async (vfs: ModuleVFS, access: Access, username: string): Promise<Access> => {
   const userNode = await vfs.get(access, join(USERS_PATH, username));

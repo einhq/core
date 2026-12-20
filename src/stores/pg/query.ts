@@ -11,7 +11,8 @@
  * planner won't match the index.
  */
 
-import { type Access, linkLive, showAsParts } from '../../lib/access/mod.ts';
+import { type Access, isAdmin, linkLive, showAsParts } from '../../lib/access/mod.ts';
+import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
 import type { NodeId } from '../../vfs/node.ts';
 import type { StoreAggregateQuery, StoreNodeQuery, StoreScope } from '../../vfs/node-store.ts';
 import {
@@ -217,7 +218,8 @@ const scopeSql = (scope: SqlScope & { notWithinBy?: AttrRef }, params: ParamList
  * other bits, then the access list. What a share link grants — its own entries, and the owner,
  * group and entries of the account it shows things as — counts only while `linkLive`, leaving the
  * other bits. An access showing things as a group reads a row only where both its parts do
- * (`showAsParts`).
+ * (`showAsParts`). A hidden row (`MODE_HIDDEN`) is read only by a reader that sees hidden things;
+ * an administrator reads every other row.
  *
  * The access list is asked with one jsonpath test rather than a subquery over its elements: a
  * correlated subquery keeps an aggregate over the whole table from running in parallel workers.
@@ -225,7 +227,9 @@ const scopeSql = (scope: SqlScope & { notWithinBy?: AttrRef }, params: ParamList
 export const readsSql = (row: string, reader: Access, params: ParamList): string => {
   const parts = showAsParts(reader);
   if (parts) return `(${readsSql(row, parts.own, params)} AND ${readsSql(row, parts.group, params)})`;
-  if (reader.link !== undefined && !linkLive(reader)) return `(${row}.mode & 4 <> 0)`;
+  const shown = reader.seesHidden === true ? '' : ` AND ${row}.mode & ${MODE_HIDDEN} = 0`;
+  if (isAdmin(reader)) return shown === '' ? 'TRUE' : `(${shown.slice(5)})`;
+  if (reader.link !== undefined && !linkLive(reader)) return `(${row}.mode & 4 <> 0${shown})`;
   const uid = params.bind(reader.uid);
   const gids = params.bind(reader.gids);
   const uids = [...new Set([reader.uid, ...(reader.link?.uid !== undefined ? [reader.link.uid] : [])])];
@@ -235,10 +239,10 @@ export const readsSql = (row: string, reader: Access, params: ParamList): string
   ];
   const acl = named.length === 0 ? '' : `
       OR ${row}.acl @? ${params.bind(`$[*] ? ((${named.join(' || ')}) && (@.mode == 4 || @.mode == 5 || @.mode == 6 || @.mode == 7))`)}::jsonpath`;
-  return `(
+  return `((
       (${row}.uid = ${uid} AND ${row}.mode & 256 <> 0)
       OR (${row}.gid = ANY(${gids}::int[]) AND ${row}.mode & 32 <> 0)
-      OR ${row}.mode & 4 <> 0${acl})`;
+      OR ${row}.mode & 4 <> 0${acl})${shown})`;
 };
 
 /** `typed`: the one type of `types` is matched on the attrs row's own `node_type`. */

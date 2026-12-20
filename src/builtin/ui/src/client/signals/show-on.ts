@@ -67,7 +67,7 @@ export const showOnNearbyFiles = signal(false);
 
 /**
  * The groups the user may show things as on a screen or in the whole sign-in (`show-as`): theirs
- * that name an audience, neither private nor the administrators', guests', nor a feature's (`ssh`,
+ * that name an audience, neither the administrators', guests', nor a feature's (`ssh`,
  * `sudo`, one a module is kept to), nor their own account's; `null` until they are read.
  */
 export const showAsGroups = signal<GroupEntry[] | null>(null);
@@ -114,7 +114,7 @@ const readShowAsGroups = async (): Promise<void> => {
   const groups = await execFrameCommand<GroupEntry[]>('group-list').catch(() => []);
   const SHOWN_ROLES: (GroupEntry['role'] | undefined)[] = [undefined, 'everyone'];
   showAsGroups.value = groups
-    .filter((group) => user?.gids.includes(group.gid) && !group.private && !group.feature && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
+    .filter((group) => user?.gids.includes(group.gid) && !group.feature && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
     .sort((a, b) => (a.title || a.groupname).localeCompare(b.title || b.groupname));
 };
 

@@ -1,4 +1,4 @@
-import { checkMode, type GroupId, MaskACL, MaskGroup, MaskOther, MaskOwner, Ownership } from '../mode/mod.ts';
+import { checkMode, type GroupId, isHiddenMode, MaskACL, MaskGroup, MaskOther, MaskOwner, Ownership } from '../mode/mod.ts';
 import { ACCESS_PINNED_ATTR, ADMIN_GID, ADMIN_UID, GUEST_ACCESS, GUEST_UID, isLinkUid } from './constants.ts';
 import { Access, AccessLevel, HeldLink } from './types.ts';
 import type { NodeOwnership } from '../api/ids.ts';
@@ -52,7 +52,7 @@ const heldLink = (value: unknown): HeldLink | undefined => {
 
 /**
  * An access read back from where it was stored — a session's — as the identity it may hold: uid,
- * gid, gids, the groups among them it is an admin of, the private groups it is in, whether the sign-in was elevated, the share link it acts as, the group it shows things as and the ids it acts
+ * gid, gids, the groups among them it is an admin of, whether it sees hidden nodes, whether the sign-in was elevated, the share link it acts as, the group it shows things as and the ids it acts
  * under. `admin` is granted by code for the length of a call and is never part of what a session
  * holds, so it is left behind, and neither the guest nor a link is ever elevated. A link's
  * principal is in no group; an account a link shows things as keeps its groups and the link.
@@ -61,7 +61,7 @@ const heldLink = (value: unknown): HeldLink | undefined => {
  * never as the account signed in.
  */
 export const storedAccess = (value: unknown): Access => {
-  const { uid, gid, gids, adminGids, privateGids, showAs, elevated, sid, cause, link } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  const { uid, gid, gids, adminGids, seesHidden, showAs, elevated, sid, cause, link } = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
   const guest = (): Access => ({ ...GUEST_ACCESS, gids: [...GUEST_ACCESS.gids] });
   if (typeof uid !== 'number' || typeof gid !== 'number' || !Array.isArray(gids) || !gids.every((id) => typeof id === 'number')) return guest();
   if (showAs !== undefined && (typeof showAs !== 'number' || isLinkUid(uid) || uid === GUEST_UID)) return guest();
@@ -76,13 +76,12 @@ export const storedAccess = (value: unknown): Access => {
     return held ? { uid, gid, gids: [...gids], link: held, ...shown, ...attribution } : guest();
   }
   const admins = uid === GUEST_UID || !Array.isArray(adminGids) ? [] : adminGids.filter((id) => typeof id === 'number' && gids.includes(id));
-  const privates = uid === GUEST_UID || !Array.isArray(privateGids) ? [] : privateGids.filter((id): id is number => typeof id === 'number');
   return {
     uid,
     gid,
     gids: [...gids],
     ...(admins.length > 0 ? { adminGids: admins } : {}),
-    ...(privates.length > 0 ? { privateGids: privates } : {}),
+    ...(seesHidden === true && uid !== GUEST_UID ? { seesHidden: true } : {}),
     ...(elevated === true && uid !== GUEST_UID ? { elevated: true } : {}),
     ...shown,
     ...attribution,
@@ -142,7 +141,8 @@ export const groupAdminGrant = (access: Pick<Access, 'adminGids' | 'link'>, owne
  * it has expired, or when it holds the administrator's uid or group (`linkLive`); the other bits,
  * which are the system's, it keeps. A group's admin also writes what the group may read
  * (`groupAdminGrant`). An access showing things as a group never writes, and reads only where both
- * its parts may (`showAsParts`).
+ * its parts may (`showAsParts`). A hidden node (`MODE_HIDDEN`) grants nothing to an access that does
+ * not see hidden things, an administrator's included.
  */
 export const verifyAccess = (
   access: Access,
@@ -151,6 +151,8 @@ export const verifyAccess = (
 ) => {
   const parts = showAsParts(access);
   if (parts) return level !== 'w' && [parts.own, parts.group].every((part): boolean => verifyAccess(part, ownership, level));
+
+  if (isHiddenMode(ownership.mode) && access.seesHidden !== true) return false;
 
   if (isAdmin(access)) {
     return true;

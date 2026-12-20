@@ -121,7 +121,7 @@ showAs.spec = {
   description:
     'Run a command line showing things as one of your groups sees them: only what that group may read, and you too, and no writes. For a slideshow or a cast that leaves out what the group was never given. With --session, the whole sign-in shows things so until --off, which asks for your password',
   args: [
-    { name: 'group', type: 'group' as const, description: 'one of your groups, neither admin nor a private group', optional: true },
+    { name: 'group', type: 'group' as const, description: 'one of your groups, not admin', optional: true },
     { name: 'line', type: 'string' as const, description: 'the command line, as one argument or as its words; none with --session', optional: true },
   ],
   flags: [

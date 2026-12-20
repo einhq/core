@@ -11,7 +11,7 @@ let sessionHandoverHandler: ((handover: string) => void) | undefined;
 /**
  * Take the token that hands the session's new secret to this browser with `handler`, when a command
  * in one of its terminals changed the sign-in under a new secret (`login --session`,
- * `group-use --session`…): the cookie is the whole browser's, not one terminal's.
+ * `hidden --session`…): the cookie is the whole browser's, not one terminal's.
  */
 export function onSessionHandover(handler?: (handover: string) => void): void {
   sessionHandoverHandler = handler;

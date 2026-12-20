@@ -1,8 +1,8 @@
 import { basename, dirname, join } from '@std/path';
 import { isAdmin, isPinned } from '../../../../../lib/access/mod.ts';
 import type { Access } from '../../../../../lib/access/mod.ts';
-import { matchLinkAccess } from '../../../../../lib/access/private-links.ts';
-import { isPrivateMediaMode, type ModeACL } from '../../../../../lib/mode/mod.ts';
+import { matchLinkAccess } from '../../../../../lib/access/hidden-links.ts';
+import { isHiddenMode, MODE_HIDDEN, type ModeACL } from '../../../../../lib/mode/mod.ts';
 import { isPathWithin } from '../../../../../vfs/audit.ts';
 import { assertAccess, MODE_OWNER_BITS } from '../../../../../vfs/mod.ts';
 import type { Node, NodeAttrsUpdate, NodeEntry, NodeId, NodePath, NodePropsUpdate, NodeResolveOptions, NodeVFS } from '../../../../../vfs/mod.ts';
@@ -35,6 +35,8 @@ type SubtreeChange = {
   acl?: (current: readonly ModeACL[]) => ModeACL[];
   /** Each written node's mode, worked out from the mode it has: `chmod -r o-rw` keeps each node's other bits. */
   mode?: (current: number) => number;
+  /** Hide each written node (`MODE_HIDDEN`), or show it again; left out, each keeps its own hidden bit. */
+  hidden?: boolean;
   /** Given to the root alone: a pin is a statement about the node it is set on. */
   rootAttrs?: NodeAttrsUpdate;
 };
@@ -74,15 +76,20 @@ const LIST_RATIO = 16;
 
 /**
  * What one node is written with: the change's props, and its own list and mode edited when the change
- * edits them. With `keepOwnerBits` the node keeps its owner's bits and sticky bit whatever mode the
- * change gives, as those are its owner's to change.
+ * edits them. The node keeps its own hidden bit whatever mode the change gives, unless the change
+ * hides or shows it (`hidden`). With `keepOwnerBits` the node keeps its owner's bits, sticky bit and
+ * hidden bit whatever the change gives, as those are its owner's to change.
  */
 const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?: number }, keepOwnerBits: boolean): NodePropsUpdate | undefined => {
-  const props = !change.acl && !change.mode ? change.props : {
+  let props = !change.acl && !change.mode ? change.props : {
     ...change.props,
     ...(change.acl ? { acl: change.acl(own.acl ?? []) } : {}),
     ...(change.mode && own.mode !== undefined ? { mode: change.mode(own.mode) } : {}),
   };
+  if (own.mode !== undefined && (props?.mode !== undefined || change.hidden !== undefined)) {
+    const hidden = change.hidden === undefined ? own.mode & MODE_HIDDEN : change.hidden ? MODE_HIDDEN : 0;
+    props = { ...props, mode: ((props?.mode ?? own.mode) & ~MODE_HIDDEN) | hidden };
+  }
   if (!keepOwnerBits || props?.mode === undefined || own.mode === undefined) return props;
   return { ...props, mode: (own.mode & MODE_OWNER_BITS) | (props.mode & ~MODE_OWNER_BITS) };
 };
@@ -102,7 +109,7 @@ const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?:
  * - **It stops at a pinned node.** Neither the node nor anything below it is
  *   written, which is what lets one photo stay private inside a shared album.
  *   The root is exempt: a pin defends against a change from above, not against
- *   being the subject of one. A softlink hidden with the private media it leads
+ *   being the subject of one. A softlink hidden with the hidden node it leads
  *   to is passed over the same way.
  *
  * The writes go through `updateMany`, which takes them a batch of locks and one
@@ -113,9 +120,9 @@ const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?:
  * throws instead — there is nothing useful left to do, and the caller reports
  * it as the command failing.
  *
- * A node that was private media or is now has the softlinks to it, and to
- * what is inside it, given its access afterwards (`matchLinkAccess`), so a
- * link does not name private media to whoever lists the folder it sits in.
+ * A node that was hidden or is now has the softlinks to it, and to what is
+ * inside it, given its access afterwards (`matchLinkAccess`), so a link does
+ * not name a hidden node to whoever lists the folder it sits in.
  */
 export const applySubtree = async (
   vfs: NodeVFS,
@@ -226,9 +233,9 @@ export const applySubtrees = async (
             continue;
           }
 
-          // A link hidden with the private media it leads to keeps that access, as a pinned node
-          // keeps its own: given the folder's, it would name the media to everyone again.
-          if (isPinned(child.node) || (child.node.props.softlink && isPrivateMediaMode(child.node.props.mode))) {
+          // A link hidden with the hidden node it leads to keeps that access, as a pinned node
+          // keeps its own: given the folder's, it would name the node to everyone again.
+          if (isPinned(child.node) || (child.node.props.softlink && isHiddenMode(child.node.props.mode))) {
             results[dir.root].pinned++;
             continue;
           }
@@ -300,12 +307,12 @@ export const applySubtrees = async (
     return [...batches.values()];
   };
 
-  // The nodes written that were private media before or are now, by every path the walk knows
-  // them by: the links to them, and to what is inside them, are given their access afterwards.
-  const privateTouched = new Set<NodePath>();
+  // The nodes written that were hidden before or are now, by every path the walk knows them by:
+  // the links to them, and to what is inside them, are given their access afterwards.
+  const hiddenTouched = new Set<NodePath>();
   const touch = (paths: NodePath[], before: number | undefined, after: number | undefined) => {
-    if ((before !== undefined && isPrivateMediaMode(before)) || (after !== undefined && isPrivateMediaMode(after))) {
-      for (const path of paths) if (path) privateTouched.add(path);
+    if ((before !== undefined && isHiddenMode(before)) || (after !== undefined && isHiddenMode(after))) {
+      for (const path of paths) if (path) hiddenTouched.add(path);
     }
   };
 
@@ -345,7 +352,7 @@ export const applySubtrees = async (
 
   // A path below one already asked for is found with it; sorted, it follows that one.
   const outermost: NodePath[] = [];
-  for (const path of [...privateTouched].sort()) {
+  for (const path of [...hiddenTouched].sort()) {
     if (!outermost.length || !isPathWithin(path, outermost[outermost.length - 1])) outermost.push(path);
   }
   await matchLinkAccess(vfs, outermost);

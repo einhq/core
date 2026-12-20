@@ -43,15 +43,14 @@ export class NodeShownAsError extends NodeAccessDeniedError {
 }
 
 /**
- * Refused because the node is, or holds, private media the caller cannot see now (`hidesPrivate`):
- * nobody moves or removes what they do not see. `path` is the one the caller named, never the
- * hidden node's own.
+ * Refused because the node is, or holds, a hidden node the caller does not see now (`hidesHidden`):
+ * removing or moving it would take away what they cannot see.
  */
-export class NodeHoldsPrivateError extends NodeAccessDeniedError {
+export class NodeHoldsHiddenError extends NodeAccessDeniedError {
   constructor(path: string, operation: 'move' | 'remove', itself = false) {
     super(path, operation);
-    this.message = `'${path}' ${itself ? 'is' : 'holds'} private media you cannot see`;
-    this.name = 'NodeHoldsPrivateError';
+    this.message = `'${path}' ${itself ? 'is' : 'holds'} something hidden`;
+    this.name = 'NodeHoldsHiddenError';
   }
 }
 

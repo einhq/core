@@ -52,12 +52,13 @@ type Entry = { name: string; names: string[]; path: string; ownership: NodeOwner
 
 /**
  * Listings by kind and reader (`readerKey`): what one reader may see is never answered to another,
- * nor to the same account with a private group turned on or off since.
+ * nor to the same account showing hidden things or not since.
  */
 const cache = new Map<string, { at: number; count: number; entries: Entry[] }>();
 
 /** The kind and who reads it, as the cache keeps a listing apart. */
-const readerKey = (kind: EntityKind, cmd: Command): string => `${kind}|${isAdmin(cmd.access) ? 'admin' : reachAccessKey(cmd.access)}`;
+const readerKey = (kind: EntityKind, cmd: Command): string =>
+  `${kind}|${isAdmin(cmd.access) ? `admin${cmd.access.seesHidden === true ? '+hidden' : ''}` : reachAccessKey(cmd.access)}`;
 
 /** What separates the words of a name, and of a query. */
 const WORD_BREAK = /[\s\-_]+/;

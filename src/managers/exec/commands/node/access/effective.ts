@@ -6,7 +6,7 @@ import { MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mod
 import type { GrantLevel, GroupId, Ownership, UserId } from '../../../../../lib/mode/mod.ts';
 import { checkMode } from '../../../../../lib/mode/mod.ts';
 import type { NodeChildEntry, NodeVFS } from '../../../../../vfs/mod.ts';
-import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../../vfs/types/group.ts';
+import { type GroupAttrs, isGroupNode } from '../../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../../vfs/types/user.ts';
 import type { EffectiveEntry } from '../../../../../lib/api/access.ts';
 
@@ -19,8 +19,6 @@ type GroupSummary = {
   members: string[];
   /** The members who are its admins, and edit what it may read. */
   admins: string[];
-  /** A private group: off in its members' sign-ins until they turn it on (`group-use`). */
-  private: boolean;
 };
 
 type UserSummary = {
@@ -38,9 +36,6 @@ type UserSummary = {
   gids: GroupId[];
   /** The gids among `gids` the user is an admin of, as its session would carry them. */
   adminGids: GroupId[];
-  /** The private groups the user is in, off in `gids` at sign-in, and those of them it is an admin of. */
-  privateGids: GroupId[];
-  privateAdminGids: GroupId[];
 };
 
 /** The whole user/group graph, read in one pass. */
@@ -58,8 +53,8 @@ type Directory = {
  * groups per user, which is what login pays for a single person and what a
  * sharing preview over the whole user list must not.
  *
- * `gids` is assembled the way `Shell.login` assembles it (`sessionGids`), and `adminGids` and
- * `privateGids` the way `userAccess` does, private groups off: `USERS_GID`
+ * `gids` is assembled the way `Shell.login` assembles it (`sessionGids`), and `adminGids` the way
+ * `userAccess` does: `USERS_GID`
  * unless the account is taken out of everyone, the account's `gid` attr, then the
  * memberships — never the user node's ownership group, which says who may edit
  * the account, not what it signs in with. That is not a nicety — a preview built from anything else
@@ -85,7 +80,6 @@ export const readDirectory = async (
     gid: entry.node.attrs.gid,
     title: entry.node.attrs.title,
     description: entry.node.attrs.description,
-    private: isPrivateGroup(entry.node),
     ...await groupMembership(vfs, access, join(groupsPath, entry.name)),
   })));
 
@@ -106,8 +100,7 @@ export const readDirectory = async (
 
   const users: UserSummary[] = userEntries.map((entry, i) => {
     const memberOf = groups.filter((group) => group.members.includes(entry.name));
-    const privately = memberOf.filter((group) => group.private && group.gid !== entry.node.attrs.gid);
-    const gids = sessionGids(entry.node.attrs, memberOf.filter((group) => !privately.includes(group)).map((group) => group.gid));
+    const gids = sessionGids(entry.node.attrs, memberOf.map((group) => group.gid));
     return {
       path: join(usersPath, entry.name),
       ...(personPaths[i] ? { personPath: personPaths[i] } : {}),
@@ -120,20 +113,22 @@ export const readDirectory = async (
       adminGids: groups
         .filter((group) => group.admins.includes(entry.name) && gids.includes(group.gid) && group.gid !== ADMIN_GID && group.gid !== GUEST_GID)
         .map((group) => group.gid),
-      privateGids: privately.map((group) => group.gid),
-      privateAdminGids: privately.filter((group) => group.admins.includes(entry.name)).map((group) => group.gid),
     };
   });
 
   return { groups, users };
 };
 
-/** A user's session as `UserSummary` describes it, with the private groups in `on` turned on. */
-const sessionOf = (user: UserSummary, on: GroupId[]): Access => ({
+/**
+ * A user's session as `UserSummary` describes it, showing hidden things: who sees a hidden node
+ * once they show them, which `AccessInfo.hidden` says it takes.
+ */
+const sessionOf = (user: UserSummary): Access => ({
   uid: user.uid,
   gid: user.gid,
-  gids: [...user.gids, ...on],
-  adminGids: [...user.adminGids, ...user.privateAdminGids.filter((gid) => on.includes(gid))],
+  gids: user.gids,
+  adminGids: user.adminGids,
+  seesHidden: true,
 });
 
 /**
@@ -201,25 +196,6 @@ const grantFor = (
 };
 
 /**
- * The most one user's session may be granted, with every private group of theirs on, and the rule
- * that grants it. When that is more than it is granted with them off, as at sign-in, `whileOnGid`
- * names the private group it takes.
- */
-const effectiveFor = (
-  user: UserSummary,
-  ownership: Ownership,
-): (EffectiveEntry & { groupGid?: GroupId; whileOnGid?: GroupId }) | null => {
-  const off = grantFor(user, sessionOf(user, []), ownership);
-  if (user.privateGids.length === 0 || off?.level === 'edit') return off;
-  const on = grantFor(user, sessionOf(user, user.privateGids), ownership);
-  if (!on || on.level === off?.level) return off;
-  const whileOnGid = on.groupGid !== undefined && user.privateGids.includes(on.groupGid)
-    ? on.groupGid
-    : user.privateGids.find((gid) => grantFor(user, sessionOf(user, [gid]), ownership)?.level === on.level);
-  return { ...on, ...(whileOnGid !== undefined ? { whileOnGid } : {}) };
-};
-
-/**
  * Everyone who can reach the node, most access first.
  *
  * Built by running the real `verifyAccess` over each user's session identity
@@ -232,14 +208,13 @@ export const effectiveAccess = (users: UserSummary[], ownership: Ownership, grou
 
   return users
     .map((user) => {
-      const entry = effectiveFor(user, ownership);
+      const entry = grantFor(user, sessionOf(user), ownership);
       if (!entry) return null;
 
-      const { groupGid, whileOnGid, ...rest } = entry;
+      const { groupGid, ...rest } = entry;
       return {
         ...rest,
         ...(groupGid !== undefined ? { viaGroup: groupName.get(groupGid) ?? String(groupGid) } : {}),
-        ...(whileOnGid !== undefined ? { whileOn: groupName.get(whileOnGid) ?? String(whileOnGid) } : {}),
       };
     })
     .filter((entry): entry is EffectiveEntry => entry !== null)

@@ -1,51 +1,76 @@
 /**
- * Private media (EIN-2040): a node at `PRIVATE_MEDIA_MODE` in a private group, which its owner sees
- * only while they have that group on. Making something private asks first (`MakePrivateHost`), since
- * with the group off it is gone from the page until the group is turned on with the password; making
- * it not private gives it the sharing it would have had.
+ * Private media: a node its owner alone may read. Making something private asks first
+ * (`MakePrivateHost`); making it not private gives it the sharing it would have had.
+ *
+ * Hidden media (`HIDDEN_BIT`, EIN-2119), apart from it: shown only while the sign-in shows hidden
+ * things, to whoever else may read it too. `setHidden` hides it or shows it again.
  */
 
 import { signal } from '@preact/signals-react';
-import type { AccessInfo, AccessSetResult, NodeOwnership, PrivateGroupUse } from '@ein/api';
+import type { AccessInfo, AccessSetResult, NodeOwnership } from '@ein/api';
 import { countOf } from '../lib/count-of.ts';
-import { buildDefaultSharingCommand, buildReferenceCommand, isPrivateMedia } from '../lib/share.ts';
+import { buildDefaultSharingCommand, buildHideCommand, buildReferenceCommand, isHiddenNode, isPrivateMedia } from '../lib/share.ts';
 import { shq } from '../lib/shquote.ts';
 import { notify } from './notify.ts';
 import { noteSharingChanged } from './share.ts';
 import { execCommand } from './shell-client.ts';
-import { privateGroupOf, privateGroups } from './user.ts';
-
-/** What a private group is called where it is offered: its title, or its name. */
-export const privateGroupName = (group: Pick<PrivateGroupUse, 'groupname' | 'title'>): string => group.title ?? group.groupname;
+import { closeLightboxWithoutReturn, currentMediaItem } from './album.ts';
+import { currentUser, hiddenShown, mayWrite } from './user.ts';
 
 /** What is to be made private, and what to do once it is. */
 export type MakePrivateRequest = {
   paths: string[];
-  /** A folder or an album: it alone is changed, and what it holds is hidden with it. */
+  /** A folder or an album: it alone is made its owner's, and nobody else gets through it to what it holds. */
   container?: boolean;
   /** What it is called in the dialog's title: `this photo`, `3 photos`, `this album`. */
   noun: string;
-  /** Called once it is private, with whether its group is on, so it still shows. */
+  /** Called once it is private, with whether it still shows here: it does, as its owner's. */
   onDone?: (shown: boolean) => void;
 };
 
 /** The request the make-private dialog is open for, or null. */
 export const makePrivateRequest = signal<MakePrivateRequest | null>(null);
 
-/** Ask to make `paths` private: the dialog says what follows and, for someone in several private groups, which. */
+/** Ask to make `paths` private: the dialog says what follows. */
 export function openMakePrivate(request: MakePrivateRequest): void {
   makePrivateRequest.value = request;
 }
 
-/** Whether the signed-in account may make anything private: it is in a private group. */
-export const mayMakePrivate = (): boolean => privateGroups.value.length > 0;
+/** Whether the reader may make anything private: signed in, and not showing things as a group. */
+export const mayMakePrivate = (): boolean => mayWrite.value;
 
-/** Whether a node is private media in a private group of the signed-in account, as its ownership says. */
-export const isOwnPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'gid'> | undefined): boolean =>
-  ownership !== undefined && isPrivateMedia(ownership, privateGroups.value.map((group) => group.gid));
+/** Whether a node is private media of the signed-in account's, as its ownership says. */
+export const isOwnPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'uid' | 'acl'> | undefined): boolean =>
+  ownership !== undefined && isPrivateMedia(ownership, currentUser.value?.uid);
 
-/** The private group a node is private media in, when it is one of the signed-in account's. */
-export const privateMediaGroup = (ownership: Pick<NodeOwnership, 'mode' | 'gid'> | undefined) => isOwnPrivateMedia(ownership) ? privateGroupOf(ownership?.gid) : undefined;
+/** Whether a node is hidden, as its ownership says. */
+export const isHiddenMedia = (ownership: Pick<NodeOwnership, 'mode'> | undefined): boolean => ownership !== undefined && isHiddenNode(ownership);
+
+/** Whether the signed-in account may hide `ownership`'s node or show it again: its owner, or an administrator. */
+export const mayHide = (ownership: Pick<NodeOwnership, 'uid'> | undefined): boolean =>
+  ownership !== undefined && mayWrite.value && (ownership.uid === currentUser.value?.uid || currentUser.value?.admin === true);
+
+/**
+ * Hide `paths`, each with what it holds, or with `hide` false show them again, their sharing as it
+ * is. Hidden while this sign-in does not show hidden things, what the viewer shows of them closes.
+ * Says what it did, or why not, and answers whether any of them changed.
+ */
+export async function setHidden(paths: string[], hide: boolean): Promise<boolean> {
+  if (paths.length === 0) return false;
+  try {
+    const { failed } = await execCommand<AccessSetResult>(buildHideCommand(paths, hide));
+    const viewed = currentMediaItem.peek()?.path;
+    if (hide && !hiddenShown.peek() && viewed && paths.some((path) => viewed === path || viewed.startsWith(`${path}/`))) closeLightboxWithoutReturn();
+    const what = paths.length === 1 ? (hide ? 'Hidden' : 'No longer hidden') : `${countOf(paths.length, 'item', 'items')} ${hide ? 'hidden' : 'no longer hidden'}`;
+    notify(failed > 0 ? { message: `${countOf(failed, 'item was', 'items were')} left as before: only its owner hides or shows it.`, color: 'yellow' } : { message: what });
+    return failed < paths.length;
+  } catch (error) {
+    notify({ message: error instanceof Error ? error.message : String(error), color: 'red' });
+    return false;
+  } finally {
+    noteSharingChanged(paths[0]);
+  }
+}
 
 const parentOf = (path: string): string | undefined => {
   const cut = path.lastIndexOf('/');
@@ -72,7 +97,7 @@ export async function findShareHolder(path: string): Promise<AccessInfo | undefi
 /**
  * Make `paths` not private: a file shared as what holds it is, its album say, and changed with it
  * again; a folder or an album (`container`) the configured default sharing, alone, its owner kept.
- * Either way the owner has their bits back. Says what it did, or why not.
+ * Hidden or not, it stays as it was. Says what it did, or why not.
  */
 export async function makeNotPrivate(paths: string[], { container = false }: { container?: boolean } = {}): Promise<void> {
   if (paths.length === 0) return;

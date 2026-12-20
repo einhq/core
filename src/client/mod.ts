@@ -142,14 +142,15 @@ export { type AccessPreference, applyAccessPreference } from '../lib/access/acce
 export { guestMayBrowse, readSettings, readSystemSettings, serviceKey, type SettingsContext } from '../lib/config/read-settings.ts';
 export type { GroupId, Mode, UserId } from '../lib/mode/mod.ts';
 /**
- * Private media's mode, which gives its owner nothing and a group something: what is worked out for
- * everyone, as a cover, a count or a span is, leaves such a node out (EIN-2042).
+ * A hidden node's mode (`MODE_HIDDEN`, EIN-2119), seen only by an access that sees hidden things:
+ * what is worked out for everyone, as a cover, a count or a span is, leaves such a node out.
  */
-export { isPrivateMediaMode } from '../lib/mode/level.ts';
-/** Give the softlinks to private media, or into it, its access, so they name it to nobody else (EIN-2075). */
-export { matchLinkAccess } from '../lib/access/private-links.ts';
-/** An access with every private group off (`group-use`): what a screen, a link or work done for everyone reads as. */
-export { privateGidsOn, withPrivateGroupsOff } from '../lib/auth/private-groups.ts';
+export { isHiddenMode } from '../lib/mode/level.ts';
+export { MODE_HIDDEN } from '../lib/mode/constants.ts';
+/** Give the softlinks to a hidden node, or into one, its access, so they name it to nobody else (EIN-2075). */
+export { matchLinkAccess } from '../lib/access/hidden-links.ts';
+/** An access that does not see hidden nodes (`hidden off`): what a screen, a link or work done for everyone reads as. */
+export { withoutHidden } from '../lib/auth/hidden.ts';
 
 /* VFS — the surface behind `cmd.sys.vfs` */
 export type { ModuleVFS as NodeVFS } from '../vfs/node-vfs.ts';

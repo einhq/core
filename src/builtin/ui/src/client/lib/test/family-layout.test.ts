@@ -280,3 +280,18 @@ Deno.test('family layout: somebody with two partners stands between them, joined
   assert(Math.min(xs[0], xs[2]) < xs[1] && xs[1] < Math.max(xs[0], xs[2]), `johan not between: ${xs}`);
   assertEquals(layout.unions.map((union) => union.key.split('~').map((path) => path.split('/').pop()).sort().join('~')).sort(), ['jenny~johan', 'johan~vilhelmina']);
 });
+
+Deno.test('family layout: foster parents are a family of their own beside the blood parent', () => {
+  const graph = graphOf('child', {
+    child: { parents: ['mother', 'fosterfather', 'fostermother'] },
+    mother: { children: ['child'] },
+    fosterfather: { children: ['child'], partners: ['fostermother'] },
+    fostermother: { children: ['child'], partners: ['fosterfather'] },
+  });
+  graph.nodes['/archive/people/child'].parentKinds = { '/archive/people/fosterfather': 'foster', '/archive/people/fostermother': 'foster' };
+  const families = layoutFamily(graph).families.map((family) => [family.people.map((path) => path.split('/').pop()).sort(), family.kind ?? null]);
+  assertEquals(families.sort((a, b) => String(a[1]).localeCompare(String(b[1]))), [
+    [['child', 'fosterfather', 'fostermother'], 'foster'],
+    [['child', 'mother'], null],
+  ]);
+});

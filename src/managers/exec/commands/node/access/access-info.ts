@@ -4,7 +4,7 @@ import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, resolveDefaultOwner
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
 import { guestMayBrowse } from '../../../../../lib/config/mod.ts';
-import { accessPreset, isDefaultAccess, isPrivateMediaMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
+import { accessPreset, isDefaultAccess, isHiddenMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
 import { moduleFeatureGroups } from '../../../../../modules/audience.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
@@ -15,17 +15,16 @@ import { type AccessException, type AccessGrant, type AccessInfo, EXCEPTIONS_SHO
 
 /**
  * The nodes below `path` that have their own access and the caller can read: the first
- * `EXCEPTIONS_SHOWN` found, and how many there are. Private media names its private group, among
- * `privateGroups` by gid.
+ * `EXCEPTIONS_SHOWN` found, and how many there are, each hidden one marked so.
  */
-const exceptionsBelow = async (cmd: Command, path: string, privateGroups: Map<number, string>): Promise<{ shown: AccessException[]; count: number }> => {
+const exceptionsBelow = async (cmd: Command, path: string): Promise<{ shown: AccessException[]; count: number }> => {
   const shown: AccessException[] = [];
   let count = 0;
   for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
     count++;
     if (shown.length < EXCEPTIONS_SHOWN) {
-      const privateIn = isPrivateMediaMode(hit.node.props.mode) ? privateGroups.get(hit.node.props.gid) : undefined;
-      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: accessPreset(hit.node.props), ...(privateIn ? { privateIn } : {}) });
+      const hidden = isHiddenMode(hit.node.props.mode);
+      shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: accessPreset(hit.node.props), ...(hidden ? { hidden } : {}) });
     }
   }
   shown.sort((a, b) => a.path.localeCompare(b.path));
@@ -87,8 +86,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     }
 
     const featured = canEdit ? await moduleFeatureGroups(cmd.sys.vfs) : new Set<string>();
-    const privateGroups = new Map(groups.filter((group) => group.private).map((group) => [group.gid, group.title ?? group.groupname]));
-    const exceptions = await exceptionsBelow(cmd, path, privateGroups);
+    const exceptions = await exceptionsBelow(cmd, path);
 
     const grants: AccessGrant[] = [];
 
@@ -107,7 +105,6 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       members: primary?.members.length,
       ...adminsThrough(primary, node.props.mode, MaskGroup),
       role: groupRole(primaryName, node.props.gid),
-      ...(primary?.private ? { private: true as const } : {}),
     });
 
     // Link entries are not grants to anyone the dialog lists: `links` answers for them.
@@ -128,7 +125,6 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
           members: group?.members.length,
           ...adminsThrough(group, entry.mode, MaskACL),
           role: groupRole(name, entry.gid),
-          ...(group?.private ? { private: true as const } : {}),
         });
       }
 
@@ -165,6 +161,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       preset: accessPreset(node.props),
       everyone: levelFromMode(node.props.mode, MaskOther),
       pinned: isPinned(node),
+      hidden: isHiddenMode(node.props.mode),
       grants,
       default: { ...defaults, active: isDefaultAccess(node.props, defaults) },
       // Group memberships and the corresponding effective-person list reveal
@@ -177,7 +174,6 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
         title: group.title,
         members: group.members.length,
         role: groupRole(group.groupname, group.gid),
-        ...(group.private ? { private: true as const } : {}),
         ...(isFeatureGroup(group.groupname, groupRole(group.groupname, group.gid), featured) ? { feature: true as const } : {}),
         ...(group.admins.length > 0
           ? {

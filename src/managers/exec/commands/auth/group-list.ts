@@ -7,7 +7,7 @@ import { groupRole } from '../../../../lib/auth/roles.ts';
 import { moduleFeatureGroups } from '../../../../modules/audience.ts';
 import { isFeatureGroup } from '../../../../lib/auth/roles.ts';
 import { groupHomePath } from '../../../../lib/paths.ts';
-import { GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { groupManager } from './group-admins.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -62,7 +62,6 @@ export const groupList = async (cmd: Command): CmdReturn => {
           title: g.node.attrs.title,
           description: g.node.attrs.description,
           ...(role ? { role } : {}),
-          ...(isPrivateGroup(g.node) ? { private: true as const } : {}),
           ...(isFeatureGroup(g.name, role, featured) ? { feature: true as const } : {}),
           ...(members ? { members } : {}),
           ...(admins ? { admins } : {}),

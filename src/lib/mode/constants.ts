@@ -31,6 +31,14 @@ export const MaskACL: ModeMask = {
  */
 export const MODE_STICKY = 0o1000;
 
+/**
+ * The hidden bit (EIN-2119): a node with it is read and passed through only by an access that sees
+ * hidden things (`Access.seesHidden`), whatever its other bits and access list grant, so a folder
+ * with it hides everything under it. It sits above the twelve permission bits, where no file type
+ * of a mode Linux reports reaches EiN.
+ */
+export const MODE_HIDDEN = 0o10000;
+
 export const MaskWhoKeys = ['u', 'g', 'o'] as const;
 
 export const MaskWho: Record<string, ModeMask> = {

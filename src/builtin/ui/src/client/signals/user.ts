@@ -5,8 +5,8 @@ import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
 import { shareLinkUrl } from '../lib/share-link.ts';
-import { announceSignInChange, reloadWithoutPrivate } from './sign-in-channel.ts';
-import type { HeldShareLink, PrivateGroupUse, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, SignInShownAs, UserElevated, Whoami } from '@ein/api';
+import { announceSignInChange, reloadWithoutHidden } from './sign-in-channel.ts';
+import type { HeldShareLink, HiddenShown, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, SignInShownAs, UserElevated, Whoami } from '@ein/api';
 
 /**
  * Current authenticated user as `user-whoami` answers (null if not logged in)
@@ -24,14 +24,10 @@ export const isAuthenticated = computed(() => currentUser.value !== null);
 export const mayWrite = computed(() => currentUser.value !== null && currentUser.value.showAs === undefined);
 
 /**
- * The private groups of the signed-in account (`group-use`), each with whether it is on in this
- * sign-in: off at sign-in, so what they hold shows only once turned on with the password. Empty for
- * an account in none, and for the guest.
+ * Whether this sign-in shows hidden things (`hidden on`): off at sign-in, so hidden media shows only
+ * once the account's password is given again.
  */
-export const privateGroups = signal<PrivateGroupUse[]>([]);
-
-/** The private group with the gid `gid` the signed-in account is in, if it is one: what holds private media. */
-export const privateGroupOf = (gid: number | undefined): PrivateGroupUse | undefined => gid === undefined ? undefined : privateGroups.value.find((group) => group.gid === gid);
+export const hiddenShown = computed(() => currentUser.value?.seesHidden === true);
 
 /**
  * Whether the administrator opens the archive to the guest (`CFG_GUEST_BROWSING`): a visitor who
@@ -96,11 +92,9 @@ export async function checkAuth(): Promise<void> {
     guestBrowsing.value = result.guestBrowsing === true;
     publicUrl.value = result.publicUrl;
     heldLinks.value = result.links ?? [];
-    privateGroups.value = (result.privateGids ?? []).length > 0 ? await execCommand<PrivateGroupUse[]>('group-use').catch(() => []) : [];
     void keepFor(readerOf(result));
   } catch (error) {
     currentUser.value = null;
-    privateGroups.value = [];
     guestBrowsing.value = false;
     publicUrl.value = undefined;
     heldLinks.value = [];
@@ -127,22 +121,21 @@ async function takeHandover({ handover }: SessionHandover): Promise<boolean> {
 
 /**
  * Take up the session's new secret that a command in one of this browser's terminals gave it
- * (`login --session`, `user-elevate --session`, `group-use --session`, `show-as --session`…), whose text answer carries
- * no token, then load the page again as the account menu does after the same change. A private
- * group that went off has every other tab of the browser load again too, without what it held.
+ * (`login --session`, `user-elevate --session`, `hidden --session`, `show-as --session`…), whose text answer carries
+ * no token, then load the page again as the account menu does after the same change. Hidden things
+ * hidden again have every other tab of the browser load again too, without what they showed.
  */
 export async function takeTerminalHandover(handover: string): Promise<void> {
-  const wasOn = privateGroups.value.filter((group) => group.on);
+  const wasShown = hiddenShown.value;
   // Only a token the session holds is taken: terminal output that merely looks like one changes nothing.
   if (!await takeHandover({ handover })) return;
-  const nowOn = new Set((await execCommand<PrivateGroupUse[]>('group-use').catch(() => [])).filter((group) => group.on).map((group) => group.gid));
-  const off = wasOn.find((group) => !nowOn.has(group.gid));
-  if (!off) {
+  const nowShown = (await execCommand<HiddenShown>('hidden').catch(() => ({ on: false }))).on;
+  if (!wasShown || nowShown) {
     globalThis.location.reload();
     return;
   }
-  announceSignInChange({ privateGroupOff: off.groupname });
-  reloadWithoutPrivate();
+  announceSignInChange({ hiddenOff: true });
+  reloadWithoutHidden();
 }
 
 /**
@@ -190,20 +183,20 @@ export async function leaveElevation(): Promise<void> {
 }
 
 /**
- * Turn the private group `groupname` on in this session's sign-in, with the account's `password`
- * again (`group-use --session`). The caller then loads the page again, which reads what it holds.
+ * Show hidden things in this session's sign-in, with the account's `password` again
+ * (`hidden on --session`). The caller then loads the page again, which reads them.
  */
-export async function privateGroupOn(groupname: string, password: string): Promise<void> {
-  await takeHandover(await execCommand<PrivateGroupUse & SessionHandover>(`group-use --session ${shq(groupname)} --password=-`, { stdin: password }));
+export async function showHidden(password: string): Promise<void> {
+  await takeHandover(await execCommand<HiddenShown & SessionHandover>('hidden on --session --password=-', { stdin: password }));
 }
 
 /**
- * Turn the private group `groupname` off in this session's sign-in, which needs no password, and
- * have every other tab of it load again. The caller then loads the page again too.
+ * Hide hidden things again in this session's sign-in, which needs no password, and have every other
+ * tab of it load again. The caller then loads the page again too.
  */
-export async function privateGroupOff(groupname: string): Promise<void> {
-  await takeHandover(await execCommand<PrivateGroupUse & SessionHandover>(`group-use --off --session ${shq(groupname)}`));
-  announceSignInChange({ privateGroupOff: groupname });
+export async function hideHidden(): Promise<void> {
+  await takeHandover(await execCommand<HiddenShown & SessionHandover>('hidden off --session'));
+  announceSignInChange({ hiddenOff: true });
 }
 
 /**

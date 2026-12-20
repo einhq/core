@@ -19,13 +19,13 @@ import {
   currentUser,
   drawerShows,
   heldLinkRoutes,
+  hiddenShown,
+  hideHidden,
   leaveElevation,
   linkVisitor,
   logout,
   openDialog,
   openRoute,
-  privateGroupOff,
-  privateGroups,
   type ResolvedTopbarEntry,
   routeBase,
   runNavAction,
@@ -38,12 +38,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { loginUrlFor } from '../../lib/login-return.ts';
 import { HeaderSearch } from './HeaderSearch.tsx';
 import { ElevateDialog } from './ElevateDialog.tsx';
-import { PrivateGroupDialog } from './PrivateGroupDialog.tsx';
+import { ShowHiddenDialog } from './ShowHiddenDialog.tsx';
 import { groupName, ShowAsDialog, StopShowingAsDialog } from './ShowAsDialog.tsx';
 import { loadShowAsGroups, showAsGroups } from '../../signals/show-on.ts';
-import { privateGroupName } from '../../signals/private-media.ts';
-import { reloadWithoutPrivate } from '../../signals/sign-in-channel.ts';
-import type { PrivateGroupUse } from '@ein/api';
+import { reloadWithoutHidden } from '../../signals/sign-in-channel.ts';
 import { EinMark } from './EinMark.tsx';
 import { UploadIndicator } from '../Upload/UploadIndicator.tsx';
 import { OfflineBadge } from './OfflineBadge.tsx';
@@ -326,13 +324,13 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
       .then(() => globalThis.location.reload())
       .catch((error) => console.error('leaving admin mode failed', error));
 
-  // Each private group of the account is turned on with the password and off with a click; either
-  // way the page loads again, and turning one off loads every other tab of the sign-in again too.
-  const [showing, setShowing] = useState<PrivateGroupUse | null>(null);
-  const hide = (group: PrivateGroupUse) =>
-    void privateGroupOff(group.groupname)
-      .then(reloadWithoutPrivate)
-      .catch((error) => console.error(`hiding ${group.groupname} failed`, error));
+  // Hidden things are shown with the password and hidden again with a click; either way the page
+  // loads again, and hiding them loads every other tab of the sign-in again too.
+  const [showingHidden, setShowingHidden] = useState(false);
+  const hide = () =>
+    void hideHidden()
+      .then(reloadWithoutHidden)
+      .catch((error) => console.error('hiding hidden things failed', error));
 
   // The sign-in may show things as one of the account's groups (`show-as --session`), for a slideshow
   // on this screen with others looking on: the header says so while it lasts, and stopping it asks
@@ -554,19 +552,17 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
                         {shownAsGroups.length === 1 ? `Show as ${groupName(shownAsGroups[0])}…` : 'Show as a group…'}
                       </Menu.Item>
                     )}
-                  {!shownAs && privateGroups.value.map((group) =>
-                    group.on
-                      ? (
-                        <Menu.Item key={group.groupname} leftSection={<IconEyeOff size={14} />} onClick={() => hide(group)}>
-                          Hide {privateGroupName(group)}
-                        </Menu.Item>
-                      )
-                      : (
-                        <Menu.Item key={group.groupname} leftSection={<IconEye size={14} />} onClick={() => setShowing(group)}>
-                          Show {privateGroupName(group)}…
-                        </Menu.Item>
-                      )
-                  )}
+                  {!shownAs && (hiddenShown.value
+                    ? (
+                      <Menu.Item leftSection={<IconEyeOff size={14} />} onClick={hide}>
+                        Hide hidden
+                      </Menu.Item>
+                    )
+                    : (
+                      <Menu.Item leftSection={<IconEye size={14} />} onClick={() => setShowingHidden(true)}>
+                        Show hidden…
+                      </Menu.Item>
+                    ))}
                   {mayElevate && (
                     <Menu.Item leftSection={<IconShieldUp size={14} />} onClick={() => setElevateOpen(true)}>
                       Administer…
@@ -595,7 +591,7 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
           </Menu>
         )}
         {signedIn && <ElevateDialog opened={elevateOpen} onClose={() => setElevateOpen(false)} />}
-        {signedIn && <PrivateGroupDialog group={showing} onClose={() => setShowing(null)} />}
+        {signedIn && <ShowHiddenDialog opened={showingHidden} onClose={() => setShowingHidden(false)} />}
         {signedIn && !shownAs && <ShowAsDialog groups={shownAsGroups} opened={showAsOpen} onClose={() => setShowAsOpen(false)} />}
         {shownAs && <StopShowingAsDialog group={shownAs} opened={stopOpen} onClose={() => setStopOpen(false)} />}
       </Group>

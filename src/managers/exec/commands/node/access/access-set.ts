@@ -1,24 +1,14 @@
 import { resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { ACCESS_PINNED_ATTR, ADMIN_ACCESS, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
+import { ACCESS_PINNED_ATTR, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
 import type { AccessSetResult } from '../../../../../lib/api/access.ts';
-import { chmodToMode, isPrivateMediaMode } from '../../../../../lib/mode/mod.ts';
-import { GROUPS_PATH } from '../../../../../lib/paths.ts';
-import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../../vfs/types/group.ts';
+import { chmodToMode, isHiddenMode } from '../../../../../lib/mode/mod.ts';
 import type { Node, NodeAttrsUpdate, NodePropsUpdate } from '../../../../../vfs/mod.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { editAcl, hasAclEdit, resolveAclEdit, type ResolvedAclEdit, resolveGrantee } from './acl-entries.ts';
 import { pinnedBelow } from './pinned.ts';
 import { applySubtree, applySubtrees, type SubtreeResult } from './walk.ts';
-
-/** The gids of the private groups (`GroupAttrs.private`), whatever the caller is in. */
-const privateGroupGids = async (cmd: Command): Promise<Set<number>> =>
-  new Set(
-    (await cmd.sys.vfs.children<GroupAttrs>(ADMIN_ACCESS, GROUPS_PATH))
-      .filter((entry) => isGroupNode(entry.node) && isPrivateGroup(entry.node))
-      .map((entry) => entry.node.attrs.gid),
-  );
 
 /** Refusals kept for the answer across every path; the counts stay exact past this. */
 const MAX_FAILURES = 20;
@@ -38,9 +28,13 @@ const MAX_FAILURES = 20;
  *
  * `--pinned-below` aims all of it at the nodes below each named one that hold their own access,
  * found by the pin's index, in place of the named node: `access-set <album> --pinned-below
- * --reference <album> --unpin` shares every exception in an album as the album is. Private media
- * (EIN-2040) is left out: sharing it so would show it to its owner and the album's readers, which
- * only naming it does.
+ * --reference <album> --unpin` shares every exception in an album as the album is. A hidden node
+ * (`MODE_HIDDEN`) is left out: it keeps its own access until it is named.
+ *
+ * `--hide` and `--unhide` set or clear the hidden bit (EIN-2119) on every node written; otherwise
+ * each node keeps its own, whatever mode it is given, so sharing a folder anew shows nothing hidden
+ * in it. Only a node's owner or an administrator changes it, and only one that sees hidden things
+ * reaches a hidden node to show it again.
  *
  * The pin is written to the **named nodes only**. Pinning a folder is a statement
  * about the folder; stamping it onto every file inside would make the next
@@ -48,7 +42,7 @@ const MAX_FAILURES = 20;
  */
 export const accessSet = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
-    boolean: ['b', 'L', 'pin', 'unpin', 'no-recursive', 'strict', 'default-owner', 'drop-links', 'pinned-below'],
+    boolean: ['b', 'L', 'pin', 'unpin', 'no-recursive', 'strict', 'default-owner', 'drop-links', 'pinned-below', 'hide', 'unhide'],
     string: ['mode', 'owner', 'group', 'reference'],
     collect: ['m', 'x'],
   });
@@ -61,6 +55,12 @@ export const accessSet = async (cmd: Command): CmdReturn => {
     await cmd.writeError('access-set: --pin and --unpin are mutually exclusive\n');
     return 1;
   }
+
+  if (flags.hide && flags.unhide) {
+    await cmd.writeError('access-set: --hide and --unhide are mutually exclusive\n');
+    return 1;
+  }
+  const hidden = flags.hide ? true : flags.unhide ? false : undefined;
 
   if (flags['default-owner'] && (flags.owner !== undefined || flags.group !== undefined)) {
     await cmd.writeError('access-set: --default-owner cannot be combined with --owner or --group\n');
@@ -80,7 +80,7 @@ export const accessSet = async (cmd: Command): CmdReturn => {
 
   const defaultOwner = flags['default-owner'];
   const changesProps = reference !== undefined || flags.mode !== undefined || flags.owner !== undefined || flags.group !== undefined ||
-    defaultOwner || hasAclEdit(edit);
+    defaultOwner || hasAclEdit(edit) || hidden !== undefined;
 
   const attrs: NodeAttrsUpdate = {};
   if (flags.pin) attrs[ACCESS_PINNED_ATTR] = true;
@@ -88,7 +88,9 @@ export const accessSet = async (cmd: Command): CmdReturn => {
   const changesAttrs = Object.keys(attrs).length > 0;
 
   if (!changesProps && !changesAttrs) {
-    await cmd.writeError('access-set: nothing to change (use --mode, --owner, --group, --default-owner, --reference, -m, -x, -b, --drop-links, --pin or --unpin)\n');
+    await cmd.writeError(
+      'access-set: nothing to change (use --mode, --owner, --group, --default-owner, --reference, -m, -x, -b, --drop-links, --hide, --unhide, --pin or --unpin)\n',
+    );
     return 1;
   }
 
@@ -112,10 +114,9 @@ export const accessSet = async (cmd: Command): CmdReturn => {
   // sharing; a node pinned below two named ones is changed once.
   const below = new Set<string>();
   if (flags['pinned-below']) {
-    const privateGids = await privateGroupGids(cmd);
     for (const path of named) {
       for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
-        if (isPrivateMediaMode(hit.node.props.mode) && privateGids.has(hit.node.props.gid)) continue;
+        if (isHiddenMode(hit.node.props.mode)) continue;
         below.add(hit.absPath);
       }
     }
@@ -150,11 +151,17 @@ export const accessSet = async (cmd: Command): CmdReturn => {
   // administrator's.
   if (like) {
     const props: NodePropsUpdate = { gid: like.props.gid, mode: like.props.mode, acl: like.props.acl ?? [] };
-    const settled = await applySubtrees(cmd.sys.vfs, cmd.access, paths, { props, ...(changesAttrs ? { rootAttrs: attrs } : {}) }, {
-      recursive,
-      signal: interrupt.signal,
-      rootResolve: resolveOpts,
-    });
+    const settled = await applySubtrees(
+      cmd.sys.vfs,
+      cmd.access,
+      paths,
+      { props, ...(hidden !== undefined ? { hidden } : {}), ...(changesAttrs ? { rootAttrs: attrs } : {}) },
+      {
+        recursive,
+        signal: interrupt.signal,
+        rootResolve: resolveOpts,
+      },
+    );
     settled.forEach((outcome, i) => add(paths[i], outcome));
   } else {
     for (const path of paths) {
@@ -191,6 +198,7 @@ export const accessSet = async (cmd: Command): CmdReturn => {
           {
             ...(Object.keys(props).length > 0 ? { props } : {}),
             ...(aclEdit ? { acl: (current) => editAcl(current, aclEdit) } : {}),
+            ...(hidden !== undefined ? { hidden } : {}),
             ...(changesAttrs ? { rootAttrs: attrs } : {}),
           },
           {
@@ -289,9 +297,10 @@ accessSet.spec = {
     {
       name: 'pinned-below',
       type: 'bool' as const,
-      description:
-        'change the nodes below each path that hold their own access (--pin), not the path itself; private media (in a private group, its owner without bits) is left alone',
+      description: 'change the nodes below each path that hold their own access (--pin), not the path itself; hidden nodes are left alone',
     },
+    { name: 'hide', type: 'bool' as const, description: 'hide the nodes: only a sign-in showing hidden things (hidden on) sees them, whatever else grants them' },
+    { name: 'unhide', type: 'bool' as const, description: 'show hidden nodes again (needs hidden on, as a hidden node is out of reach otherwise)' },
     { name: 'no-recursive', type: 'bool' as const, description: 'change only this node, not what is below it' },
     { name: 'strict', type: 'bool' as const, description: 'exit non-zero when any node below could not be changed' },
     { name: 'L', type: 'bool' as const, description: 'do not follow symbolic links' },

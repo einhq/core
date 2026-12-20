@@ -18,7 +18,6 @@ import { readModuleGroups } from '../../../../modules/audience.ts';
 import type { ModuleVFS } from '../../../../vfs/node-vfs.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
-import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 
 /** Whether the membership of the group `groupname` stays the administrator's whoever its admins are. */
 const membershipIsAdministrators = async (vfs: ModuleVFS, groupname: string, gid: number): Promise<boolean> => {
@@ -29,19 +28,6 @@ const membershipIsAdministrators = async (vfs: ModuleVFS, groupname: string, gid
     if ((await readModuleGroups(vfs, file.name.slice(0, -'.groups'.length))).includes(groupname)) return true;
   }
   return false;
-};
-
-/**
- * Why the group `groupname` cannot be private (`GroupAttrs.private`, EIN-2040), or undefined when it
- * can: one whose membership is a feature (`membershipIsAdministrators`) would take the feature out
- * of every sign-in, and a primary group always counts, so it could never be off.
- */
-export const privateGroupRefusal = async (vfs: ModuleVFS, groupname: string, gid: number): Promise<string | undefined> => {
-  if (await membershipIsAdministrators(vfs, groupname, gid)) return `'${groupname}' cannot be private: its members are given a feature by it`;
-  const users = await vfs.children<UserAttrs>(ADMIN_ACCESS, USERS_PATH).catch(() => []);
-  const primary = users.find((entry) => isUserNode(entry.node) && entry.node.attrs.gid === gid);
-  if (primary) return `'${groupname}' cannot be private: it is the primary group of '${primary.name}'`;
-  return undefined;
 };
 
 /**

@@ -3,7 +3,7 @@ export * from './code-editor.ts';
 export * from './config.ts';
 export * from './nodes.ts';
 export * from './share.ts';
-export { isOwnPrivateMedia, makeNotPrivate, type MakePrivateRequest, mayMakePrivate, openMakePrivate, privateGroupName, privateMediaGroup } from './private-media.ts';
+export { isHiddenMedia, isOwnPrivateMedia, makeNotPrivate, type MakePrivateRequest, mayHide, mayMakePrivate, openMakePrivate, setHidden } from './private-media.ts';
 export * from './shell-client.ts';
 export * from './terminal.ts';
 export * from './ui.ts';

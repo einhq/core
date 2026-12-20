@@ -1,7 +1,7 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMINS_DIR, memberNames } from '../../../../lib/auth/member-gids.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
-import { GroupAttrs, isGroupNode, isPrivateGroup } from '../../../../vfs/types/group.ts';
+import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -48,12 +48,10 @@ export const userGroups = async (cmd: Command): CmdReturn => {
               title: groupEntry.node.attrs.title,
               description: groupEntry.node.attrs.description,
               ...(role ? { role } : {}),
-              ...(isPrivateGroup(groupEntry.node) ? { private: true as const } : {}),
               membership,
             });
           } else {
-            const privately = isPrivateGroup(groupEntry.node) ? '\tprivate' : '';
-            await cmd.write(`${groupEntry.name}\t${groupEntry.node.attrs.gid}\t${groupEntry.node.attrs.title || ''}\t${membership}${privately}\n`);
+            await cmd.write(`${groupEntry.name}\t${groupEntry.node.attrs.gid}\t${groupEntry.node.attrs.title || ''}\t${membership}\n`);
           }
         }
       } catch {

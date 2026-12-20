@@ -64,3 +64,34 @@ Deno.test('reachAdmits lets an access showing things as a group through only whe
   assertEquals(reachAdmits([[['g:6']]], { uid: 5, gid: 5, gids: [5], showAs: 6 }), false);
   assertEquals(reachAccessKey(family) === reachAccessKey(anna), false);
 });
+
+Deno.test('reachThrough: a hidden directory lets through only those who see hidden things, an administrator not without', () => {
+  const anna = { uid: 5, gid: 5, gids: [5, 6] };
+  const hidden = reachThrough(REACH_EVERYONE, ['g:6'], true);
+  assertEquals(hidden, [[['g:6'], ['h']]]);
+  assertEquals(reachAdmits(hidden, anna), false);
+  assertEquals(reachAdmits(hidden, { ...anna, seesHidden: true }), true);
+  assertEquals(reachAdmits(hidden, { uid: 0, gid: 0, gids: [0], admin: true }), false);
+  assertEquals(reachAdmits(hidden, { uid: 0, gid: 0, gids: [0], admin: true, seesHidden: true }), true);
+  // Open to anyone, it still takes seeing hidden things.
+  assertEquals(reachThrough(REACH_EVERYONE, ['*'], true), [[['h']]]);
+  assertEquals(reachNamed(hidden), { uids: [], gids: [6] });
+});
+
+Deno.test('reachThrough: below a directory nobody passes, the administrator alone gets on once something hidden is on the way', () => {
+  const admin = { uid: 0, gid: 0, gids: [0], admin: true };
+  // Nothing hidden: nobody, which an administrator passes all the same.
+  assertEquals(reachThrough([[['u:5']]], []), REACH_NOBODY);
+  assertEquals(reachAdmits(REACH_NOBODY, admin), true);
+  assertEquals(reachAdmits(REACH_NOBODY, { uid: 5, gid: 5, gids: [5] }), false);
+  // Hidden on the way: the administrator alone, and only seeing hidden things.
+  const below = reachThrough(reachThrough(REACH_EVERYONE, ['u:5'], true), []);
+  assertEquals(below, [[['!'], ['h'], ['u:5']]]);
+  assertEquals(reachAdmits(below, { uid: 5, gid: 5, gids: [5], seesHidden: true }), false);
+  assertEquals(reachAdmits(below, admin), false);
+  assertEquals(reachAdmits(below, { ...admin, seesHidden: true }), true);
+  assertEquals(reachThrough(REACH_NOBODY, [], true), [[['!'], ['h']]]);
+  assertEquals(reachNamed(below), { uids: [5], gids: [] });
+  // Who passes and whether it sees hidden things are part of what an access is judged by.
+  assertEquals(reachAccessKey(admin) === reachAccessKey({ ...admin, seesHidden: true }), false);
+});

@@ -78,10 +78,10 @@ import { createLogger } from '../logger/mod.ts';
 import { StepTimer } from '../../lib/metrics/mod.ts';
 import type { BufferManagerIf } from '../buffer/mod.ts';
 import { ResourceHandleIf, ResourceMode } from '../../registries/types.ts';
-import { groupMembership, isMemberOf, memberGidsOf, userAccess } from '../../lib/auth/member-gids.ts';
+import { isMemberOf, memberGidsOf, userAccess } from '../../lib/auth/member-gids.ts';
 import { showAsGroup, showAsGroupNamed } from '../../lib/auth/show-as.ts';
 import type { GroupId } from '../../lib/mode/types.ts';
-import { endPrivateGroupHolds, withPrivateGroupOff, withPrivateGroupOn } from '../../lib/auth/private-groups.ts';
+import { endHiddenHolds, withHiddenShown, withoutHidden } from '../../lib/auth/hidden.ts';
 import { AUTHENTICATION_FAILED, checkAccountPassword, passwordSignIn, SignInFailedError } from '../../lib/auth/account-password.ts';
 import { assertAccess, Node, NodeNotFoundError, NodePath, NodeVFS, recordAccess } from '../../vfs/mod.ts';
 import { NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
@@ -91,7 +91,6 @@ import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { FileAttrs, NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 import { isSessionNode, renewSessionSecret, SessionAttrs } from '../../vfs/types/session.ts';
 import { NODE_TYPE_TTY, TtyAttrs } from '../../vfs/types/tty.ts';
-import { type GroupAttrs, isGroupNode, isPrivateGroup } from '../../vfs/types/group.ts';
 import { isUserNode, loginRefusal, UserAttrs } from '../../vfs/types/user.ts';
 import { lookupCommandPath } from './command-lookup.ts';
 import { InputMonitor, TerminalMode } from './input-monitor.ts';
@@ -391,26 +390,6 @@ export async function unelevateShellsOf(uid: number): Promise<number> {
       reached++;
     } catch (error) {
       logger.warn('taking back an elevation failed', { tty: shell.name, error: (error as Error).message });
-    }
-  }
-  return reached;
-}
-
-/**
- * Give every shell of this process whose access `revise` answers a new one that access, as the
- * private groups' watcher does when a group changes (`watchPrivateGroups`). A shell keeps the access
- * it has, so the session nodes alone would not reach it. Returns how many shells it reached.
- */
-export async function reviseShellAccess(revise: (access: Access) => Access | undefined): Promise<number> {
-  let reached = 0;
-  for (const shell of liveShells) {
-    const next = revise(shell.getAccess());
-    if (!next) continue;
-    try {
-      await shell.markAccess(() => next);
-      reached++;
-    } catch (error) {
-      logger.warn("revising a shell's access failed", { tty: shell.name, error: (error as Error).message });
     }
   }
   return reached;
@@ -1294,7 +1273,7 @@ export class Shell implements TtyIf {
    * password (`passwordSignIn`), from the fixed layout and `launchEnv` rather than this shell's
    * environment, which whoever is at the shell can change; `session` also makes the sign-in the session's,
    * under a new secret, and returns the token that hands it to the browser (`renewSessionSecret`),
-   * ending what the session read through a private group it had on (`endPrivateGroupHolds`).
+   * ending what the session read only because it saw hidden nodes (`endHiddenHolds`).
    */
   async login(
     typed: string,
@@ -1357,7 +1336,7 @@ export class Shell implements TtyIf {
           },
         },
       );
-      endPrivateGroupHolds(this.config.sessionPath);
+      endHiddenHolds(this.config.sessionPath);
       return this.handOver(renewed);
     }
   }
@@ -1513,68 +1492,51 @@ export class Shell implements TtyIf {
     await this.persist();
   }
 
-  /** The private group `groupname` (`GroupAttrs.private`) as the administrator reads it, or why there is none. */
-  private async privateGroup(groupname: string): Promise<Node<GroupAttrs>> {
-    const group = await this.config.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(GROUPS_PATH, groupname)).catch(() => undefined);
-    if (!group || !isGroupNode(group)) throw new Error(`no group '${groupname}'`);
-    if (!isPrivateGroup(group)) throw new Error(`'${groupname}' is not a private group: it is on whenever its members sign in`);
-    return group;
-  }
-
   /**
-   * Turn the private group `groupname` on in this shell's sign-in (`group-use`), and with `session`
-   * in its session's and every shell of it, until it is turned off, the sign-in ends or the account
-   * leaves the group. The account must be allowed to sign in and be a member now, and `password`
-   * must be its own, tried no faster than `signInThrottle` lets a sign-in be. The account's admin
-   * role in the group comes with it. With `session` it returns the handover token, as `login` does.
+   * Show hidden nodes (`MODE_HIDDEN`) in this shell's sign-in (`hidden on`), and with `session` in
+   * its session's and every shell of it, until they are hidden again or the sign-in ends. The account
+   * must be allowed to sign in, and `password` must be its own, tried no faster than
+   * `signInThrottle` lets a sign-in be. With `session` it returns the handover token, as `login`
+   * does.
    */
-  async privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined> {
+  async hiddenOn(password: string, session?: boolean): Promise<string | undefined> {
     const access = this.access!;
     if (isVisitor(access)) throw new Error('sign in first');
     if (access.showAs !== undefined) throw new Error(SHOWS_AS_GROUP);
-    const groupPath = join(GROUPS_PATH, groupname);
-    let admin: boolean;
-    let gid: number;
     try {
-      const group = await this.privateGroup(groupname);
-      gid = group.attrs.gid;
       const account = await this.accountOf(access.uid);
       if (!account) throw new Error(AUTHENTICATION_FAILED);
       const refusal = loginRefusal(account.node.attrs);
       if (refusal) throw new Error(refusal);
-      const membership = await groupMembership(this.config.vfs, ADMIN_ACCESS, groupPath);
-      if (!membership.members.includes(account.name)) throw new Error(`${account.name} is not in the group '${groupname}'`);
-      admin = membership.admins.includes(account.name);
       if (!await checkAccountPassword(this.config.vfs, join(USERS_PATH, account.name), password, { from: this.from })) throw new Error(AUTHENTICATION_FAILED);
     } catch (error) {
-      await this.recordAccess({ event: 'group-on-failed', path: groupPath, reason: error instanceof Error ? error.message : String(error) });
+      await this.recordAccess({ event: 'hidden-on-failed', reason: error instanceof Error ? error.message : String(error) });
       throw error;
     }
-    const handover = await this.changeSignIn((each) => withPrivateGroupOn(each, gid, admin), session);
-    await this.recordAccess({ event: 'group-on', path: groupPath });
-    logger.info('private group turned on', { tty: this.name, uid: access.uid, gid, session: session === true });
+    const handover = await this.changeSignIn(withHiddenShown, session);
+    await this.recordAccess({ event: 'hidden-on' });
+    logger.info('hidden nodes shown', { tty: this.name, uid: access.uid, session: session === true });
     return handover;
   }
 
   /**
-   * Turn the private group `groupname` off in this shell's sign-in, and with `session` in its
-   * session's and every shell of it. What still runs there with it on ends: the commands of this
-   * shell, or with `session` of the session, that run with it, detached jobs included, are killed as
-   * leaving the group kills them (`watchPrivateGroups`), all but `caller`, the command that asked;
-   * and with `session` the node sockets, downloads and streams the session reads only through it are
-   * cut off. No password: anyone at the sign-in may hide what it shows.
+   * Hide hidden nodes again in this shell's sign-in, and with `session` in its session's and every
+   * shell of it. What still runs there seeing them ends: the commands of this shell, or with
+   * `session` of the session, that run seeing them, detached jobs included, are killed, all but
+   * `caller`, the command that asked; and with `session` the node sockets, downloads and streams the
+   * session reads only because it sees them are cut off. No password: anyone at the sign-in may
+   * hide what it shows.
    */
-  async privateGroupOff(groupname: string, session?: boolean, caller?: string): Promise<string | undefined> {
+  async hiddenOff(session?: boolean, caller?: string): Promise<string | undefined> {
     const { uid, sid } = this.access!;
     if (isVisitor(this.access!)) throw new Error('sign in first');
-    const { attrs: { gid } } = await this.privateGroup(groupname);
-    const handover = await this.changeSignIn((access) => withPrivateGroupOff(access, gid), session);
-    if (session) endPrivateGroupHolds(this.config.sessionPath, gid);
+    const handover = await this.changeSignIn(withoutHidden, session);
+    if (session) endHiddenHolds(this.config.sessionPath);
     const killed = await this.config.cem.signalUid(uid, 'SIGKILL', {
       where: (access, command) =>
-        command.id !== caller && access.gids.includes(gid) && (command.tty === this.name || (session === true && sid !== undefined && access.sid === sid)),
+        command.id !== caller && access.seesHidden === true && (command.tty === this.name || (session === true && sid !== undefined && access.sid === sid)),
     });
-    if (killed > 0) logger.info('private group turned off: its commands killed', { tty: this.name, uid, gid, killed });
+    if (killed > 0) logger.info('hidden nodes hidden again: commands seeing them killed', { tty: this.name, uid, killed });
     return handover;
   }
 
@@ -1633,7 +1595,7 @@ export class Shell implements TtyIf {
 
   /**
    * Sign this shell out, back to the guest, and with `session` its session too, under a new secret
-   * whose handover token it returns, ending what it read through a private group, as `login` does.
+   * whose handover token it returns, ending what it read only because it saw hidden nodes, as `login` does.
    */
   async logout(session?: boolean): Promise<string | undefined> {
     // Recorded as whoever is signing out, before the access is the guest's.
@@ -1680,7 +1642,7 @@ export class Shell implements TtyIf {
           },
         },
       );
-      endPrivateGroupHolds(this.config.sessionPath);
+      endHiddenHolds(this.config.sessionPath);
       return this.handOver(renewed);
     }
   }

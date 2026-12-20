@@ -1,6 +1,6 @@
 import { ActionIcon, Box, Loader, Stack, Text, Tooltip } from '@mantine/core';
 import { PageLoader } from '../Layout/PageLoader.tsx';
-import { IconFocusCentered, IconMaximize, IconMinimize, IconZoomScan } from '@tabler/icons-react';
+import { IconArrowsMoveVertical, IconFocusCentered, IconFold, IconMaximize, IconMinimize, IconZoomScan } from '@tabler/icons-react';
 import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CARD_HEIGHT, CARD_WIDTH, type FamilyGraph, type FamilyLines, type FamilyNode, layoutFamily } from '../../lib/family-layout.ts';
 import { HatGround } from '../EntityDetail/HatGround.tsx';
@@ -22,6 +22,8 @@ const LINE_HIT_WIDTH = 12;
 const LIT = 'var(--mantine-color-marine-4)';
 /** The map's control: a filled dark button standing on the drawing. */
 const CONTROL_SIZE = 40;
+/** How a family of foster, adoptive or step parents is drawn: dashed, where blood is a plain line. */
+const KIND_DASH = '5 4';
 
 const DIRECTIONS: readonly FamilyDirection[] = ['up', 'down'];
 
@@ -67,16 +69,21 @@ const barPath = (y: number, teeth: Tooth[]): string => {
   return parts.join(' ');
 };
 
+/** Halfway down a family's trunk: where its two bars' halves of it meet, and its kind is written when lit. */
+const trunkMiddle = ({ fromY, coupleY, siblingY }: FamilyLines): number => ((coupleY ?? fromY) + siblingY) / 2;
+
 /**
  * A family's lines as one SVG path: the parents' stems into the couple bar, the trunk from its
  * middle down to the sibling bar, and the drops into the children. The trunk is a tooth of both
- * bars, so either bar turns into it where it is the bar's end.
+ * bars, each drawing its own half, so either bar turns into it where it is the bar's end without
+ * the other's half running on past the turn.
  */
-const familyPath = ({ parents, fromY, coupleY, trunkX, siblingY, children, toY }: FamilyLines): string => {
-  const trunkTop = coupleY ?? fromY;
+const familyPath = (family: FamilyLines): string => {
+  const { parents, fromY, coupleY, trunkX, siblingY, children, toY } = family;
+  const middle = coupleY !== undefined ? trunkMiddle(family) : fromY;
   return [
-    coupleY !== undefined ? barPath(coupleY, [...parents.map((x) => ({ x, end: fromY })), { x: trunkX, end: siblingY }]) : '',
-    barPath(siblingY, [{ x: trunkX, end: trunkTop }, ...children.map((x) => ({ x, end: toY }))]),
+    coupleY !== undefined ? barPath(coupleY, [...parents.map((x) => ({ x, end: fromY })), { x: trunkX, end: middle }]) : '',
+    barPath(siblingY, [{ x: trunkX, end: middle }, ...children.map((x) => ({ x, end: toY }))]),
   ].join(' ');
 };
 
@@ -91,6 +98,10 @@ export type FamilyTreeProps = {
   onExpand: (path: string, direction: FamilyDirection) => void;
   /** Given, a card expanded one way offers to fold those relatives away again, and this does it. */
   onCollapse?: (path: string, direction: FamilyDirection) => void;
+  /** Given, a button in the corner expands the person's ancestors and descendants as far as they go. */
+  onExpandAll?: () => void;
+  /** Given, a button in the corner folds every expand back, to the tree as it opened. */
+  onCollapseAll?: () => void;
   /** Relation edits are an administrator action on a person's detail page. */
   editable?: boolean;
   onAddRelation: (path: string, kind: 'parent' | 'partner' | 'child') => void;
@@ -106,7 +117,7 @@ export type FamilyTreeProps = {
   renderCard?: (node: FamilyNode) => ReactNode;
   /**
    * Take the parent's whole height, edge to edge, rather than a box sized to the family: for a page
-   * that is the tree, its parent a flex column. Full screen is then not offered.
+   * or tab that is the tree (in a `FillWindow`), its parent a flex column.
    */
   fill?: boolean;
   /**
@@ -127,10 +138,9 @@ export function FamilyTree(props: FamilyTreeProps) {
   const [screen, setScreen] = useState(false);
   const rootName = props.graph ? props.graph.nodes[props.graph.root]?.name : undefined;
 
-  if (props.fill) return <FamilyDrawing {...props} fill />;
   return (
     <>
-      <FamilyDrawing {...props} fill={false} onScreen={() => setScreen(true)} />
+      <FamilyDrawing {...props} fill={props.fill ?? false} onScreen={() => setScreen(true)} />
       <Dialog
         opened={screen}
         onClose={() => setScreen(false)}
@@ -140,7 +150,8 @@ export function FamilyTree(props: FamilyTreeProps) {
         icon='sitemap'
         pattern='person'
       >
-        <FamilyDrawing {...props} fit fill onScreen={() => setScreen(false)} />
+        {/* Alone in the dialog, no panel floats over it to keep clear of. */}
+        <FamilyDrawing {...props} inset={undefined} fit fill fullScreen onScreen={() => setScreen(false)} />
       </Dialog>
     </>
   );
@@ -149,7 +160,9 @@ export function FamilyTree(props: FamilyTreeProps) {
 type FamilyDrawingProps = FamilyTreeProps & {
   /** Take the parent's whole height, edge to edge, rather than a box sized to the drawing. */
   fill: boolean;
-  /** Given, a button in the corner calls it: into full screen inline, out of it when `fill`. */
+  /** The drawing in the full-screen dialog, whose corner button leaves it. */
+  fullScreen?: boolean;
+  /** Given, a button in the corner calls it: into full screen, out of it when `fullScreen`. */
   onScreen?: () => void;
 };
 
@@ -173,6 +186,8 @@ function FamilyDrawing(
     expanding,
     onExpand,
     onCollapse,
+    onExpandAll,
+    onCollapseAll,
     onAddRelation,
     onRemoveRelation,
     editable = true,
@@ -181,6 +196,7 @@ function FamilyDrawing(
     renderCard,
     fill,
     inset,
+    fullScreen = false,
     onScreen,
   }: FamilyDrawingProps,
 ) {
@@ -256,7 +272,15 @@ function FamilyDrawing(
         {/* One group's opacity, so where a family's lines meet they are no darker than one. */}
         <g opacity={0.55}>
           {layout.families.map((family) => (
-            <path key={family.key} d={familyPath(family)} fill='none' stroke='var(--mantine-color-dimmed)' strokeWidth={1.5} strokeLinecap='round' />
+            <path
+              key={family.key}
+              d={familyPath(family)}
+              fill='none'
+              stroke='var(--mantine-color-dimmed)'
+              strokeWidth={1.5}
+              strokeLinecap='round'
+              strokeDasharray={family.kind ? KIND_DASH : undefined}
+            />
           ))}
         </g>
         {
@@ -343,7 +367,7 @@ function FamilyDrawing(
   }
 
   if (!layout || layout.cards.length === 0 || !graph) {
-    return <Text c='dimmed' size='sm'>{emptyMessage ?? 'No family recorded yet.'}</Text>;
+    return <Text c='dimmed' size='sm' p={fill ? 'md' : undefined}>{emptyMessage ?? 'No family recorded yet.'}</Text>;
   }
 
   // Inline, a small family is a small box: reserving five rows of height for
@@ -352,6 +376,13 @@ function FamilyDrawing(
   const startScale = fit ? fitScale(layout, { width: size.width, height: MAX_VIEWPORT_HEIGHT }) : 1;
   const inlineHeight = Math.max(MIN_VIEWPORT_HEIGHT, Math.min(MAX_VIEWPORT_HEIGHT, layout.height * startScale)) + VIEWPORT_BORDER;
   const rootCard = layout.byPath[graph.root];
+  // As the cards' bulges count them: a card not expanded that way with relatives left to show.
+  const expandable = layout.cards.some((card) => {
+    const node = graph.nodes[card.path];
+    return node && ((!expanded.up.has(card.path) && node.parentCount > node.parents.length) ||
+      (!expanded.down.has(card.path) && node.childCount > node.children.length));
+  });
+  const collapsible = expanded.up.size + expanded.down.size > 0;
   const litFamily = lit ? layout.families.find((family) => family.key === lit) : undefined;
 
   return (
@@ -398,7 +429,20 @@ function FamilyDrawing(
           {lines}
           {litFamily && (
             <svg width={layout.width} height={layout.height} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden='true'>
-              <path d={familyPath(litFamily)} fill='none' stroke={LIT} strokeWidth={2.5} strokeLinecap='round' />
+              <path
+                d={familyPath(litFamily)}
+                fill='none'
+                stroke={LIT}
+                strokeWidth={2.5}
+                strokeLinecap='round'
+                strokeDasharray={litFamily.kind ? KIND_DASH : undefined}
+              />
+              {/* What foster, adoptive or step parents are, beside their trunk while their lines are lit. */}
+              {litFamily.kind && (
+                <text x={litFamily.trunkX + 6} y={trunkMiddle(litFamily) + 3} fontSize={10} fill={LIT}>
+                  {litFamily.kind}
+                </text>
+              )}
             </svg>
           )}
           {drawing}
@@ -411,9 +455,15 @@ function FamilyDrawing(
       }
       <Stack gap={8} style={{ position: 'absolute', top: 8, right: 8 + insetRight, zIndex: 2 }}>
         {onScreen && (
-          <Tooltip label={fill ? 'Leave full screen' : 'Full screen'} position='left'>
-            <ActionIcon variant='filled' color='dark' size={CONTROL_SIZE} onClick={onScreen} aria-label={fill ? 'Leave full screen' : 'Show the family tree full screen'}>
-              {fill ? <IconMinimize size={20} /> : <IconMaximize size={20} />}
+          <Tooltip label={fullScreen ? 'Leave full screen' : 'Full screen'} position='left'>
+            <ActionIcon
+              variant='filled'
+              color='dark'
+              size={CONTROL_SIZE}
+              onClick={onScreen}
+              aria-label={fullScreen ? 'Leave full screen' : 'Show the family tree full screen'}
+            >
+              {fullScreen ? <IconMinimize size={20} /> : <IconMaximize size={20} />}
             </ActionIcon>
           </Tooltip>
         )}
@@ -439,6 +489,34 @@ function FamilyDrawing(
               aria-label='Centre on this person'
             >
               <IconFocusCentered size={20} />
+            </ActionIcon>
+          </Tooltip>
+        )}
+        {onExpandAll && (
+          <Tooltip label='Expand all ancestors and descendants' position='left'>
+            <ActionIcon
+              variant='filled'
+              color='dark'
+              size={CONTROL_SIZE}
+              disabled={!expandable || expanding !== null}
+              onClick={onExpandAll}
+              aria-label='Expand all ancestors and descendants'
+            >
+              <IconArrowsMoveVertical size={20} />
+            </ActionIcon>
+          </Tooltip>
+        )}
+        {onCollapseAll && (
+          <Tooltip label='Collapse to parents and children' position='left'>
+            <ActionIcon
+              variant='filled'
+              color='dark'
+              size={CONTROL_SIZE}
+              disabled={!collapsible}
+              onClick={onCollapseAll}
+              aria-label='Collapse to parents and children'
+            >
+              <IconFold size={20} />
             </ActionIcon>
           </Tooltip>
         )}

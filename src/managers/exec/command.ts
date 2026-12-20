@@ -115,13 +115,13 @@ export interface Command {
   elevate(password: string, session?: boolean): Promise<string | undefined>;
   /** Make this shell's sign-in, and with `session` its session's, no longer an administrator's. */
   unelevate(session?: boolean): Promise<string | undefined>;
-  /** Turn the private group on in this shell's sign-in, and with `session` its session's (`group-use`). */
-  privateGroupOn(groupname: string, password: string, session?: boolean): Promise<string | undefined>;
+  /** Show hidden nodes in this shell's sign-in, and with `session` its session's (`hidden on`). */
+  hiddenOn(password: string, session?: boolean): Promise<string | undefined>;
   /**
-   * Turn the private group off in this shell's sign-in, and with `session` its session's, killing
-   * the other commands running there with it on.
+   * Hide hidden nodes again in this shell's sign-in, and with `session` its session's, killing the
+   * other commands running there seeing them.
    */
-  privateGroupOff(groupname: string, session?: boolean): Promise<string | undefined>;
+  hiddenOff(session?: boolean): Promise<string | undefined>;
   /** Make this shell's sign-in, and with `session` its session's, show things as the group (`show-as --session`). */
   showAsSignIn(groupname: string, session?: boolean): Promise<string | undefined>;
   /** Make this shell's sign-in, and with `session` its session's, show everything again, with the account's password. */
