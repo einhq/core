@@ -247,7 +247,7 @@ export const readsSql = (row: string, reader: Access, params: ParamList): string
 
 /** `typed`: the one type of `types` is matched on the attrs row's own `node_type`. */
 const whereClauses = (
-  query: { types?: string[]; where?: AttrCondition[]; birthUid?: number },
+  query: { types?: string[]; where?: AttrCondition[]; birthUid?: number; hidden?: boolean },
   params: ParamList,
   column: string,
   typed = false,
@@ -261,6 +261,7 @@ const whereClauses = (
   if (query.birthUid !== undefined) {
     clauses.push(`n.birth_uid = ${params.bind(query.birthUid)}`);
   }
+  if (query.hidden) clauses.push(`n.mode & ${MODE_HIDDEN} <> 0`);
   for (const cond of query.where ?? []) {
     clauses.push(conditionSql(cond, params, column));
   }
@@ -421,7 +422,7 @@ export const buildAggregateSql = (
   // inner join on a FK — so joining unconditionally would make every types-less
   // aggregate pay for a join it never reads. buildQuerySql always needs the
   // join, for the node columns it selects.
-  let needsNodes = (query.types?.length ?? 0) > 0 || query.birthUid !== undefined || query.reader !== undefined;
+  let needsNodes = (query.types?.length ?? 0) > 0 || query.birthUid !== undefined || query.hidden === true || query.reader !== undefined;
   if (query.group.length === 0) throw new Error('aggregate requires at least one group');
   query.group.forEach(validateAggregateGroup);
 

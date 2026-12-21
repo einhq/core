@@ -76,6 +76,7 @@ export const filtersFromParams = (params: URLSearchParams): SearchFilters => {
   const tags = csv(params.get('tag'));
   const under = params.get('under')?.trim();
   const like = params.get('like')?.trim();
+  const hidden = params.get('hidden') === '1';
   const has = params.getAll('has').map((entry) => entry.trim()).filter((entry) => entry.indexOf('=') > 0);
 
   return {
@@ -90,6 +91,7 @@ export const filtersFromParams = (params: URLSearchParams): SearchFilters => {
     ...(under ? { under } : {}),
     ...(like ? { like } : {}),
     ...(has.length > 0 ? { has } : {}),
+    ...(hidden ? { hidden } : {}),
     ...(sort ? { sort } : {}),
   };
 };
@@ -115,6 +117,7 @@ export const paramsFromFilters = (filters: SearchFilters, extra: Record<string, 
   if (filters.under) params.set('under', filters.under);
   if (filters.like) params.set('like', filters.like);
   for (const entry of filters.has ?? []) if (entry.trim()) params.append('has', entry.trim());
+  if (filters.hidden) params.set('hidden', '1');
   if (filters.sort) params.set('sort', filters.sort);
 
   for (const [key, value] of Object.entries(extra)) {

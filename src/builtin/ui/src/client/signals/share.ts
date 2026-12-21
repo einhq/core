@@ -31,10 +31,11 @@ export function closeAccessModal() {
 
 /**
  * The node whose sharing changed last, and when: a page showing how something is shared — the
- * album's chip — reads it again when it names a node the page shows, or one above it.
+ * album's chip — reads it again when it names a node the page shows, or one above it. `inPlace` says
+ * the list that made the change has updated the nodes it shows itself, so it need not be read again.
  */
-export const sharingChanged = signal<{ path: string; at: number } | null>(null);
+export const sharingChanged = signal<{ path: string; at: number; inPlace?: boolean } | null>(null);
 
-export function noteSharingChanged(path: string) {
-  sharingChanged.value = { path, at: Date.now() };
+export function noteSharingChanged(path: string, opts: { inPlace?: boolean } = {}) {
+  sharingChanged.value = { path, at: Date.now(), ...(opts.inPlace ? { inPlace: true } : {}) };
 }

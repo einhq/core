@@ -42,7 +42,7 @@ export function MakePrivateHost() {
     setFailure(null);
     try {
       const result = await execCommand<AccessSetResult>(buildMakePrivateCommand(shown.paths, { container: shown.container }));
-      noteSharingChanged(shown.paths[0]);
+      noteSharingChanged(shown.paths[0], { inPlace: shown.inPlace });
       if (result.failed > 0) {
         setFailure(`${countOf(result.failed, 'item was', 'items were')} left as before: you cannot change them.`);
         return;
@@ -51,7 +51,7 @@ export function MakePrivateHost() {
       shown.onDone?.(true);
       close();
     } catch (err) {
-      noteSharingChanged(shown.paths[0]);
+      noteSharingChanged(shown.paths[0], { inPlace: shown.inPlace });
       setFailure(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);

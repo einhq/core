@@ -32,6 +32,13 @@ export type MediaItem = {
   /** A `thumbnails/` dir exists, so the derivative levels can be addressed by name. */
   hasDerivatives: boolean;
   /**
+   * A version of the file's own bytes, from the list that named it — a rendition cut again in
+   * place, a face crop, keeps its URL. Put on the URLs (`versionOfItem`), so new bytes are a new
+   * URL in every browser as soon as the list is read again, past the cache lifetime renditions
+   * are served with.
+   */
+  version?: string;
+  /**
    * Seconds into the file where a search matched, when it matched a transcript chunk.
    *
    * Set only by a search result. The lightbox opens the player here instead of at the start,

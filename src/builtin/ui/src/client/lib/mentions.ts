@@ -24,8 +24,11 @@
 
 import { type SearchFilters, subjectArg, subjectRefs } from './search-filters.ts';
 
-/** What an `@` can resolve to. Mirrors the `search` command's own kinds. */
-export const MENTION_KINDS = ['person', 'location', 'label', 'camera', 'album'] as const;
+/**
+ * What an `@` can resolve to. Mirrors the `search` command's own kinds, and `filter`, a narrowing
+ * of the search by a word of its own (`FILTER_MENTIONS`) rather than by a thing in the archive.
+ */
+export const MENTION_KINDS = ['person', 'location', 'label', 'camera', 'album', 'filter'] as const;
 export type MentionKind = typeof MENTION_KINDS[number];
 
 /** The mention kinds that are subjects, `--subject <kind>:<value>`; a label is a tag and an album a container. */
@@ -49,6 +52,9 @@ export type Mention = {
  * album's own people. A kind with a list completes from it alone, in its order.
  */
 export type MentionChoices = { readonly [kind in MentionKind]?: readonly Mention[] };
+
+/** The `filter` mentions: `@hidden`, only hidden media (`SearchFilters.hidden`). */
+export const FILTER_MENTIONS: readonly Mention[] = [{ kind: 'filter', label: 'hidden', value: 'hidden' }];
 
 /** What committing a box produced. */
 export type ParsedInput = {
@@ -119,6 +125,7 @@ export const filtersFromMentions = (current: SearchFilters, parsed: ParsedInput)
   const tags = add(current.tags, of('label'));
   // Single-valued in the command, so the last one mentioned wins.
   const under = of('album').at(-1) ?? current.under;
+  const hidden = of('filter').includes('hidden') || current.hidden;
 
   return {
     ...current,
@@ -126,6 +133,7 @@ export const filtersFromMentions = (current: SearchFilters, parsed: ParsedInput)
     ...(subjects ? { subjects } : {}),
     ...(tags ? { tags } : {}),
     ...(under ? { under } : {}),
+    ...(hidden ? { hidden } : {}),
   };
 };
 
@@ -156,6 +164,7 @@ export const textFromFilters = (
   for (const kind of SUBJECT_MENTION_KINDS) push(kind, subjectRefs(filters.subjects, kind));
   push('label', filters.tags ?? []);
   push('album', [filters.under]);
+  if (filters.hidden) mentions.push(FILTER_MENTIONS[0]);
 
   const text = [filters.query?.trim(), ...mentions.map((mention) => `@${mention.label}`)].filter(Boolean).join(' ');
   return { text, mentions };

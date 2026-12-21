@@ -7,6 +7,7 @@
  */
 
 import type { Node, NodeAttrs } from './node.ts';
+import { isHiddenMode } from '../lib/mode/level.ts';
 import {
   type AggregateBucket,
   assertValidAttrRef,
@@ -117,6 +118,7 @@ export const matchesCondition = (attrs: NodeAttrs, cond: AttrCondition): boolean
 const matchesQuery = (node: Node, query: Omit<NodeQuery, 'within' | 'notWithin'>): boolean => {
   if (query.types && !query.types.includes(node.type)) return false;
   if (query.birthUid !== undefined && node.props.birthtime.uid !== query.birthUid) return false;
+  if (query.hidden && !isHiddenMode(node.props.mode)) return false;
   for (const cond of query.where ?? []) {
     if (!matchesCondition(node.attrs, cond)) return false;
   }
@@ -209,6 +211,7 @@ export const runAggregate = (nodes: Iterable<Node>, query: Omit<NodeAggregateQue
     if (ids && !ids.has(node.id)) continue;
     if (query.types && !query.types.includes(node.type)) continue;
     if (query.birthUid !== undefined && node.props.birthtime.uid !== query.birthUid) continue;
+    if (query.hidden && !isHiddenMode(node.props.mode)) continue;
     let matched = true;
     for (const cond of query.where ?? []) {
       if (!matchesCondition(node.attrs, cond)) {

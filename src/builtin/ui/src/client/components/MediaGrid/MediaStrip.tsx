@@ -4,7 +4,7 @@ import { useSignals } from '@preact/signals-react/runtime';
 import type { MediaItem } from '../../signals/album.ts';
 import { DEFAULT_ASPECT, displayAspect, stripLayout } from '../../lib/justified-layout.ts';
 import { getAspect, rememberAspect } from '../../lib/aspect-cache.ts';
-import { versionOf } from '../../lib/derivative-version.ts';
+import { versionOfItem } from '../../lib/derivative-version.ts';
 import { useElementWidth } from '../../hooks/useElementWidth.ts';
 import { GRID_GAP } from './MediaGrid.tsx';
 import { MediaTile } from './MediaTile.tsx';
@@ -32,7 +32,7 @@ export type MediaStripProps = {
  * focusable and do not select: the strip stands for the group, not for its pictures.
  */
 export function MediaStrip({ items, total, rowHeight, rows = 2, gap = GRID_GAP, originals = true, onOpen }: MediaStripProps) {
-  // For `versionOf`, read once here on behalf of every tile, as `MediaGrid` does.
+  // For `versionOfItem`, read once here on behalf of every tile, as `MediaGrid` does.
   useSignals();
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const aspects = useMemo(() => (items ?? []).map((item) => getAspect(item.path) ?? displayAspect(item) ?? DEFAULT_ASPECT), [items]);
@@ -58,7 +58,7 @@ export function MediaStrip({ items, total, rowHeight, rows = 2, gap = GRID_GAP, 
               selectable={false}
               selected={false}
               selecting={false}
-              version={versionOf(item.path)}
+              version={versionOfItem(item)}
               starred={false}
               pinned={false}
               onOpen={() => onOpen?.(tile.index)}

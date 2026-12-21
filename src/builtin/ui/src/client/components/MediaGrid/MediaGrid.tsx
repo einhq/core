@@ -17,7 +17,7 @@ import {
 } from '../../lib/justified-layout.ts';
 import { DOCUMENT_ASPECT, WAVEFORM_ASPECT } from '../../lib/derivatives.ts';
 import { getAspect, rememberAspect } from '../../lib/aspect-cache.ts';
-import { versionOf } from '../../lib/derivative-version.ts';
+import { versionOfItem } from '../../lib/derivative-version.ts';
 import { loadStars, starredPaths } from '../../signals/stars.ts';
 import { phoneGridColumns, setPhoneGridColumns } from '../../signals/ui.ts';
 import { pinchStep, stepColumns } from '../../lib/pinch.ts';
@@ -132,7 +132,7 @@ export function MediaGrid({
   onLayout,
   dragPayload,
 }: MediaGridProps) {
-  // For `versionOf` and the stars below: the grid subscribes to the derivative-version and the
+  // For `versionOfItem` and the stars below: the grid subscribes to the derivative-version and the
   // favourites signals once, on behalf of every tile in it, so a rotation or a heart re-renders
   // one component rather than a few thousand of them each holding their own subscription.
   useSignals();
@@ -385,7 +385,7 @@ export function MediaGrid({
             selectable={selection !== undefined}
             selected={selection?.isSelected(item.path) ?? false}
             selecting={selection?.active ?? false}
-            version={versionOf(item.path)}
+            version={versionOfItem(item)}
             starred={starred.has(item.path)}
             pinned={markPinned && item.pinned === true}
             onOpen={() => (selection?.active ? selection.toggle(item.path) : open(tile.index))}

@@ -133,6 +133,8 @@ export type NodeQuery = {
    * beside the type filter.
    */
   birthUid?: UserId;
+  /** Only hidden nodes (`MODE_HIDDEN`): a node column too, its mode, applied beside `birthUid`. */
+  hidden?: boolean;
   /**
    * Only the nodes in the tree under this path: its children, and the children of every node
    * below it that is neither a file nor a softlink. A file's own children (its metadata,
@@ -241,6 +243,8 @@ export type NodeAggregateQuery = {
   ids?: NodeId[];
   /** Same filter as `NodeQuery.birthUid`, so a count can answer "how much of this is mine". */
   birthUid?: UserId;
+  /** Same filter as `NodeQuery.hidden`. */
+  hidden?: boolean;
   /** Count only the nodes within this path; see `NodeQuery.within`. */
   within?: NodePath;
   /** Leave out the nodes within these paths; see `NodeQuery.notWithin`. */

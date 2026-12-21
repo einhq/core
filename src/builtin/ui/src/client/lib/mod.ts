@@ -34,7 +34,7 @@ export { isDirectory, isMediaFile, transformToDirectory, typeFromPath } from './
 export { albumDates, type DatedAlbumAttrs } from './album-dates.ts';
 export { lightboxPathFromSearch, lightboxRoute, withLightboxSearch } from './lightbox-route.ts';
 export { forgetAspect } from './aspect-cache.ts';
-export { bumpDerivativeVersion, bust, bustSrcSet, versionOf } from './derivative-version.ts';
+export { bumpDerivativeVersion, bust, bustSrcSet, versionedUrl, versionOf } from './derivative-version.ts';
 export { displayDims } from './justified-layout.ts';
 export { GRID_KEYS, type GridKey, gridNeighbour, type TileBox } from './grid-nav.ts';
 export { forgetMediaSet, loadMediaSet, type MediaSet, peekMediaSet, prefetchMediaSet } from './media-set.ts';

@@ -7,7 +7,7 @@ import { gridFallbackUrl, gridSrcSet, gridUrl } from '../../lib/derivatives.ts';
 import { displayDims } from '../../lib/justified-layout.ts';
 import { fileUrl } from '../../lib/file-url.ts';
 import { formatClock } from '../../lib/format.ts';
-import { bust, bustSrcSet } from '../../lib/derivative-version.ts';
+import { srcSetWithVersion, type VersionToken, withVersion } from '../../lib/derivative-version.ts';
 import { hasPreview, observeForPreview, pointerCanHover, releasePreview, requestPreview } from '../../lib/video-preview.ts';
 import { endMediaDrag, type MediaDragPayload, startMediaDrag } from '../../lib/media-drag.ts';
 import { TilePreview } from './TilePreview.tsx';
@@ -49,7 +49,7 @@ type MediaTileProps = {
    * A prop rather than a `versionOf` call here: reading that signal in the tile would
    * subscribe every one of a few thousand tiles to it, and the grid can read it once.
    */
-  version: number;
+  version: VersionToken;
   /** In the reader's favourites; a prop for the same reason as `version`. */
   starred: boolean;
   /** Marked as having its own access; the grid decides whether the reader is shown that. */
@@ -322,8 +322,8 @@ export function MediaTile({
           // already failed this element may not re-run selection for an attribute edit
           // alone. `loaded` is component state, so remounting does not replay the fade.
           key={`${media.path}#${step}`}
-          src={bust(src, version)}
-          {...(srcSet ? { srcSet: bustSrcSet(srcSet, version), sizes: `${width}px` } : {})}
+          src={withVersion(src, version)}
+          {...(srcSet ? { srcSet: srcSetWithVersion(srcSet, version), sizes: `${width}px` } : {})}
           alt={media.name}
           loading='lazy'
           decoding='async'

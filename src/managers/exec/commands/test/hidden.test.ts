@@ -115,6 +115,11 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals((await anna.execJson<Whoami>('user-whoami')).seesHidden, true);
       const found = (await anna.execJson<SearchResponse>('search --within /share')).results.map((hit) => hit.path.split('/').pop());
       assertEquals([...new Set(found)].sort(), ['beach.jpg', 'secret.jpg']);
+      // `--hidden` narrows a search to the hidden media; a sign-in not showing them finds none.
+      const only = (await anna.execJson<SearchResponse>('search --within /share --hidden')).results.map((hit) => hit.path.split('/').pop());
+      assertEquals([...new Set(only)], ['secret.jpg']);
+      assertEquals((await anna.execJson<SearchResponse>('search --under /share/album --hidden')).results.map((hit) => hit.path.split('/').pop()), ['secret.jpg']);
+      assertEquals((await (await signIn('anna')).execJson<SearchResponse>('search --within /share --hidden')).results, []);
       // Another shell of hers stays as it signed in.
       assertFalse(await reads(await signIn('anna'), '/share/album/secret.jpg'));
       await as.shouldSucceed('hidden off');

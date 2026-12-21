@@ -34,6 +34,12 @@ export type SelectionActionContext = {
   items: MediaItem[];
   /** Re-run the query, for an action that changed how the media sorts. */
   reload: () => void;
+  /**
+   * Read `paths` again where the list shows them, and change or drop them in place — for an action
+   * that changed what they are, their access say, and not how they sort. The scroll, the pages
+   * loaded and the selection of what is still there stay. Absent for a list that cannot.
+   */
+  refresh?: (paths: string[]) => Promise<void>;
 };
 
 type Props = {

@@ -770,6 +770,8 @@ export const timelineSource = (
     where: AttrCondition[];
     /** Only nodes this user created; a node-column filter, see `NodeQuery.birthUid`. */
     birthUid?: UserId;
+    /** Only hidden nodes; a node-column filter, see `NodeQuery.hidden`. */
+    hidden?: boolean;
     /** Only nodes in the tree under this path; see `NodeQuery.within`. */
     within?: string;
     /** Leave out the nodes in the trees under these paths; see `NodeQuery.notWithin`. */
@@ -822,6 +824,7 @@ export const timelineSource = (
         const rows = await cmd.sys.vfs.query(cmd.access, {
           types: opts.types,
           birthUid: opts.birthUid,
+          ...(opts.hidden ? { hidden: true } : {}),
           within: opts.within,
           ...(opts.notWithin?.length ? { notWithin: opts.notWithin } : {}),
           where: unordered ? [...opts.where, { ref: thenMissing!, op: 'missing' }] : where,

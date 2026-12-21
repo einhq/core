@@ -111,6 +111,12 @@ export type UseSearchResult = {
    */
   removeResults: (paths: string[]) => void;
   /**
+   * Change results in place, by path, as `update` answers each: a result changed, or null to drop
+   * it. For a change to what a hit is (its access) that leaves the order alone, without the reload
+   * that would throw away the pages loaded and the scroll.
+   */
+  updateResults: (paths: string[], update: (result: SearchResult) => SearchResult | null) => void;
+  /**
    * Re-run the search from the first page, discarding what is loaded.
    *
    * `removeResults` covers a hit that no longer exists, but not one whose *ordering* changed —
@@ -171,6 +177,7 @@ export function buildSearchCommand(
   for (const entry of filters.has ?? []) parts.push('--has', shq(entry));
   if (filters.like) parts.push('--like', shq(filters.like));
   if (filters.creator !== undefined) parts.push('--creator', String(filters.creator));
+  if (filters.hidden) parts.push('--hidden');
   for (const path of filters.includeUnlisted ?? []) parts.push('--include-unlisted', shq(path));
   if (filters.sort) parts.push('--sort', filters.sort);
 
@@ -209,7 +216,8 @@ export function hasAnyFilter(filters: SearchFilters): boolean {
       filters.missing?.length ||
       filters.has?.length ||
       filters.like ||
-      filters.creator !== undefined,
+      filters.creator !== undefined ||
+      filters.hidden,
   );
 }
 
@@ -461,6 +469,15 @@ export function useSearch(opts: UseSearchOptions): UseSearchResult {
     setList(resultsRef.current.filter((result) => !drop.has(result.path)));
   }, [setList]);
 
+  const updateResults = useCallback((paths: string[], update: (result: SearchResult) => SearchResult | null) => {
+    const changing = new Set(paths);
+    setList(resultsRef.current.flatMap((result) => {
+      if (!changing.has(result.path)) return [result];
+      const next = update(result);
+      return next ? [next] : [];
+    }));
+  }, [setList]);
+
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   return {
@@ -470,6 +487,7 @@ export function useSearch(opts: UseSearchOptions): UseSearchResult {
     hasMore: cursor !== null,
     loadMore,
     removeResults,
+    updateResults,
     reload,
     hasNewer,
     anchorIndex,

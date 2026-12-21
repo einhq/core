@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EntityCompleteHit as EntityCompleteAnswer, EntityCompleteResult } from '@ein/api';
 import { execCommand } from '../signals/shell-client.ts';
 import { shq } from '../lib/shquote.ts';
-import { type Mention, MENTION_KINDS, type MentionChoices, type MentionKind } from '../lib/mentions.ts';
+import { FILTER_MENTIONS, type Mention, MENTION_KINDS, type MentionChoices, type MentionKind } from '../lib/mentions.ts';
 import { matchesText } from '../lib/text-match.ts';
 import { useLabels } from './useLabels.ts';
 
@@ -116,7 +116,7 @@ export function useMentionComplete(
 ): UseMentionCompleteResult {
   const { labels } = useLabels();
   const kindKey = kinds.join(',');
-  const remote = kinds.filter((kind): kind is EntityCompleteKind => kind !== 'label' && !choices[kind]);
+  const remote = kinds.filter((kind): kind is EntityCompleteKind => kind !== 'label' && kind !== 'filter' && !choices[kind]);
   const { hits, loading } = useEntityComplete(query, remote);
 
   const suggestions = useMemo((): Mention[] => {
@@ -132,7 +132,7 @@ export function useMentionComplete(
 
     const given: Mention[] = [...wanted]
       .filter((kind) => kind !== 'label')
-      .flatMap((kind) => choices[kind] ?? [])
+      .flatMap((kind) => choices[kind] ?? (kind === 'filter' ? FILTER_MENTIONS : []))
       .filter((entry) => matchesText([entry.label], needle));
 
     const remote: Mention[] = hits

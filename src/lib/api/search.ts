@@ -195,6 +195,8 @@ export type SearchAppliedFilters = {
   region: unknown;
   /** The uid of the person who put the files in, when filtered on. */
   creator: number | null;
+  /** `--hidden`: only hidden media. */
+  hidden: boolean;
   /** Each `--subject`, as the node it resolved to. */
   subjects: { kind: string; path: string }[];
   /** Each `--subject-name`, and every subject it matched. */

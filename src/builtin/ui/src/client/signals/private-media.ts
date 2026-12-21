@@ -26,6 +26,8 @@ export type MakePrivateRequest = {
   noun: string;
   /** Called once it is private, with whether it still shows here: it does, as its owner's. */
   onDone?: (shown: boolean) => void;
+  /** The list that asked updates what it shows itself (`noteSharingChanged`). */
+  inPlace?: boolean;
 };
 
 /** The request the make-private dialog is open for, or null. */
@@ -53,9 +55,10 @@ export const mayHide = (ownership: Pick<NodeOwnership, 'uid'> | undefined): bool
 /**
  * Hide `paths`, each with what it holds, or with `hide` false show them again, their sharing as it
  * is. Hidden while this sign-in does not show hidden things, what the viewer shows of them closes.
- * Says what it did, or why not, and answers whether any of them changed.
+ * Says what it did, or why not, and answers whether any of them changed. With `inPlace` the list
+ * that asked updates what it shows itself (`noteSharingChanged`).
  */
-export async function setHidden(paths: string[], hide: boolean): Promise<boolean> {
+export async function setHidden(paths: string[], hide: boolean, { inPlace = false }: { inPlace?: boolean } = {}): Promise<boolean> {
   if (paths.length === 0) return false;
   try {
     const { failed } = await execCommand<AccessSetResult>(buildHideCommand(paths, hide));
@@ -68,7 +71,7 @@ export async function setHidden(paths: string[], hide: boolean): Promise<boolean
     notify({ message: error instanceof Error ? error.message : String(error), color: 'red' });
     return false;
   } finally {
-    noteSharingChanged(paths[0]);
+    noteSharingChanged(paths[0], { inPlace });
   }
 }
 
@@ -99,7 +102,7 @@ export async function findShareHolder(path: string): Promise<AccessInfo | undefi
  * again; a folder or an album (`container`) the configured default sharing, alone, its owner kept.
  * Hidden or not, it stays as it was. Says what it did, or why not.
  */
-export async function makeNotPrivate(paths: string[], { container = false }: { container?: boolean } = {}): Promise<void> {
+export async function makeNotPrivate(paths: string[], { container = false, inPlace = false }: { container?: boolean; inPlace?: boolean } = {}): Promise<void> {
   if (paths.length === 0) return;
   try {
     let failed = 0;
@@ -120,14 +123,14 @@ export async function makeNotPrivate(paths: string[], { container = false }: { c
         failed += (await execCommand<AccessSetResult>(buildReferenceCommand(files, holder.path))).failed;
       }
     }
-    noteSharingChanged(paths[0]);
+    noteSharingChanged(paths[0], { inPlace });
     notify(
       failed > 0
         ? { message: `${countOf(failed, 'item was', 'items were')} left private: you cannot change them.`, color: 'yellow' }
         : { message: paths.length === 1 ? 'No longer private' : `${countOf(paths.length, 'item is', 'items are')} no longer private` },
     );
   } catch (error) {
-    noteSharingChanged(paths[0]);
+    noteSharingChanged(paths[0], { inPlace });
     notify({ message: error instanceof Error ? error.message : String(error), color: 'red' });
   }
 }

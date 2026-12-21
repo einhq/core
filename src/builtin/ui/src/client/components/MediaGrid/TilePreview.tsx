@@ -1,14 +1,14 @@
 import { useSignals } from '@preact/signals-react/runtime';
 import type { MediaKind } from '../../lib/derivatives.ts';
 import { previewUrl } from '../../lib/derivatives.ts';
-import { bust } from '../../lib/derivative-version.ts';
+import { type VersionToken, withVersion } from '../../lib/derivative-version.ts';
 import { activePreview, markPreviewMissing, releasePreview } from '../../lib/video-preview.ts';
 
 type TilePreviewProps = {
   path: string;
   type: MediaKind;
   hasDerivatives: boolean;
-  version: number;
+  version: VersionToken;
 };
 
 /**
@@ -29,7 +29,7 @@ export function TilePreview({ path, type, hasDerivatives, version }: TilePreview
 
   if (activePreview.value !== path) return null;
 
-  const src = bust(previewUrl(path, type, hasDerivatives), version);
+  const src = withVersion(previewUrl(path, type, hasDerivatives), version);
   if (!src) return null;
 
   return (

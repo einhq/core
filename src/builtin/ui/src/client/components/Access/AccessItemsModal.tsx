@@ -191,45 +191,71 @@ export function AccessSelectionAction({ selection, items, album }: { selection: 
 }
 
 /**
+ * What a page gives the selection bar's Make private and Hide, to change its list in place rather
+ * than read it again: `expand` the paths a change takes, a stack's members with its front, say,
+ * and `onApplied` told the paths once changed, to update or drop what it shows. Given `onApplied`,
+ * the selection stays as it is.
+ */
+export type SelectionChangeProps = {
+  expand?: (selected: MediaItem[]) => Promise<string[]>;
+  onApplied?: (paths: string[]) => void | Promise<void>;
+};
+
+/** The paths a change to `selected` takes: as `expand` answers, else their own. */
+const pathsFor = async (selected: MediaItem[], expand?: SelectionChangeProps['expand']): Promise<string[]> =>
+  expand ? [...new Set(await expand(selected))] : selected.map((item) => item.path);
+
+/**
  * The selection bar's Make private: the chosen media made its owner's alone. When all of it is
  * private already it is Make not private, which shares each like what holds it, its album, again.
  */
-export function PrivateSelectionAction({ selection, items }: { selection: MediaSelection; items: MediaItem[] }) {
+export function PrivateSelectionAction({ selection, items, expand, onApplied }: { selection: MediaSelection; items: MediaItem[] } & SelectionChangeProps) {
   useSignals();
   const [busy, setBusy] = useState(false);
   if (!mayMakePrivate()) return null;
   const selected = items.filter((item) => selection.selected.has(item.path));
   const allPrivate = selected.length > 0 && selected.every((item) => isOwnPrivateMedia(item.ownership));
+  const done = async (paths: string[]) => {
+    if (onApplied) await onApplied(paths);
+    else selection.clear();
+  };
 
   if (allPrivate) {
-    const unhide = async () => {
+    const unprivate = async () => {
       setBusy(true);
       try {
-        await makeNotPrivate(selected.map((item) => item.path));
-        selection.clear();
+        const paths = await pathsFor(selected, expand);
+        await makeNotPrivate(paths, { inPlace: onApplied !== undefined });
+        await done(paths);
       } finally {
         setBusy(false);
       }
     };
     return (
-      <SelectionActionButton icon={<IconLockOpen size={14} />} onClick={() => void unhide()} loading={busy}>
+      <SelectionActionButton icon={<IconLockOpen size={14} />} onClick={() => void unprivate()} loading={busy}>
         Make not private
       </SelectionActionButton>
     );
   }
 
-  const hidden = selected.filter((item) => !isOwnPrivateMedia(item.ownership));
+  const shared = selected.filter((item) => !isOwnPrivateMedia(item.ownership));
+  const open = async () => {
+    setBusy(true);
+    try {
+      const paths = await pathsFor(shared, expand);
+      openMakePrivate({
+        paths,
+        // Counted as changed: a stack's members with its front.
+        noun: paths.length === 1 ? `this ${nounFor(shared, 1).replace(/^1 /, '')}` : nounFor(shared, paths.length),
+        inPlace: onApplied !== undefined,
+        onDone: () => void done(paths),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <SelectionActionButton
-      icon={<IconLock size={14} />}
-      disabled={hidden.length === 0}
-      onClick={() =>
-        openMakePrivate({
-          paths: hidden.map((item) => item.path),
-          noun: hidden.length === 1 ? `this ${nounFor(hidden, 1).replace(/^1 /, '')}` : nounFor(hidden, hidden.length),
-          onDone: selection.clear,
-        })}
-    >
+    <SelectionActionButton icon={<IconLock size={14} />} disabled={shared.length === 0} onClick={() => void open()} loading={busy}>
       Make private
     </SelectionActionButton>
   );
@@ -240,7 +266,7 @@ export function PrivateSelectionAction({ selection, items }: { selection: MediaS
  * sign-in shows hidden things. When all of it is hidden already it is Unhide. Offered for what the
  * reader may hide, its own or as an administrator, and done to that alone.
  */
-export function HiddenSelectionAction({ selection, items }: { selection: MediaSelection; items: MediaItem[] }) {
+export function HiddenSelectionAction({ selection, items, expand, onApplied }: { selection: MediaSelection; items: MediaItem[] } & SelectionChangeProps) {
   useSignals();
   const [busy, setBusy] = useState(false);
   const selected = items.filter((item) => selection.selected.has(item.path) && mayHide(item.ownership));
@@ -249,7 +275,10 @@ export function HiddenSelectionAction({ selection, items }: { selection: MediaSe
   const change = async () => {
     setBusy(true);
     try {
-      if (await setHidden(selected.filter((item) => isHiddenMedia(item.ownership) === allHidden).map((item) => item.path), !allHidden)) selection.clear();
+      const paths = await pathsFor(selected.filter((item) => isHiddenMedia(item.ownership) === allHidden), expand);
+      if (!await setHidden(paths, !allHidden, { inPlace: onApplied !== undefined })) return;
+      if (onApplied) await onApplied(paths);
+      else selection.clear();
     } finally {
       setBusy(false);
     }

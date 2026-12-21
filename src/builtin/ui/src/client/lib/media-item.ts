@@ -40,6 +40,8 @@ export type MediaRef = {
    * version — has none, and its own bytes are what a browser is shown.
    */
   hasDerivatives?: boolean;
+  /** A version of the file's bytes, when the list that named it has one (`MediaItem.version`). */
+  version?: string;
   /** Who may change the file; a search hit carries it. */
   ownership?: NodeOwnership;
   /** It has its own access; a search hit says so. */
@@ -73,6 +75,7 @@ export function mediaItemFrom(ref: MediaRef): MediaItem {
     stackCount: ref.stackCount,
     stackAlbumPath: ref.stackAlbumPath,
     hasDerivatives,
+    ...(ref.version ? { version: ref.version } : {}),
     width: ref.width,
     height: ref.height,
     sar: ref.sar,

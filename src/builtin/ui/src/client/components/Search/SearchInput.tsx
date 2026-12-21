@@ -1,5 +1,5 @@
 import { ActionIcon, Badge, CloseButton, Group, Loader, Pill, PillsInput, Popover, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconAlbum, IconArrowRight, IconCamera, IconMapPin, IconSearch, IconTag, IconUser } from '@tabler/icons-react';
+import { IconAlbum, IconArrowRight, IconCamera, IconEyeOff, IconMapPin, IconSearch, IconTag, IconUser } from '@tabler/icons-react';
 import { type ChangeEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useMentionComplete } from '../../hooks/useMentionComplete.ts';
 import { usePhone } from '../../hooks/usePhone.ts';
@@ -21,6 +21,7 @@ const KIND_ICON: Record<MentionKind, React.ReactNode> = {
   label: <IconTag size={14} />,
   camera: <IconCamera size={14} />,
   album: <IconAlbum size={14} />,
+  filter: <IconEyeOff size={14} />,
 };
 
 export type SearchInputProps = {

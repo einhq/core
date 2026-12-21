@@ -4,7 +4,7 @@
  */
 
 import { assertEquals } from '@std/assert';
-import { applyCompletion, filtersFromMentions, type Mention, mentionAtCaret, parseMentions, textFromFilters } from '../mentions.ts';
+import { applyCompletion, FILTER_MENTIONS, filtersFromMentions, type Mention, mentionAtCaret, parseMentions, textFromFilters } from '../mentions.ts';
 
 const nils: Mention = { kind: 'person', label: 'Nils J Lund-Berg', value: 'Nils_J_Lund' };
 const anna: Mention = { kind: 'person', label: 'Anna', value: 'anna' };
@@ -95,4 +95,12 @@ Deno.test('mentions: completing replaces the run and leaves the caret after it',
   const result = applyCompletion('boats @Ma', 9, { start: 6 }, nils);
   assertEquals(result.text, 'boats @Nils J Lund-Berg ');
   assertEquals(result.caret, result.text.length);
+});
+
+Deno.test('mentions: @hidden narrows to hidden media, and a link puts it back in the box', () => {
+  const parsed = parseMentions('boats @hidden', FILTER_MENTIONS);
+  assertEquals([parsed.query, parsed.mentions], ['boats', [...FILTER_MENTIONS]]);
+  const filters = filtersFromMentions({}, parsed);
+  assertEquals([filters.query, filters.hidden], ['boats', true]);
+  assertEquals(textFromFilters({ hidden: true }, () => undefined).text, '@hidden');
 });

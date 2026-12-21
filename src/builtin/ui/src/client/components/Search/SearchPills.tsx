@@ -22,7 +22,7 @@ export type SearchPillsProps = {
 export const hasPills = (filters: SearchFilters): boolean =>
   Boolean(
     filters.subjects?.length || filters.subjectNames?.length || filters.region || filters.tags?.length || filters.under || filters.like ||
-      filters.has?.length || filters.fromYear !== undefined || filters.toYear !== undefined,
+      filters.has?.length || filters.fromYear !== undefined || filters.toYear !== undefined || filters.hidden,
   );
 
 const without = (list: string[] | undefined, value: string): string[] | undefined => {
@@ -90,6 +90,11 @@ export function SearchPills({ filters, onPatch, nameOf }: SearchPillsProps) {
           {nameOf('has', entry) ?? entry}
         </Pill>
       ))}
+      {filters.hidden && (
+        <Pill withRemoveButton title='Only hidden media' onRemove={() => onPatch({ hidden: undefined })}>
+          @hidden
+        </Pill>
+      )}
       {filters.under && (
         <Pill withRemoveButton onRemove={() => onPatch({ under: undefined })}>
           @{nameOf('album', filters.under) ?? lastPart(filters.under)}

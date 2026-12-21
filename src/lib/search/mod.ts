@@ -29,7 +29,7 @@ import { isPinned, nodeOwnership } from '../access/verify-access.ts';
 import { type AggregateBucket, assertValidAttrRef, type AttrCondition, attrRefOf, type ParentLink } from '../../vfs/query.ts';
 import { matchesCondition } from '../../vfs/query-eval.ts';
 import type { Node, NodeId, NodeType } from '../../vfs/node.ts';
-import type { UserId } from '../mode/mod.ts';
+import { isHiddenMode, type UserId } from '../mode/mod.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
 import type { Command } from '../../managers/exec/command.ts';
 import type { CmdReturn } from '../../managers/exec/types.ts';
@@ -750,6 +750,7 @@ const LABEL_FACETS = 20;
 type FacetAggregate = {
   types?: NodeType[];
   birthUid?: UserId;
+  hidden?: boolean;
   within?: string;
   notWithin?: string[];
   where: AttrCondition[];
@@ -1013,7 +1014,7 @@ export const search = async (cmd: Command): CmdReturn => {
     // Without `collect`, @std/cli keeps only the LAST occurrence of a repeated
     // flag — so `--tag a --tag b` would silently mean just `b`.
     collect: ['tag', 'kind', 'fields', 'subject', 'subject-name', 'missing', 'has', 'include-unlisted'],
-    boolean: ['facets', 'layout', 'include-stacked', 'undated'],
+    boolean: ['facets', 'layout', 'include-stacked', 'undated', 'hidden'],
     alias: { l: 'limit' },
   });
 
@@ -1266,6 +1267,8 @@ export const search = async (cmd: Command): CmdReturn => {
   }
   // What has no capture time: the undated tail of a timeline on its own, in the order it arrived.
   const undated = Boolean(flags.undated);
+  // Only what is hidden (`MODE_HIDDEN`), which a reader sees only while it shows hidden things.
+  const hidden = Boolean(flags.hidden);
   if (undated && (fromRaw !== undefined || toRaw !== undefined || occasion !== undefined || flags.at !== undefined || flags.above !== undefined)) {
     await cmd.writeError('search: --undated lists what has no date, so it takes no --from, --to, --occasion, --at or --above\n');
     return 1;
@@ -1369,7 +1372,7 @@ export const search = async (cmd: Command): CmdReturn => {
 
   const hasFilter = query !== '' || like !== undefined || tags.length > 0 || kinds.length > 0 ||
     from !== undefined || to !== undefined || occasion !== undefined || region !== undefined ||
-    creator !== undefined || subjectGroups.length > 0 || under !== undefined || within !== undefined || undated || missing.length > 0 || has.length > 0;
+    creator !== undefined || subjectGroups.length > 0 || under !== undefined || within !== undefined || undated || hidden || missing.length > 0 || has.length > 0;
 
   // Sort: score only means something with a text query or a picture to rank by, and time only
   // means something for kinds that have one — a browse of albums, devices or tracks sorted by a
@@ -1706,7 +1709,17 @@ export const search = async (cmd: Command): CmdReturn => {
     if (at !== undefined && !timeless && above === undefined) {
       lead = timelineSource(
         cmd,
-        { types, where, birthUid: creator, within, notWithin: unlisted, order: { ref: TAKEN_AT_UTC, dir: listDir === 'asc' ? 'desc' : 'asc' }, at, includeUnordered: false },
+        {
+          types,
+          where,
+          birthUid: creator,
+          hidden,
+          within,
+          notWithin: unlisted,
+          order: { ref: TAKEN_AT_UTC, dir: listDir === 'asc' ? 'desc' : 'asc' },
+          at,
+          includeUnordered: false,
+        },
       );
     }
     driver = timelineSource(
@@ -1719,6 +1732,8 @@ export const search = async (cmd: Command): CmdReturn => {
         // "mine" over a whole archive is the feed's newest-first question, and
         // post-filtering it would examine --max-scan rows and stop.
         birthUid: creator,
+        // So is the mode that says a node is hidden.
+        hidden,
         within,
         notWithin: unlisted,
         // Ordering by takenAt excludes nodes without one, which is right for a
@@ -1736,6 +1751,7 @@ export const search = async (cmd: Command): CmdReturn => {
     timelineQuery = {
       types,
       birthUid: creator,
+      hidden,
       within,
       notWithin: unlisted,
       where: order && !includeUnordered ? [...where, { ref: order.ref, op: 'exists' }] : where,
@@ -1760,6 +1776,7 @@ export const search = async (cmd: Command): CmdReturn => {
   const needsTime = (from !== undefined || to !== undefined || occasion !== undefined) && driverSatisfies !== 'timeline' && !holding;
   const needsRegion = pictureRegion !== undefined && driverSatisfies !== 'geo' && !regionPrefiltered;
   const needsUndated = undated && driverSatisfies !== 'timeline';
+  const needsHidden = hidden && driverSatisfies !== 'timeline';
   const attrsAsPredicates = driverSatisfies === 'timeline' ? [] : attrConditions;
   const matchGroupsAsPredicates = matchesPushedDown ? [] : matchGroups;
 
@@ -1832,6 +1849,7 @@ export const search = async (cmd: Command): CmdReturn => {
     }
 
     if (needsCreator && node.props.birthtime.uid !== creator) return false;
+    if (needsHidden && !isHiddenMode(node.props.mode)) return false;
 
     if (needsRegion) {
       // Normally free: the bbox already came from these attrs, so the exact
@@ -2079,6 +2097,7 @@ export const search = async (cmd: Command): CmdReturn => {
           occasion: flags.occasion ?? null,
           region: region ? region.shape : null,
           creator: creator ?? null,
+          hidden,
           subjects: subjectGroups.filter((group) => group.name === undefined).map((group) => ({ kind: group.kind, path: group.subjects[0].path })),
           subjectNames: subjectGroups.flatMap((group) =>
             group.name === undefined ? [] : [{
@@ -2194,6 +2213,7 @@ search.spec = {
       repeatable: true,
     },
     { name: 'undated', type: 'bool' as const, description: 'only media with no capture time, in the order it arrived' },
+    { name: 'hidden', type: 'bool' as const, description: 'only hidden media, which shows only while hidden things show (hidden on)' },
     {
       name: 'missing',
       type: 'string' as const,

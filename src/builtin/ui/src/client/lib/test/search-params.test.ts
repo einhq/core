@@ -101,3 +101,8 @@ Deno.test('the values attrs must hold survive the address bar, repeated; one tha
   assertEquals(roundTrip({ has: ['damage=faded', 'damage=dust'], kinds: ['photo'] }), { has: ['damage=faded', 'damage=dust'], kinds: ['photo'] });
   assertEquals(filtersFromParams(new URLSearchParams('has=damage%3Dfaded&has=damage&has=%3Dfaded')), { has: ['damage=faded'] });
 });
+
+Deno.test('search params: only hidden media rides in the address', () => {
+  assertEquals(paramsFromFilters({ hidden: true }).toString(), 'hidden=1');
+  assertEquals(filtersFromParams(new URLSearchParams('hidden=1')).hidden, true);
+});
