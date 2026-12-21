@@ -99,6 +99,14 @@ Deno.test({
       assertEquals(paths(await search('christmas --kind directory --from 1975 --to 1975')), ['/albums/christmas-1975']);
     });
 
+    await t.step('albums the words found are kept by the pictures of the year they hold', async () => {
+      await vfs.update(ADMIN_ACCESS, '/albums/christmas-1976/scan.jpg', { attrs: { mimetype: 'image/jpeg', ...captureTime('1988-12-24T18:00:00') } });
+      assertEquals(paths(await search('christmas --kind directory --from 1988 --to 1988')), ['/albums/christmas-1976']);
+      assertEquals(paths(await search("'christmas 1988' --kind directory")), ['/albums/christmas-1976']);
+      assertEquals(paths(await search('christmas --kind directory --from 1980')), ['/albums/christmas-1976']);
+      assertEquals(paths(await search('christmas --kind directory --from 1990')), []);
+    });
+
     await t.step('with a region asked too, the album has to hold pictures in it', async () => {
       assertEquals(paths(await search("'christmas 1975' --kind directory --bbox=60,50,20,10")), []);
     });

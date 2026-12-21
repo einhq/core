@@ -1278,6 +1278,21 @@ html.mrx-page-covered {
   background: color-mix(in srgb, var(--mrx-surface-overlay) 88%, transparent);
 }
 
+.mantine-ActionIcon-root.mrx-map-button:disabled,
+.mantine-ActionIcon-root.mrx-map-button[data-disabled] {
+  color: var(--mrx-text-secondary);
+  opacity: .5;
+}
+
+/* Under a finger the map's buttons and its loading mark are larger to touch. */
+@media (pointer: coarse) {
+  .mantine-ActionIcon-root.mrx-map-button,
+  .mrx-map-loading {
+    width: 52px;
+    height: 52px;
+  }
+}
+
 .mantine-ActionIcon-root.mrx-map-button[data-active] {
   border-color: var(--mrx-accent);
   background: var(--mrx-accent-strong);
@@ -1695,6 +1710,12 @@ html body[data-scroll-locked] {
 }
 
 html.mrx-railed .mrx-page-scrollbar {
+  display: none;
+}
+
+/* The page under a FillWindow scrolls only to fold its header away over the view, which the wheel
+ * over the header already does: the shell draws no scrollbar for it. */
+html:has(.mrx-fill-window[data-on-page]) .mrx-page-scrollbar {
   display: none;
 }
 

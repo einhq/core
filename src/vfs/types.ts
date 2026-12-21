@@ -252,6 +252,13 @@ export type ChildrenOptions = ChildCountOptions & {
   types?: NodeType[];
 
   /**
+   * Read only these top-level attrs of each child, and count neither its links nor its children
+   * (`count` and `childCount` are 0): what a listing for names alone needs of a directory of
+   * thousands. A store that holds a child's attrs in no parts may answer with more of them.
+   */
+  attrs?: string[];
+
+  /**
    * Also populate each entry's own child edges (`NodeChildEntry.children`),
    * those to children the caller may read. Off by default: it is a second lookup, and only callers that need to know
    * *what* a listed node contains (rather than how much) want it.

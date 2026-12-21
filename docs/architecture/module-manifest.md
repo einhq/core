@@ -237,8 +237,8 @@ an `@` mention in the search box completes to, by its type:
 Typing `@ann` lists the names of nodes of every such type directly under its root that match.
 `mod setup` registers the types with a root and `mod remove` drops them
 ([contributions/registry.ts](../../src/lib/contributions/registry.ts)); a type is the first
-module's to claim it. `completion-entity` answers, listing each type's names and caching them for
-a few seconds, since it runs on every keystroke.
+module's to claim it. `completion-entity` answers from names kept in memory, listed once per type and kept up to date by the
+VFS's events ([entity-names.ts](../../src/lib/entity-names.ts)), since it runs on every keystroke.
 
 A type with a root may also be `searchable`: the Search page finds its nodes and offers it as a
 choice of what to show, by its `plural` (the label with an `s` when there is none). `ui-build`

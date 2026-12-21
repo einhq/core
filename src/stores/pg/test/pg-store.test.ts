@@ -143,6 +143,16 @@ pgTest('PgStore node CRUD and children', async (t) => {
     // The `(parent_id, name)` primary key is what answers this — nothing reads
     // the parent's children first — so the constraint has to surface as the
     // VFS's own error rather than a raw driver one.
+    await t.step('a listing of named attrs reads those alone, without counts', async () => {
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'named');
+      await vfs.create(ADMIN_ACCESS, 'directory', '/named', 'one', { attrs: { name: 'One', body: 'long' } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/named', 'two', { attrs: { body: 'long' } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/named/one', 'inside');
+      const listed = await vfs.children(ADMIN_ACCESS, '/named', { attrs: ['name', 'title'], types: ['directory'] });
+      assertEquals(listed.map((c) => [c.name, c.node.attrs, c.childCount, c.node.props.count]), [['one', { name: 'One' }, 0, 0], ['two', {}, 0, 0]]);
+      assertEquals((await vfs.children(ADMIN_ACCESS, '/named', { attrs: ['name'], page: { limit: 1, after: 'one' } })).map((c) => c.name), ['two']);
+    });
+
     await t.step('duplicate child names are rejected', async () => {
       await assertRejects(
         () => vfs.create(ADMIN_ACCESS, 'directory', '/dir', 'child', {}),

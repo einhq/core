@@ -295,3 +295,80 @@ Deno.test('family layout: foster parents are a family of their own beside the bl
     [['child', 'mother'], null],
   ]);
 });
+
+/** Every two families' horizontal bars that run along one line, by their keys. */
+const sharedBars = (layout: ReturnType<typeof layoutFamily>): string[] => {
+  const bars = layout.families.flatMap((family) => [
+    ...(family.coupleY !== undefined ? [{ key: family.key, y: family.coupleY, xs: family.parents }] : []),
+    { key: family.key, y: family.siblingY, xs: [family.trunkX, ...family.children] },
+  ]).map(({ key, y, xs }) => ({ key, y, left: Math.min(...xs), right: Math.max(...xs) })).filter((bar) => bar.right - bar.left >= 1);
+  const found: string[] = [];
+  for (const a of bars) {
+    for (const b of bars) {
+      if (a.key >= b.key || Math.abs(a.y - b.y) > 0.5) continue;
+      if (a.left < b.right && b.left < a.right) found.push(`${a.key} / ${b.key}`);
+    }
+  }
+  return found;
+};
+
+Deno.test("family layout: two families' bars never run along one line", () => {
+  // Two couples whose children married crosswise: whichever way the rows are ordered, each
+  // family's sibling bar reaches past the other's trunk.
+  const graph = graphOf('a1', {
+    p1: { children: ['a1', 'b2'], partners: ['q1'] },
+    q1: { children: ['a1', 'b2'], partners: ['p1'] },
+    p2: { children: ['a2', 'b1'], partners: ['q2'] },
+    q2: { children: ['a2', 'b1'], partners: ['p2'] },
+    a1: { parents: ['p1', 'q1'], partners: ['a2'] },
+    a2: { parents: ['p2', 'q2'], partners: ['a1'] },
+    b1: { parents: ['p2', 'q2'], partners: ['b2'] },
+    b2: { parents: ['p1', 'q1'], partners: ['b1'] },
+  });
+  const layout = layoutFamily(graph);
+
+  assertEquals(sharedBars(layout), []);
+  assertEquals(overlaps(layout), []);
+  // The extra lanes widen the gap they are in, so every bar still clears both rows' cards.
+  for (const family of layout.families) {
+    assert(family.siblingY < family.toY && family.siblingY > (family.coupleY ?? family.fromY));
+  }
+});
+
+Deno.test('family layout: a gap with one lane is as tall as ever', () => {
+  const layout = layoutFamily(family());
+  const rows = [...new Set(layout.cards.map((card) => card.y))].sort((a, b) => a - b);
+  assertEquals(rows.slice(1).map((y, i) => y - rows[i]), [136, 136, 136]);
+});
+
+Deno.test('family layout: a child of two families takes a drop from each, side by side', () => {
+  const graph = graphOf('child', {
+    child: { parents: ['mother', 'fosterfather', 'fostermother'] },
+    mother: { children: ['child'] },
+    fosterfather: { children: ['child'], partners: ['fostermother'] },
+    fostermother: { children: ['child'], partners: ['fosterfather'] },
+  });
+  graph.nodes['/archive/people/child'].parentKinds = { '/archive/people/fosterfather': 'foster', '/archive/people/fostermother': 'foster' };
+  const layout = layoutFamily(graph);
+  const drops = layout.families.map((family) => ({ trunk: family.trunkX, drop: family.children[0] })).sort((a, b) => a.trunk - b.trunk);
+
+  assertEquals(drops.length, 2);
+  // Apart, about the card's middle, and the family whose trunk is further left drops on the left.
+  assert(drops[0].drop < drops[1].drop);
+  assertEquals((drops[0].drop + drops[1].drop) / 2, centre(layout, 'child'));
+});
+
+Deno.test('family layout: people left out leave the rest on their rows, the rows closed up', () => {
+  // Without anna's generation: her parents and her children stay on their own rows, now next to
+  // each other, with no line between them.
+  const keep = new Set(['eva', 'karl', 'mia', 'edvin', 'john', 'lisa'].map((name) => `/archive/people/${name}`));
+  const layout = layoutFamily(family(), keep);
+
+  assertEquals(layout.cards.map((card) => card.path.split('/').pop()).sort(), ['edvin', 'eva', 'john', 'karl', 'lisa', 'mia']);
+  assertEquals(layout.byPath['/archive/people/eva'].generation, -1);
+  assertEquals(layout.byPath['/archive/people/mia'].generation, 1);
+  const rows = [...new Set(layout.cards.map((card) => card.y))].sort((a, b) => a - b);
+  assertEquals(rows.slice(1).map((y, i) => y - rows[i]), [136, 136]);
+  assert(!layout.families.some((family) => family.people.includes('/archive/people/eva')));
+  assertEquals(overlaps(layout), []);
+});

@@ -14,7 +14,7 @@ import type { AccessLogPurge, AccessLogQuery, AccessRecord } from '../lib/api/au
 
 /**
  * Narrows a child-edge lookup: by name or by child. `getChildren` also takes a page of the
- * listing and the node types to list.
+ * listing, the node types to list and the attrs to read.
  */
 export type ChildLinkFilter = {
   name?: string;
@@ -26,6 +26,8 @@ export type ChildLinkFilter = {
   page?: { limit: number; after?: string };
   /** Only children of these node types. */
   types?: NodeType[];
+  /** Read only these attrs of each child, and none of its counts; see `ChildrenOptions.attrs`. */
+  attrs?: string[];
 };
 
 /**
@@ -253,7 +255,7 @@ export interface NodeStore {
    *
    * With `opts.name` this is a point lookup (name is unique within a parent),
    * which is what the name-collision checks in create/link/rename want; with
-   * `opts.childId` it is the reverse, for unlink. `page` and `types` are
+   * `opts.childId` it is the reverse, for unlink. `page`, `types` and `attrs` are
    * `getChildren`'s and are not read here.
    */
   getChildLinks(

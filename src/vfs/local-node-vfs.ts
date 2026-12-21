@@ -2211,20 +2211,20 @@ export class LocalNodeVFS implements NodeVFS {
   private async readableChildren<T extends NodeAttrs>(
     access: Access,
     id: NodeId,
-    opts?: Pick<ChildrenOptions, 'page' | 'types'>,
+    opts?: Pick<ChildrenOptions, 'page' | 'types' | 'attrs'>,
   ): Promise<NodeChildEntry<T>[]> {
     const readable = (child: NodeChildEntry<T>) => verifyAccess(access, child.node.props, 'r');
-    const types = opts?.types ? { types: opts.types } : {};
+    const read = { ...(opts?.types ? { types: opts.types } : {}), ...(opts?.attrs ? { attrs: opts.attrs } : {}) };
     const page = opts?.page;
-    if (!page) return (await this.store.getChildren<T>(id, types)).filter(readable);
+    if (!page) return (await this.store.getChildren<T>(id, read)).filter(readable);
 
     const result: NodeChildEntry<T>[] = [];
     let after = page.after;
     while (result.length < page.limit) {
-      const read = await this.store.getChildren<T>(id, { page: { limit: page.limit, ...(after !== undefined ? { after } : {}) }, ...types });
-      result.push(...read.filter(readable));
-      if (read.length < page.limit) break;
-      after = read[read.length - 1].name;
+      const listed = await this.store.getChildren<T>(id, { page: { limit: page.limit, ...(after !== undefined ? { after } : {}) }, ...read });
+      result.push(...listed.filter(readable));
+      if (listed.length < page.limit) break;
+      after = listed[listed.length - 1].name;
     }
     return result.slice(0, page.limit);
   }

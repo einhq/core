@@ -1,11 +1,12 @@
-import { ActionIcon, Box, Loader, Stack, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Box, Group, Loader, Modal, RangeSlider, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { PageLoader } from '../Layout/PageLoader.tsx';
-import { IconArrowsMoveVertical, IconFocusCentered, IconFold, IconMaximize, IconMinimize, IconZoomScan } from '@tabler/icons-react';
-import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { IconArrowsMoveVertical, IconFocusCentered, IconFold, IconMaximize, IconSearch, IconX, IconZoomScan } from '@tabler/icons-react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { familyYears, livedWithin, nameMatches } from '../../lib/family-find.ts';
 import { CARD_HEIGHT, CARD_WIDTH, type FamilyGraph, type FamilyLines, type FamilyNode, layoutFamily } from '../../lib/family-layout.ts';
 import { HatGround } from '../EntityDetail/HatGround.tsx';
 import { type FamilyDirection, FamilyTreeCard } from './FamilyTreeCard.tsx';
-import { Dialog } from '../Surface/Dialog.tsx';
+import { useBackCloses } from '../Surface/Dialog.tsx';
 import { usePanZoom } from '../../hooks/usePanZoom.ts';
 import { centredOn, clampView, fitScale, fitView, MIN_FIT_SCALE, type PanZoomSize, sameView } from '../../lib/pan-zoom.ts';
 
@@ -20,14 +21,29 @@ const CORNER_RADIUS = 10;
 const LINE_HIT_WIDTH = 12;
 /** A lit family's lines and the outline of its people's cards. */
 const LIT = 'var(--mantine-color-marine-4)';
-/** The map's control: a filled dark button standing on the drawing. */
-const CONTROL_SIZE = 40;
+/** A family's lines: the dimmed text colour at 55 %, over the drawing's ground. */
+const LINE = 'color-mix(in srgb, var(--mantine-color-dimmed) 55%, var(--mrx-surface-base))';
+/** The people a search finds: outlined in the accent, the one stepped to more strongly. */
+const FOUND = 'var(--mrx-accent)';
+/** How long typing rests before the view moves to what the search finds. */
+const FIND_SETTLE_MS = 350;
+/** How much of the drawing's foot the search and years cover: their height and the gap under them. */
+const FIND_ROOM = 120;
+/** Room round what the search finds when the view is fitted to it. */
+const FIND_MARGIN = 48;
 /** How a family of foster, adoptive or step parents is drawn: dashed, where blood is a plain line. */
 const KIND_DASH = '5 4';
 
 const DIRECTIONS: readonly FamilyDirection[] = ['up', 'down'];
 
 type Layout = ReturnType<typeof layoutFamily>;
+
+/**
+ * Where on screen the card whose name opened another tree was, and at what zoom: the next tree drawn
+ * on that person within `HANDOFF_MS` puts their card there.
+ */
+let handoff: { path: string; x: number; y: number; scale: number; at: number } | null = null;
+const HANDOFF_MS = 10_000;
 
 /** `card` in the middle of the box at `scale`. */
 const centredOnCard = (card: { x: number; y: number }, scale: number, size: PanZoomSize) =>
@@ -117,7 +133,8 @@ export type FamilyTreeProps = {
   renderCard?: (node: FamilyNode) => ReactNode;
   /**
    * Take the parent's whole height, edge to edge, rather than a box sized to the family: for a page
-   * or tab that is the tree (in a `FillWindow`), its parent a flex column.
+   * or tab that is the tree (in a `FillWindow`), its parent a flex column. Such a tree has a search
+   * and years at its foot, as the map has.
    */
   fill?: boolean;
   /**
@@ -125,34 +142,46 @@ export type FamilyTreeProps = {
    * and centring use the rest, and the controls stand left of the right inset.
    */
   inset?: { right?: number; bottom?: number };
+  /**
+   * Given, a plain click on a person's name calls it with their path instead of opening their page:
+   * for a page that opens them in a tree of their own. Their card is then drawn where it was on
+   * screen, at the same zoom, when that tree opens on them.
+   */
+  onOpen?: (path: string) => void;
 };
 
 /**
  * The family, drawn — inline, and full screen on request.
  *
- * The full-screen view is a second drawing of the same graph in a dialog rather
- * than the inline one moved there: each keeps its own view, and closing the
- * dialog leaves the inline tree exactly as the reader left it.
+ * The full-screen view is a second drawing of the same graph over the whole window, as the
+ * lightbox is: no header, only the drawing, its controls and an X in the corner. It is a second
+ * drawing rather than the inline one moved there, so each keeps its own view, and closing it
+ * leaves the inline tree exactly as the reader left it.
  */
 export function FamilyTree(props: FamilyTreeProps) {
   const [screen, setScreen] = useState(false);
   const rootName = props.graph ? props.graph.nodes[props.graph.root]?.name : undefined;
+  const close = () => setScreen(false);
+  useBackCloses(screen, close);
 
   return (
     <>
       <FamilyDrawing {...props} fill={props.fill ?? false} onScreen={() => setScreen(true)} />
-      <Dialog
+      <Modal
         opened={screen}
-        onClose={() => setScreen(false)}
+        onClose={close}
         fullScreen
-        bleed
-        title={rootName ? `Family of ${rootName}` : 'Family'}
-        icon='sitemap'
-        pattern='person'
+        withCloseButton={false}
+        padding={0}
+        aria-label={rootName ? `Family of ${rootName}` : 'Family'}
+        styles={{
+          content: { display: 'flex', flexDirection: 'column' },
+          body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
+        }}
       >
-        {/* Alone in the dialog, no panel floats over it to keep clear of. */}
-        <FamilyDrawing {...props} inset={undefined} fit fill fullScreen onScreen={() => setScreen(false)} />
-      </Dialog>
+        {/* Alone over the window, no panel floats over it to keep clear of. */}
+        <FamilyDrawing {...props} inset={undefined} fit fill fullScreen onScreen={close} />
+      </Modal>
     </>
   );
 }
@@ -160,7 +189,7 @@ export function FamilyTree(props: FamilyTreeProps) {
 type FamilyDrawingProps = FamilyTreeProps & {
   /** Take the parent's whole height, edge to edge, rather than a box sized to the drawing. */
   fill: boolean;
-  /** The drawing in the full-screen dialog, whose corner button leaves it. */
+  /** The drawing over the whole window, whose corner button, an X, closes it. */
   fullScreen?: boolean;
   /** Given, a button in the corner calls it: into full screen, out of it when `fullScreen`. */
   onScreen?: () => void;
@@ -198,9 +227,23 @@ function FamilyDrawing(
     inset,
     fullScreen = false,
     onScreen,
+    onOpen,
   }: FamilyDrawingProps,
 ) {
-  const layout = useMemo(() => (graph ? layoutFamily(graph) : null), [graph]);
+  // A tree that fills its box has a search and years floating at its foot, as the map has: the
+  // years leave out who did not live in them, the search outlines whom it finds and moves the view
+  // to them.
+  const find = fill;
+  const now = useMemo(() => new Date().getFullYear(), []);
+  const bounds = useMemo(() => (find && graph ? familyYears(graph, now) : null), [find, graph, now]);
+  /** The years kept, `null` for all; the draft follows a handle until it is let go. */
+  const [years, setYears] = useState<[number, number] | null>(null);
+  const [yearDraft, setYearDraft] = useState<[number, number] | null>(null);
+  const keep = useMemo(() => (graph && years ? livedWithin(graph, years, now) : undefined), [graph, years, now]);
+  const layout = useMemo(() => (graph ? layoutFamily(graph, keep) : null), [graph, keep]);
+  const [query, setQuery] = useState('');
+  /** The one found person the view was last stepped to, by their place among those found. */
+  const [step, setStep] = useState(-1);
   const root = graph?.root;
 
   /** The family whose lines the pointer is on, or a finger last tapped. */
@@ -208,13 +251,14 @@ function FamilyDrawing(
   // useId's colons are not valid in a selector.
   const scope = `mrx-family-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const insetRight = inset?.right ?? 0;
-  const insetBottom = inset?.bottom ?? 0;
+  // The search and years at the foot are kept clear as a panel is.
+  const insetBottom = (inset?.bottom ?? 0) + (find ? FIND_ROOM : 0);
 
   const panZoom = usePanZoom({
     content: layout && layout.cards.length > 0 ? layout : null,
     // Zoomed out as far as fitting and no further: smaller than that is empty box.
     minScale: (box) => layout ? fitScale(layout, box) : MIN_FIT_SCALE,
-    inset,
+    inset: { right: insetRight, bottom: insetBottom },
     onPress: (target) => {
       if (!(target instanceof Element && target.closest('[data-family]'))) setLit(null);
     },
@@ -241,6 +285,12 @@ function FamilyDrawing(
 
     if (placedFor.current !== root || !panZoom.current()) {
       placedFor.current = root;
+      // Opened from another tree's card: that card where it was, at that zoom.
+      if (rootCard && handoff && handoff.path === root && Date.now() - handoff.at < HANDOFF_MS) {
+        const { x, y, scale } = handoff;
+        setView(clampView({ scale: Math.max(scale, fitScale(layout, size)), x: x - rootCard.x * scale, y: y - rootCard.y * scale }, layout, size));
+        return;
+      }
       // A family that fits at full size is shown whole, wherever its person is in it.
       if (fit || !rootCard || fitScale(layout, size) >= 1) setView(fitView(layout, size), fit);
       else setView(clampView(centredOnCard(rootCard, 1, size), layout, size));
@@ -269,14 +319,18 @@ function FamilyDrawing(
     if (!layout) return null;
     return (
       <svg width={layout.width} height={layout.height} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} aria-hidden='true'>
-        {/* One group's opacity, so where a family's lines meet they are no darker than one. */}
-        <g opacity={0.55}>
+        {
+          /* A solid colour mixed with the ground rather than an opacity: an opacity group is
+            drawn on a layer of its own, which a zoomed drawing leaves smeared over the ground
+            until it is drawn again, and lines that meet are no darker than one either way. */
+        }
+        <g>
           {layout.families.map((family) => (
             <path
               key={family.key}
               d={familyPath(family)}
               fill='none'
-              stroke='var(--mantine-color-dimmed)'
+              style={{ stroke: LINE }}
               strokeWidth={1.5}
               strokeLinecap='round'
               strokeDasharray={family.kind ? KIND_DASH : undefined}
@@ -354,19 +408,130 @@ function FamilyDrawing(
               editable={editable}
               onAddRelation={(kind) => onAddRelation(card.path, kind)}
               onRemoveRelation={() => onRemoveRelation(card.path)}
+              onOpen={onOpen && (() => {
+                const current = panZoom.current();
+                if (current) {
+                  handoff = { path: card.path, x: current.x + card.x * current.scale, y: current.y + card.y * current.scale, scale: current.scale, at: Date.now() };
+                }
+                onOpen(card.path);
+              })}
               content={renderCard?.(node)}
             />
           );
         })}
       </>
     );
-  }, [graph, layout, expanded, expanding, editable, onExpand, onCollapse, onAddRelation, onRemoveRelation, renderCard]);
+  }, [graph, layout, expanded, expanding, editable, onExpand, onCollapse, onAddRelation, onRemoveRelation, renderCard, onOpen]);
+
+  /** Who the search finds among those drawn, in the drawing's order. */
+  const found = useMemo(
+    () => (layout && graph && query.trim() ? layout.cards.filter((card) => graph.nodes[card.path] && nameMatches(graph.nodes[card.path], query)) : []),
+    [layout, graph, query],
+  );
+  /** The view that shows `cards` whole, no closer than full size and no further out than fitting. */
+  const showing = (cards: readonly { x: number; y: number }[]) => {
+    if (!layout) return null;
+    const left = Math.min(...cards.map((card) => card.x)) - FIND_MARGIN;
+    const right = Math.max(...cards.map((card) => card.x + CARD_WIDTH)) + FIND_MARGIN;
+    const top = Math.min(...cards.map((card) => card.y)) - FIND_MARGIN;
+    const bottom = Math.max(...cards.map((card) => card.y + CARD_HEIGHT)) + FIND_MARGIN;
+    const scale = Math.min(1, Math.max(fitScale(layout, size), Math.min(size.width / (right - left), size.height / (bottom - top))));
+    return clampView(centredOn({ x: (left + right) / 2, y: (top + bottom) / 2 }, scale, size), layout, size);
+  };
+  // Once typing rests, the view moves to everyone the search finds; a change of years that keeps
+  // the same people found leaves the view where it is.
+  const foundKey = found.map((card) => card.path).join('\n');
+  useEffect(() => {
+    setStep(-1);
+    if (found.length === 0 || size.width === 0) return;
+    const timer = setTimeout(() => {
+      const view = showing(found);
+      if (view) animateTo(view);
+    }, FIND_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [foundKey]);
+
+  /** Enter steps to the next one found, Shift+Enter back, each centred at full size. */
+  const stepTo = (by: number) => {
+    if (!layout || found.length === 0) return;
+    const next = (step + by + found.length) % found.length;
+    setStep(next);
+    animateTo(clampView(centredOnCard(found[next], 1, size), layout, size));
+  };
+
+  const yearValue: [number, number] | null = bounds ? yearDraft ?? years ?? bounds : null;
+  const yearLabel = (year: number) => (
+    <Text size='md' fw={700} c={years ? 'white' : 'gray.3'} style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+      {year}
+    </Text>
+  );
+  // The map's floating search, at the foot of the drawing: the box, a hairline, then the years.
+  const findBox = find && graph && (
+    <Box className='mrx-map-search' style={{ zIndex: 2 }}>
+      <TextInput
+        value={query}
+        onChange={(event) => setQuery(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          stepTo(event.shiftKey ? -1 : 1);
+        }}
+        size='md'
+        placeholder='Find someone in the tree'
+        aria-label='Find someone in the tree'
+        leftSection={<IconSearch size={18} />}
+        rightSection={query.trim()
+          ? (
+            <Text size='sm' c='dimmed' style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              {found.length === 0 ? 'none' : step >= 0 ? `${step + 1} / ${found.length}` : found.length}
+            </Text>
+          )
+          : undefined}
+        rightSectionWidth={72}
+      />
+      {bounds && yearValue && (
+        <>
+          <Box className='mrx-map-search-divider' />
+          <Group className='mrx-map-years' gap='sm' wrap='nowrap'>
+            {yearLabel(yearValue[0])}
+            <RangeSlider
+              min={bounds[0]}
+              max={bounds[1]}
+              value={yearValue}
+              minRange={0}
+              onChange={setYearDraft}
+              onChangeEnd={(value) => {
+                setYearDraft(null);
+                // Both handles at the ends is no limit at all.
+                setYears(value[0] <= bounds[0] && value[1] >= bounds[1] ? null : value);
+              }}
+              label={null}
+              size='sm'
+              aria-label='Years'
+              style={{ flex: 1, minWidth: 0 }}
+              styles={{ track: { '--slider-bg': 'rgba(255, 255, 255, .22)' } }}
+            />
+            {yearLabel(yearValue[1])}
+          </Group>
+        </>
+      )}
+    </Box>
+  );
 
   if (loading && !layout) {
     return <PageLoader label='Loading family tree…' />;
   }
 
   if (!layout || layout.cards.length === 0 || !graph) {
+    // Years nobody lived in leave the years in reach, to widen again.
+    if (findBox && years) {
+      return (
+        <Box style={fill ? { flex: 1, minHeight: 0, position: 'relative' } : { position: 'relative', height: MAX_VIEWPORT_HEIGHT }}>
+          <Text c='dimmed' size='sm' p='md'>Nobody in this tree lived in {years[0]}–{years[1]}.</Text>
+          {findBox}
+        </Box>
+      );
+    }
     return <Text c='dimmed' size='sm' p={fill ? 'md' : undefined}>{emptyMessage ?? 'No family recorded yet.'}</Text>;
   }
 
@@ -405,6 +570,12 @@ function FamilyDrawing(
         }}
       >
         <HatGround width={size.width + insetRight} height={size.height + insetBottom} seed={`family:${graph.root}`} />
+        {found.length > 0 && (
+          <style>
+            {`${found.map((card) => `#${scope} [data-person="${CSS.escape(card.path)}"]`).join(', ')} { outline: 2px solid ${FOUND}; outline-offset: 2px; }`}
+            {step >= 0 && found[step] && `#${scope} [data-person="${CSS.escape(found[step].path)}"] { outline-width: 3px; outline-offset: 4px; }`}
+          </style>
+        )}
         {litFamily && (
           <style>
             {`${litFamily.people.map((path) => `#${scope} [data-person="${CSS.escape(path)}"]`).join(', ')} { outline: 2px solid ${LIT}; outline-offset: 1px; }`}
@@ -453,75 +624,70 @@ function FamilyDrawing(
         /* The controls stand on the drawing in its corner, as a map's do, and
           outside the box's own listeners so pressing one never starts a drag. */
       }
-      <Stack gap={8} style={{ position: 'absolute', top: 8, right: 8 + insetRight, zIndex: 2 }}>
+      <Stack className='mrx-map-corner' gap='xs' style={{ right: 10 + insetRight, zIndex: 2 }}>
         {onScreen && (
-          <Tooltip label={fullScreen ? 'Leave full screen' : 'Full screen'} position='left'>
+          <Tooltip label={fullScreen ? 'Close' : 'Full screen'} position='left'>
             <ActionIcon
-              variant='filled'
-              color='dark'
-              size={CONTROL_SIZE}
+              className='mrx-map-button'
               onClick={onScreen}
-              aria-label={fullScreen ? 'Leave full screen' : 'Show the family tree full screen'}
+              aria-label={fullScreen ? 'Close the full-screen tree' : 'Show the family tree full screen'}
             >
-              {fullScreen ? <IconMinimize size={20} /> : <IconMaximize size={20} />}
+              {fullScreen ? <IconX size={22} /> : <IconMaximize size={22} />}
             </ActionIcon>
           </Tooltip>
         )}
         <Tooltip label='Fit the whole family' position='left'>
           <ActionIcon
-            variant='filled'
-            color='dark'
-            size={CONTROL_SIZE}
+            className='mrx-map-button'
             disabled={fitted || (view !== null && sameView(view, fitView(layout, size)))}
             onClick={() => animateTo(fitView(layout, size), true)}
             aria-label='Fit the whole family'
           >
-            <IconZoomScan size={20} />
+            <IconZoomScan size={22} />
           </ActionIcon>
         </Tooltip>
         {rootCard && !fitted && (
           <Tooltip label='Centre on this person' position='left'>
             <ActionIcon
-              variant='filled'
-              color='dark'
-              size={CONTROL_SIZE}
+              className='mrx-map-button'
               onClick={() => animateTo(clampView(centredOnCard(rootCard, view?.scale ?? 1, size), layout, size))}
               aria-label='Centre on this person'
             >
-              <IconFocusCentered size={20} />
+              <IconFocusCentered size={22} />
             </ActionIcon>
           </Tooltip>
         )}
         {onExpandAll && (
           <Tooltip label='Expand all ancestors and descendants' position='left'>
             <ActionIcon
-              variant='filled'
-              color='dark'
-              size={CONTROL_SIZE}
+              className='mrx-map-button'
               disabled={!expandable || expanding !== null}
               onClick={onExpandAll}
               aria-label='Expand all ancestors and descendants'
             >
-              <IconArrowsMoveVertical size={20} />
+              <IconArrowsMoveVertical size={22} />
             </ActionIcon>
           </Tooltip>
         )}
         {onCollapseAll && (
           <Tooltip label='Collapse to parents and children' position='left'>
             <ActionIcon
-              variant='filled'
-              color='dark'
-              size={CONTROL_SIZE}
+              className='mrx-map-button'
               disabled={!collapsible}
               onClick={onCollapseAll}
               aria-label='Collapse to parents and children'
             >
-              <IconFold size={20} />
+              <IconFold size={22} />
             </ActionIcon>
           </Tooltip>
         )}
-        {loading && <Loader size='sm' style={{ alignSelf: 'center' }} />}
+        {loading && (
+          <Box className='mrx-map-loading' role='status' aria-label='Loading the family' style={{ position: 'static' }}>
+            <Loader size={18} />
+          </Box>
+        )}
       </Stack>
+      {findBox}
     </Box>
   );
 }

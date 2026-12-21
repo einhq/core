@@ -29,6 +29,8 @@ import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 
 export type Candidate = {
   path: string;
+  /** The node type a text provider said it found, which nothing has checked. */
+  type?: string;
   score: number;
   /** Populated when the source already had it; otherwise loaded on demand. */
   node?: Node;
@@ -620,6 +622,7 @@ export const textSource = async (
             score: 0,
             ...(anywhere ? { anywhere } : {}),
             ...(id ? { id } : {}),
+            ...(typeof hit?.type === 'string' ? { type: hit.type } : {}),
             ...(takenAtUtc ? { sortValue: takenAtUtc } : {}),
             ...(takenAt ? { takenAt } : {}),
           });

@@ -64,6 +64,18 @@ const ROW_HEIGHT = CARD_HEIGHT + 72;
  * of the expand bulges on the cards' edges, with a trunk between the two.
  */
 const BAR_DROP = 24;
+/** Between two lanes of bars in one gap, when two families' bars would otherwise run along one line. */
+const LANE_GAP = 10;
+/** How far apart two bars in one lane stay, end to end. */
+const LANE_CLEARANCE = 12;
+/** How far apart the drops into one child are, when the child hangs from two families on one row. */
+const DROP_SPREAD = 10;
+/** Most rounds of nudging couples apart where two families' bars overlap at their ends. */
+const NUDGE_ROUNDS = 8;
+/** The widest overlap nudging parts: one wider is two families' bars crossing, which lanes keep apart. */
+const MAX_TANGLE = CARD_WIDTH / 2;
+/** The furthest a couple is nudged from where its ties want it. */
+const MAX_NUDGE = CARD_WIDTH;
 /** Margin around the whole drawing, so the outermost cards are not flush to the edge. */
 const PADDING = 24;
 
@@ -346,13 +358,13 @@ function orderRows(rootUnit: Unit, units: Unit[], graph: FamilyGraph): Unit[][] 
  * Every unit's x, keeping each row in the order given.
  *
  * A unit is pulled to where its ties want it: each member who is somebody's child under the
- * middle of their parents, and the parents of each child over that child. Each row then takes the
- * positions nearest those wishes that keep its order with a gap between neighbours — isotonic
- * regression once every unit is shifted by the room the ones before it need, solved by pooling
+ * middle of their parents, and the parents of each child over that child, moved by its `nudge`.
+ * Each row then takes the positions nearest those wishes that keep its order with a gap between
+ * neighbours — isotonic regression once every unit is shifted by the room the ones before it need, solved by pooling
  * adjacent violators. Sweeping down the rows and up again until nothing moves is coordinate
  * descent on one convex sum of squares, so it settles on one balanced drawing.
  */
-function placeRows(rows: Unit[][], unitOf: Map<string, Unit>, graph: FamilyGraph): void {
+function placeRows(rows: Unit[][], unitOf: Map<string, Unit>, graph: FamilyGraph, nudge: ReadonlyMap<Unit, number>): void {
   /** A person's parents drawn one row up, as their cards' middles. */
   const parentsAbove = (path: string, generation: number): number[] =>
     (graph.nodes[path]?.parents ?? []).flatMap((parent) => {
@@ -382,7 +394,7 @@ function placeRows(rows: Unit[][], unitOf: Map<string, Unit>, graph: FamilyGraph
         weight++;
       }
     }
-    return weight > 0 ? { x: sum / weight, weight } : { x: unit.x, weight: LOOSE };
+    return weight > 0 ? { x: sum / weight + (nudge.get(unit) ?? 0), weight } : { x: unit.x, weight: LOOSE };
   };
 
   const settle = (row: Unit[]): number => {
@@ -487,14 +499,27 @@ function unionEdges(units: Unit[], graph: FamilyGraph, y: (generation: number) =
   return edges;
 }
 
+/** A family's lines before the rows have their heights: who they join, and where across. */
+type FamilyShape = {
+  key: string;
+  parents: FamilyCard[];
+  children: FamilyCard[];
+  /** Where the line drops into each child: its card's middle, or beside it when two families do. */
+  drops: number[];
+  kind?: string;
+  /** The lane of its couple bar below the parents' row, and of its sibling bar above the children's. */
+  coupleLane: number;
+  siblingLane: number;
+};
+
 /**
- * The families' lines: the children on a row grouped by which of their parents are drawn on one
- * row above them, and by what those parents are to them. A child whose parents are on two
- * different rows belongs to a family on each, and one with a mother and two foster parents to two
- * families on one row: their blood parent's, and their foster parents'.
+ * The families: the children on a row grouped by which of their parents are drawn on one row above
+ * them, and by what those parents are to them. A child whose parents are on two different rows
+ * belongs to a family on each, and one with a mother and two foster parents to two families on one
+ * row: their blood parent's, and their foster parents'.
  */
-function familyLines(graph: FamilyGraph, cards: Map<string, FamilyCard>): FamilyLines[] {
-  const families = new Map<string, { parents: FamilyCard[]; children: FamilyCard[]; kind?: string }>();
+function familyShapes(graph: FamilyGraph, cards: Map<string, FamilyCard>): FamilyShape[] {
+  const families = new Map<string, FamilyShape>();
 
   for (const card of cards.values()) {
     const node = graph.nodes[card.path];
@@ -517,22 +542,170 @@ function familyLines(graph: FamilyGraph, cards: Map<string, FamilyCard>): Family
       const key = `${parents.map((parent) => parent.path).join('+')}>${card.generation}${kind ? `:${kind}` : ''}`;
       const family = families.get(key);
       if (family) family.children.push(card);
-      else families.set(key, { parents, children: [card], ...(kind ? { kind } : {}) });
+      else families.set(key, { key, parents, children: [card], drops: [], ...(kind ? { kind } : {}), coupleLane: 0, siblingLane: 0 });
     }
   }
+  for (const family of families.values()) {
+    family.children.sort((a, b) => a.x - b.x);
+    family.drops = family.children.map(middleOf);
+  }
 
-  return [...families].map(([key, { parents, children, kind }]) => {
-    const xs = parents.map((parent) => parent.x + CARD_WIDTH / 2);
-    const fromY = parents[0].y + CARD_HEIGHT;
-    const toY = children[0].y;
+  // A child hanging from two families on one row takes a drop from each side by side, the family
+  // whose trunk is further left on the left, so the two never run down one line.
+  const into = new Map<string, FamilyShape[]>();
+  for (const family of families.values()) {
+    for (const child of family.children) into.set(child.path, [...(into.get(child.path) ?? []), family]);
+  }
+  for (const [path, held] of into) {
+    if (held.length < 2) continue;
+    held.sort((a, b) => trunkOf(a) - trunkOf(b) || a.key.localeCompare(b.key));
+    held.forEach((family, i) => {
+      const at = family.children.findIndex((child) => child.path === path);
+      family.drops[at] += (i - (held.length - 1) / 2) * DROP_SPREAD;
+    });
+  }
+  return [...families.values()];
+}
+
+const middleOf = (card: FamilyCard): number => card.x + CARD_WIDTH / 2;
+const trunkOf = (family: FamilyShape): number => (middleOf(family.parents[0]) + middleOf(family.parents[family.parents.length - 1])) / 2;
+
+/** How far across a bar runs, `null` for none: a lone parent's couple bar, a sibling bar of no length. */
+type Span = { left: number; right: number };
+const spanOf = (xs: number[]): Span | null => {
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+  return right - left >= 1 ? { left, right } : null;
+};
+const coupleSpan = (family: FamilyShape): Span | null => family.parents.length > 1 ? spanOf(family.parents.map(middleOf)) : null;
+const siblingSpan = (family: FamilyShape): Span | null => spanOf([trunkOf(family), ...family.drops]);
+const within = (x: number, span: Span): boolean => x > span.left - LANE_CLEARANCE && x < span.right + LANE_CLEARANCE;
+
+/**
+ * Bars of one level into lanes, so two families' bars never run along one line: each takes the
+ * first lane where it clears every bar already there by `LANE_CLEARANCE`, left to right. Returns
+ * the lanes, lane 0 first.
+ */
+function intoLanes<T>(bars: { item: T; span: Span }[], set: (item: T, lane: number) => void): Lane<T>[] {
+  const lanes: Lane<T>[] = [];
+  for (const bar of [...bars].sort((a, b) => a.span.left - b.span.left || a.span.right - b.span.right)) {
+    let lane = lanes.find((held) => held.every((other) => bar.span.left >= other.span.right + LANE_CLEARANCE || other.span.left >= bar.span.right + LANE_CLEARANCE));
+    if (!lane) lanes.push(lane = []);
+    lane.push(bar);
+  }
+  lanes.forEach((lane, i) => lane.forEach((bar) => set(bar.item, i)));
+  return lanes;
+}
+type Lane<T> = { item: T; span: Span }[];
+
+/**
+ * The sibling bars above one row, in lanes, ordered for the fewest crossings: lane 0 is nearest the
+ * children, and a family's trunk comes down through every lane above its own, its drops through
+ * every lane below. Whole lanes trade places while that crosses fewer bars.
+ */
+function siblingLanes(families: FamilyShape[]): number {
+  const bars = families.flatMap((family) => {
+    const span = siblingSpan(family);
+    return span ? [{ item: family, span }] : [];
+  });
+  const lanes = intoLanes(bars, () => {});
+  const crossings = (order: Lane<FamilyShape>[]): number => {
+    let count = 0;
+    order.forEach((lane, i) =>
+      lane.forEach(({ item }) => {
+        order.forEach((other, j) => {
+          if (j === i) return;
+          const xs = j > i ? [trunkOf(item)] : item.drops;
+          for (const { span } of other) count += xs.filter((x) => within(x, span)).length;
+        });
+      })
+    );
+    return count;
+  };
+  for (let better = true; better;) {
+    better = false;
+    for (let i = 0; i + 1 < lanes.length; i++) {
+      const swapped = [...lanes];
+      [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
+      if (crossings(swapped) < crossings(lanes)) {
+        [lanes[i], lanes[i + 1]] = [lanes[i + 1], lanes[i]];
+        better = true;
+      }
+    }
+  }
+  lanes.forEach((lane, i) => lane.forEach(({ item }) => item.siblingLane = i));
+  return lanes.length;
+}
+
+/**
+ * Where two families' sibling bars above one row overlap at their ends, by no more than
+ * `MAX_TANGLE`, and the nudges that would part them: the couples holding the two families' children
+ * apart, half the overlap each, or, when one couple holds both, that couple towards the trunk that
+ * reaches over its other member. `tangle` is the overlap in all, how well a placement did.
+ */
+function tangles(families: FamilyShape[], unitOf: Map<string, Unit>): { nudge: Map<Unit, number>; tangle: number } {
+  const nudge = new Map<Unit, number>();
+  let tangle = 0;
+
+  const gaps = new Map<number, { family: FamilyShape; span: Span }[]>();
+  for (const family of families) {
+    const span = siblingSpan(family);
+    if (!span) continue;
+    const generation = family.children[0].generation;
+    gaps.set(generation, [...(gaps.get(generation) ?? []), { family, span }]);
+  }
+  for (const bars of gaps.values()) {
+    bars.sort((a, b) => a.span.left - b.span.left || a.span.right - b.span.right);
+    for (let i = 0; i < bars.length; i++) {
+      for (let j = i + 1; j < bars.length; j++) {
+        const left = bars[i];
+        const right = bars[j];
+        const need = left.span.right + LANE_CLEARANCE - right.span.left;
+        if (need <= 0 || need > MAX_TANGLE) continue;
+        // Two families into one child meet there whatever the spacing; children between each
+        // other's no spacing parts either.
+        if (left.family.children.some((child) => right.family.children.includes(child))) continue;
+        if (Math.max(...left.family.drops) >= Math.min(...right.family.drops)) continue;
+        tangle += need;
+        const last = unitOf.get(left.family.children[left.family.children.length - 1].path)!;
+        const first = unitOf.get(right.family.children[0].path)!;
+        if (last !== first) {
+          nudge.set(last, (nudge.get(last) ?? 0) - need / 2);
+          nudge.set(first, (nudge.get(first) ?? 0) + need / 2);
+        } else if (trunkOf(left.family) > Math.max(...left.family.drops)) nudge.set(last, need);
+        else if (trunkOf(right.family) < Math.min(...right.family.drops)) nudge.set(last, -need);
+      }
+    }
+  }
+  return { nudge, tangle };
+}
+
+/** Every unit's members as cards at their unit's x, on no row height yet. */
+function cardsOf(units: Unit[]): Map<string, FamilyCard> {
+  const cards = new Map<string, FamilyCard>();
+  for (const unit of units) {
+    unit.members.forEach((path, index) => {
+      cards.set(path, { path, x: unit.x + index * (CARD_WIDTH + COUPLE_GAP), y: 0, generation: unit.generation });
+    });
+  }
+  return cards;
+}
+
+/** The families' lines, once every row has its height. */
+function familyLines(families: FamilyShape[], y: (generation: number) => number): FamilyLines[] {
+  return families.map((family) => {
+    const { key, parents, children, kind } = family;
+    const xs = parents.map(middleOf);
+    const fromY = y(parents[0].generation) + CARD_HEIGHT;
+    const toY = y(children[0].generation);
     return {
       key,
       parents: xs,
       fromY,
-      ...(xs.length > 1 ? { coupleY: fromY + BAR_DROP } : {}),
-      trunkX: (xs[0] + xs[xs.length - 1]) / 2,
-      siblingY: toY - BAR_DROP,
-      children: children.map((child) => child.x + CARD_WIDTH / 2).sort((a, b) => a - b),
+      ...(xs.length > 1 ? { coupleY: fromY + BAR_DROP + family.coupleLane * LANE_GAP } : {}),
+      trunkX: trunkOf(family),
+      siblingY: toY - BAR_DROP - family.siblingLane * LANE_GAP,
+      children: family.drops,
       toY,
       people: [...parents, ...children].map((card) => card.path),
       ...(kind ? { kind } : {}),
@@ -540,50 +713,112 @@ function familyLines(graph: FamilyGraph, cards: Map<string, FamilyCard>): Family
   });
 }
 
+/** The graph with only the people `keep` names, and their ties to one another. */
+function only(graph: FamilyGraph, keep: ReadonlySet<string>): FamilyGraph {
+  const nodes: Record<string, FamilyNode> = {};
+  for (const [path, node] of Object.entries(graph.nodes)) {
+    if (!keep.has(path)) continue;
+    nodes[path] = {
+      ...node,
+      parents: node.parents.filter((parent) => keep.has(parent)),
+      children: node.children.filter((child) => keep.has(child)),
+      partners: node.partners.filter((partner) => keep.has(partner.path)),
+    };
+  }
+  return { root: graph.root, nodes };
+}
+
 /**
  * Lay out a family graph.
+ *
+ * Given `keep`, only those people are drawn, each on the row the whole graph puts them, so a
+ * generation left out leaves its neighbours where they were and the rows close up over it. The
+ * person the tree is about may be left out too.
  *
  * Coordinates start at 0 and the returned `width`/`height` are the drawing's
  * own, padding included — the caller sizes its canvas from them rather than
  * guessing.
  */
-export function layoutFamily(graph: FamilyGraph): FamilyLayout {
+export function layoutFamily(whole: FamilyGraph, keep?: ReadonlySet<string>): FamilyLayout {
   const empty: FamilyLayout = { cards: [], byPath: {}, families: [], unions: [], width: 0, height: 0 };
-  if (!graph.nodes[graph.root]) return empty;
+  if (!whole.nodes[whole.root]) return empty;
 
-  const generation = generations(graph);
+  const generation = generations(whole);
+  const graph = keep ? only(whole, keep) : whole;
   const { units, unitOf } = buildUnits(graph, generation);
-  const rootUnit = unitOf.get(graph.root);
-  if (!rootUnit) return empty;
+  if (units.length === 0) return empty;
+  // The person's own couple leads the order; left out, the one nearest their row does.
+  const rootUnit = unitOf.get(graph.root) ??
+    units.reduce((best, unit) => (Math.abs(unit.generation) < Math.abs(best.generation) ? unit : best));
 
   connect(units, unitOf, graph);
   const order = orderRows(rootUnit, units, graph);
-  placeRows(order, unitOf, graph);
-  if (faceParents(units, unitOf, graph)) placeRows(order, unitOf, graph);
+  const nudge = new Map<Unit, number>();
+  placeRows(order, unitOf, graph, nudge);
+  if (faceParents(units, unitOf, graph)) placeRows(order, unitOf, graph, nudge);
 
-  const rows = [...new Set(units.map((unit) => unit.generation))];
-  const topRow = Math.min(...rows);
-  const y = (row: number) => PADDING + (row - topRow) * ROW_HEIGHT;
+  // Lanes keep bars that overlap apart, but two that overlap only at their ends read as one tangle:
+  // the couples under them are nudged apart, round by round, and the placement that tangles least
+  // is kept.
+  const measure = () => tangles(familyShapes(graph, cardsOf(units)), unitOf);
+  let best = { tangle: measure().tangle, xs: units.map((unit) => unit.x) };
+  for (let round = 0; round < NUDGE_ROUNDS && best.tangle > 0; round++) {
+    let moved = false;
+    for (const [unit, by] of measure().nudge) {
+      const was = nudge.get(unit) ?? 0;
+      const next = Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, was + by));
+      if (next === was) continue;
+      nudge.set(unit, next);
+      moved = true;
+    }
+    if (!moved) break;
+    placeRows(order, unitOf, graph, nudge);
+    const { tangle } = measure();
+    if (tangle < best.tangle) best = { tangle, xs: units.map((unit) => unit.x) };
+  }
+  units.forEach((unit, i) => unit.x = best.xs[i]);
 
   // The placement has no origin of its own: everything moves so the leftmost
   // card starts at the padding.
   const originX = Math.min(...units.map((unit) => unit.x)) - PADDING;
 
-  const cards = new Map<string, FamilyCard>();
-  for (const unit of units) {
-    unit.x -= originX;
-    unit.members.forEach((path, index) => {
-      cards.set(path, { path, x: unit.x + index * (CARD_WIDTH + COUPLE_GAP), y: y(unit.generation), generation: unit.generation });
-    });
+  for (const unit of units) unit.x -= originX;
+  const cards = cardsOf(units);
+
+  // Each gap between two rows is as tall as the lanes its families' bars take: couple bars below
+  // the row above, sibling bars over the row below.
+  const families = familyShapes(graph, cards);
+  const rows = [...new Set(units.map((unit) => unit.generation))].sort((a, b) => a - b);
+  const extra = new Map<number, number>();
+  for (const row of rows) {
+    const below = families.filter((family) => family.parents[0].generation === row);
+    const couples = intoLanes(
+      below.flatMap((family) => {
+        const span = coupleSpan(family);
+        return span ? [{ item: family, span }] : [];
+      }),
+      (family, lane) => family.coupleLane = lane,
+    ).length;
+    const next = rows[rows.indexOf(row) + 1];
+    const siblings = siblingLanes(families.filter((family) => family.children[0].generation === next));
+    extra.set(row, (Math.max(couples, 1) - 1 + Math.max(siblings, 1) - 1) * LANE_GAP);
   }
+  const top = new Map<number, number>();
+  let at = PADDING;
+  for (const row of rows) {
+    top.set(row, at);
+    at += ROW_HEIGHT + (extra.get(row) ?? 0);
+  }
+  const y = (row: number) => top.get(row)!;
+  for (const card of cards.values()) card.y = y(card.generation);
 
   const width = Math.max(...units.map((unit) => unit.x + unit.width)) + PADDING;
-  const height = y(Math.max(...rows)) + CARD_HEIGHT + PADDING;
+  const height = y(rows[rows.length - 1]) + CARD_HEIGHT + PADDING;
 
   return {
     cards: [...cards.values()],
     byPath: Object.fromEntries(cards),
-    families: familyLines(graph, cards),
+    families: familyLines(families, y),
     unions: unionEdges(units, graph, y),
     width,
     height,

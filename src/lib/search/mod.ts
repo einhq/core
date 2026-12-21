@@ -37,6 +37,7 @@ import {
   classify,
   exclusiveUpperBound,
   FILE_KINDS,
+  isFileKind,
   isKind,
   isTimeless,
   type Kind,
@@ -608,6 +609,67 @@ async function subjectsAbove(cmd: Command, mediaIds: NodeId[], kinds: ReadonlySe
   return { held, unnamed };
 }
 
+/** The files `spec` matches, by id, with their capture time: counted out of the store without reading a node or resolving a path. */
+async function matchingFiles(cmd: Command, spec: Omit<FacetAggregate, 'kinds'>, kinds: readonly Kind[]): Promise<{ id: NodeId; takenAt?: string }[]> {
+  const rows = await cmd.sys.vfs.aggregate(cmd.access, { ...spec, group: [{ column: 'id' }, { ref: 'mimetype', missing: '' }, { ref: TAKEN_AT, missing: '' }] });
+  return rows.flatMap(({ key: [id, mimetype, takenAt] }) => {
+    const kind = classify(FILE_NODE_TYPE, mimetype || undefined);
+    return kind !== undefined && kinds.includes(kind) ? [{ id, ...(takenAt ? { takenAt } : {}) }] : [];
+  });
+}
+
+/**
+ * Which of `candidates`, entities a text search found, hold a file `spec` matches: a kind of
+ * subject by the media its module says it has, another node type by being the nearest of `types`
+ * above a match, as `--group-by` counts them. Only the kinds that were found are asked about.
+ * `truncated`: a subject has more media than its module listed, so one left out may hold a match.
+ */
+async function holdersAmong(
+  cmd: Command,
+  candidates: readonly Candidate[],
+  types: readonly string[],
+  spec: Omit<FacetAggregate, 'kinds'>,
+): Promise<{ paths: Set<string>; truncated: boolean }> {
+  const paths = new Set<string>();
+  // The provider's word for a type is enough when it is one asked for; another is read off the node.
+  const unsaid = candidates.filter((candidate) => !candidate.type || !types.includes(candidate.type));
+  const nodes = await cmd.sys.vfs.getNodesByIds(cmd.access, unsaid.flatMap((candidate) => !candidate.node && candidate.id ? [candidate.id] : []));
+  for (const candidate of unsaid) candidate.node ??= candidate.id ? nodes.get(candidate.id) : undefined;
+  const typeOf = new Map(await Promise.all(unsaid.map(async (candidate) => [candidate, (await loadNode(cmd, candidate))?.type] as const)));
+  const byType = new Map<string, string[]>();
+  for (const candidate of candidates) {
+    const type = typeOf.has(candidate) ? typeOf.get(candidate) : candidate.type;
+    if (type !== undefined && types.includes(type)) byType.set(type, [...byType.get(type) ?? [], candidate.path]);
+  }
+  if (byType.size === 0) return { paths, truncated: false };
+
+  const containerTypes = new Set<string>();
+  for (const type of types) if (!await isSubjectKind(cmd, type)) containerTypes.add(type);
+  const files = matchingFiles(cmd, spec, FILE_KINDS).then((found) => new Set(found.map((file) => file.id)));
+  let truncated = false;
+
+  const throughSubjects = [...byType].filter(([type]) => !containerTypes.has(type)).map(async ([type, found]) => {
+    const [ids, entries] = await Promise.all([files, resolveSubjects(cmd, type, found)]);
+    for (const [index, entry] of entries.entries()) {
+      const holds = entry.match
+        ? (await cmd.sys.vfs.aggregate(cmd.access, {
+          ...spec,
+          where: [...spec.where ?? [], { ref: entry.match.attr, op: 'eq', value: entry.match.value }],
+          group: [{ column: 'type' }],
+        })).length > 0
+        : entry.ids?.some((id) => ids.has(id)) === true;
+      if (holds) paths.add(found[index]);
+      else if (entry.truncated) truncated = true;
+    }
+  });
+  const throughContainers = async () => {
+    if (![...byType.keys()].some((type) => containerTypes.has(type))) return;
+    for (const held of (await groupsAbove(cmd, [...await files], containerTypes)).values()) for (const group of held) paths.add(group.path);
+  };
+  await Promise.all([files, ...throughSubjects, throughContainers()]);
+  return { paths, truncated };
+}
+
 /**
  * Which groups hold the media this query matched, with a count and a span: for a node type, the
  * nearest ancestor of that type; for a kind of subject a module answers for (`person`,
@@ -615,7 +677,8 @@ async function subjectsAbove(cmd: Command, mediaIds: NodeId[], kinds: ReadonlySe
  *
  * The question a person's timeline asks with `--group-by album`: not "every photo of them" but
  * "the occasions they were part of" — and, with `--group-by person`, who was there. Same pass as
- * `--facets`, grouping by container or subject instead of by month.
+ * `--facets`, grouping by container or subject instead of by month; `matching`, when given, is what
+ * the store answered for that pass, and the driver is not walked.
  *
  * A container is found by climbing the hierarchy from each file and from every link filing it,
  * batched a generation at a time — see `groupsAbove`. A file in two groups counts in both. A
@@ -629,6 +692,7 @@ async function writeGroups(
   passes: (candidate: Candidate) => Promise<boolean>,
   maxScan: number,
   types: ReadonlySet<string>,
+  matching?: { id: NodeId; takenAt?: string }[],
 ): Promise<void> {
   const subjectKinds = new Set<string>();
   const containerTypes = new Set<string>();
@@ -636,8 +700,8 @@ async function writeGroups(
 
   // Collected first, grouped second: the climb is batched, so it wants every
   // match in hand rather than one at a time.
-  const matched: { id: NodeId; takenAt?: string }[] = [];
-  const { truncated } = await scanAll(cmd, driver, passes, maxScan, (candidate) => {
+  const matched: { id: NodeId; takenAt?: string }[] = matching ?? [];
+  const { truncated } = matching ? { truncated: false } : await scanAll(cmd, driver, passes, maxScan, (candidate) => {
     if (candidate.id) matched.push({ id: candidate.id, takenAt: takenAtOf(candidate) });
   });
 
@@ -1293,11 +1357,17 @@ export const search = async (cmd: Command): CmdReturn => {
    * album answers through its members instead — the nearest album above them, which is what `--group-by album`
    * computes — so that is asked here, for each node type the kinds name; a text query still ranks
    * the entities themselves. Undefined outside that case.
+   *
+   * With words and only a date to meet, the words go first and what they found is asked about
+   * instead (`holdersAmong`): a year holds thousands of pictures and the words a few entities.
    */
   let holdingGroups: GroupTally[] | undefined;
   let holdingTruncated = false;
   const pictureFiltered = subjectGroups.length > 0 || fromRaw !== undefined || toRaw !== undefined || occasion !== undefined || region !== undefined || tags.length > 0;
-  if (isTimeless(kinds) && pictureFiltered && within === undefined && !groupBy && !flags.facets && !flags.layout) {
+  const throughPictures = isTimeless(kinds) && pictureFiltered && within === undefined && !groupBy && !flags.facets && !flags.layout;
+  const datedOnly = subjectGroups.length === 0 && tags.length === 0 && region === undefined;
+  const wordsFirst = throughPictures && datedOnly && (query !== '' || like !== undefined);
+  if (throughPictures && !wordsFirst) {
     const args = ['JSON_OUTPUT=1', 'search', '--group-by', shq(kindNodeTypes(kinds).join(',')), '--kind', FILE_KINDS.join(','), '--max-scan', String(GROUP_MEMBER_SCAN)];
     for (const raw of subjectArgs) args.push('--subject', shq(raw));
     for (const raw of subjectNameArgs) args.push('--subject-name', shq(raw));
@@ -1348,14 +1418,14 @@ export const search = async (cmd: Command): CmdReturn => {
     });
   }
   const ownPoints = new Map(ownHits.flatMap((hit) => hit.point ? [[hit.path, hit.point] as const] : []));
-  const holding = holdingGroups ? new Set([...holdingGroups.map((group) => group.path), ...ownHits.map((hit) => hit.path)]) : undefined;
+  let holding = holdingGroups ? new Set([...holdingGroups.map((group) => group.path), ...ownHits.map((hit) => hit.path)]) : undefined;
   /**
    * Whether a name carrying the date asked (`namesDate`) answers for the pictures: when the date is
    * the only picture filter, the album called "Christmas 1975" is that year's whether or not its
    * pictures carry a date. A subject, a label or a region asked as well is still for the pictures
    * it holds.
    */
-  const namesDateHolds = holdingGroups !== undefined && namedDate !== undefined && subjectGroups.length === 0 && tags.length === 0 && region === undefined;
+  const namesDateHolds = throughPictures && namedDate !== undefined && datedOnly;
   // What the pictures are asked; the groups answer the rest through `holding`.
   const pictureGroups = holding ? [] : subjectGroups;
   /** Subjects that are sets of ids: materialized, intersected, and able to drive. */
@@ -1642,6 +1712,15 @@ export const search = async (cmd: Command): CmdReturn => {
       // A provider had more than it answered; the refill loop below can only ever report the
       // limit *it* hit, and this one is not that.
       textCapped = text.capped;
+      if (wordsFirst) {
+        const held = await holdersAmong(cmd, text.items ?? [], kindNodeTypes(kinds), {
+          types: [FILE_NODE_TYPE],
+          where: [NOT_DERIVED, ...timeWhere, ...attrConditions],
+          notWithin: unlisted,
+        });
+        holding = held.paths;
+        holdingTruncated = held.truncated;
+      }
     } finally {
       if (withinPath) await cmd.sys.vfs.unlink(cmd.access, withinPath, TEMP_PATH).catch(() => {});
     }
@@ -1921,7 +2000,10 @@ export const search = async (cmd: Command): CmdReturn => {
   }
 
   if (groupBy) {
-    await writeGroups(cmd, driver, passes, maxScan, groupBy);
+    // The store answers for the whole set when it can express every filter, as it does the facets.
+    const fileKinds = kinds.length > 0 && kinds.every(isFileKind);
+    const stored = timelineQuery && fileKinds && cursor === undefined && at === undefined && above === undefined;
+    await writeGroups(cmd, driver, passes, maxScan, groupBy, stored ? await matchingFiles(cmd, timelineQuery!, kinds) : undefined);
     return 0;
   }
 

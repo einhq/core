@@ -2,6 +2,7 @@ import { ActionIcon, Box, Group, Loader, Menu, Stack, Text, UnstyledButton } fro
 import { IconChevronDown, IconChevronUp, IconDots, IconHeartPlus, IconUser, IconUserMinus, IconUserPlus } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import type { MouseEvent } from 'react';
 import { CARD_HEIGHT, CARD_WIDTH, type FamilyNode } from '../../lib/family-layout.ts';
 import { openRoute } from '../../signals/module-ui.ts';
 import { CoverAvatar } from '../Cover/CoverAvatar.tsx';
@@ -54,6 +55,8 @@ export type FamilyTreeCardProps = {
   onRemoveRelation: () => void;
   /** Drawn inside the card instead of the portrait, the name and the relations menu. */
   content?: ReactNode;
+  /** Given, a plain click on the name calls it instead of following the link; a new tab still follows it. */
+  onOpen?: () => void;
 };
 
 /**
@@ -68,7 +71,7 @@ export type FamilyTreeCardProps = {
  * buttons are also the answer to "is this branch finished".
  */
 export function FamilyTreeCard(
-  { node, x, y, isRoot, moreParents, moreChildren, expanding, editable, onExpand, collapsible = [], onCollapse, onAddRelation, onRemoveRelation, content }:
+  { node, x, y, isRoot, moreParents, moreChildren, expanding, editable, onExpand, collapsible = [], onCollapse, onAddRelation, onRemoveRelation, content, onOpen }:
     FamilyTreeCardProps,
 ) {
   const span = lifeSpan(node);
@@ -140,6 +143,11 @@ export function FamilyTreeCard(
             <Text
               component={Link}
               to={openRoute('person', node.path) ?? '#'}
+              onClick={onOpen && ((event: MouseEvent) => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                onOpen();
+              })}
               fz={13}
               lh={1.25}
               fw={isRoot ? 700 : 500}

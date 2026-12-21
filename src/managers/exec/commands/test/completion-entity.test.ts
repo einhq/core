@@ -146,6 +146,38 @@ Deno.test({
       assertEquals(out.results[0].ownership, { mode: 0o750, uid: 7, gid: 8, acl: [{ uid: 9, mode: 0o7 }] });
     });
 
+    await t.step('a rename, a new name, a move and a removal show at once', async () => {
+      const found = async (query: string) => names(await client.execJson<Result>(`completion-entity ${query} --kind location`));
+      await vfs.create(ADMIN_ACCESS, 'location', '/archive/locations', 'klippan', { attrs: { name: 'Klippan' } });
+      assertEquals(await found('klippan'), ['Klippan']);
+      await vfs.update(ADMIN_ACCESS, '/archive/locations/klippan', { attrs: { name: 'Udden' } });
+      assertEquals(await found('udden'), ['Udden']);
+      await cmd.shouldSucceed('mv /archive/locations/klippan /archive/locations/holmen');
+      assertEquals((await client.execJson<Result>('completion-entity udden --kind location')).results.map((hit) => hit.path), ['/archive/locations/holmen']);
+      await cmd.shouldSucceed('mkdir -p /elsewhere && mv /archive/locations/holmen /elsewhere/holmen');
+      assertEquals(await found('udden'), []);
+      await cmd.shouldSucceed('mv /elsewhere/holmen /archive/locations/holmen');
+      assertEquals(await found('udden'), ['Udden']);
+      await cmd.shouldSucceed('rm -r /archive/locations/holmen');
+      assertEquals(await found('udden'), []);
+    });
+
+    await t.step('a reader is offered only what they may read, whoever asked first', async () => {
+      await vfs.create(ADMIN_ACCESS, 'album', '/archive/albums', 'hemlig', { attrs: { name: 'Hemlig fest' }, props: { mode: 0o700 } });
+      assertEquals(names(await client.execJson<Result>('completion-entity hemlig --kind album')), ['Hemlig fest']);
+      await cmd.shouldSucceed('user-create reader && user-passwd reader --new-password hunter2');
+      const reader = await testCtx.server.createShellClient({ username: 'reader', password: 'hunter2' });
+      try {
+        assertEquals(names(await reader.execJson<Result>('completion-entity hemlig --kind album')), []);
+        assertEquals(names(await reader.execJson<Result>('completion-entity grebbestad --kind location')), ['Grebbestad']);
+        await cmd.shouldSucceed('chmod 700 /archive/locations');
+        assertEquals(names(await reader.execJson<Result>('completion-entity grebbestad --kind location')), []);
+      } finally {
+        reader.close();
+        await cmd.shouldSucceed('chmod 755 /archive/locations');
+      }
+    });
+
     await t.step('an empty query asks for nothing rather than everything', async () => {
       assertEquals((await client.execJson<Result>('completion-entity')).results, []);
     });

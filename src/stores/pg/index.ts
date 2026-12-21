@@ -1787,36 +1787,33 @@ export class PgStore implements NodeStore {
       where.push(`n.type = ANY($${values.length})`);
     }
 
-    if (!opts?.page) return this.childEntriesQuery(where, values, 'h.position, h.name');
+    let attrs: string | undefined;
+    if (opts?.attrs !== undefined) {
+      values.push(opts.attrs);
+      attrs = `$${values.length}::text[]`;
+    }
+
+    if (!opts?.page) return this.childEntriesQuery(where, values, 'h.position, h.name', attrs);
 
     if (opts.page.after !== undefined) {
       values.push(opts.page.after);
       where.push(`h.name > $${values.length}`);
     }
     values.push(opts.page.limit);
-    return this.childEntriesQuery(where, values, `h.name LIMIT $${values.length}`);
+    return this.childEntriesQuery(where, values, `h.name LIMIT $${values.length}`, attrs);
   }
 
-  /** Child entries — the node, its name and position under the parent, its own child count — for the edges `where` picks out of `h`. */
-  private childEntriesQuery(where: string[], values: unknown[], orderBy: string): SqlQuery {
-    return {
-      text: `
-        SELECT
-          n.*,
-          a.attributes,
-          h.parent_id AS link_parent,
-          h.name AS link_name,
-          h.position AS link_position,
-          COALESCE(l.link_count, 0) AS link_count,
-          COALESCE(c.child_count, 0) AS child_count,
-          extract(epoch FROM birth_time) * 1000 AS birth_time,
-          extract(epoch FROM change_time) * 1000 AS change_time,
-          extract(epoch FROM mod_time) * 1000 AS mod_time
-        FROM ${this.hierarchyTable} h
-        JOIN ${this.nodesTable} n
-          ON n.id = h.child_id
-        LEFT JOIN ${this.attrsTable} a
-          ON a.node_id = n.id
+  /**
+   * Child entries — the node, its name and position under the parent, its own child count — for the
+   * edges `where` picks out of `h`. With `attrs`, an SQL array of attr names, only those attrs and
+   * neither count (`ChildLinkFilter.attrs`).
+   */
+  private childEntriesQuery(where: string[], values: unknown[], orderBy: string, attrs?: string): SqlQuery {
+    const attributes = attrs === undefined
+      ? 'a.attributes'
+      : `(SELECT jsonb_object_agg(k, a.attributes->k) FROM unnest(${attrs}) AS k WHERE a.attributes->k IS NOT NULL) AS attributes`;
+    const counts = attrs === undefined
+      ? `
         LEFT JOIN LATERAL (
           SELECT COUNT(*) AS link_count
           FROM ${this.hierarchyTable} h2
@@ -1826,7 +1823,25 @@ export class PgStore implements NodeStore {
           SELECT COUNT(*) AS child_count
           FROM ${this.hierarchyTable} h3
           WHERE h3.parent_id = n.id
-        ) c ON true
+        ) c ON true`
+      : '';
+    return {
+      text: `
+        SELECT
+          n.*,
+          ${attributes},
+          h.parent_id AS link_parent,
+          h.name AS link_name,
+          h.position AS link_position,
+          ${attrs === undefined ? 'COALESCE(l.link_count, 0) AS link_count, COALESCE(c.child_count, 0) AS child_count,' : ''}
+          extract(epoch FROM birth_time) * 1000 AS birth_time,
+          extract(epoch FROM change_time) * 1000 AS change_time,
+          extract(epoch FROM mod_time) * 1000 AS mod_time
+        FROM ${this.hierarchyTable} h
+        JOIN ${this.nodesTable} n
+          ON n.id = h.child_id
+        LEFT JOIN ${this.attrsTable} a
+          ON a.node_id = n.id${counts}
         WHERE ${where.join(' AND ')}
         ORDER BY ${orderBy};
       `,

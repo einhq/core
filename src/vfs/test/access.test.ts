@@ -301,6 +301,14 @@ Deno.test('VFS access enforcement', async (t) => {
       assertEquals(many.status === 'fulfilled' ? names(many.value) : many.reason, ['a', 'd', 'e']);
     });
 
+    await t.step('a listing of named attrs reads those alone, without counts', async () => {
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'named', { props: { mode: 0o755 } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/named', 'one', { attrs: { name: 'One', body: 'long' }, props: { mode: 0o755 } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/named', 'private', { attrs: { name: 'Private' }, props: { mode: 0o700 } });
+      const listed = await vfs.children(OTHER, '/named', { attrs: ['name', 'title'] });
+      assertEquals(listed.map((c) => [c.name, c.node.attrs, c.childCount, c.node.props.count]), [['one', { name: 'One' }, 0, 0]]);
+    });
+
     await t.step('a count covers the children the caller may read, unless asked for all', async () => {
       // /area/albums holds five albums, two of them private (the step above); album a holds one
       // photo kept private.

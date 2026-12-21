@@ -222,6 +222,13 @@ export class InMemoryStore implements NodeStore {
       const node = this.nodes.get(link.id);
       if (!node) continue; // skip dangling edges
 
+      if (opts?.attrs) {
+        const attrs = Object.fromEntries(opts.attrs.filter((attr) => node.attrs[attr] !== undefined).map((attr) => [attr, node.attrs[attr]]));
+        const bare = structuredClone({ ...node, props: { ...node.props, count: 0 }, attrs });
+        entries.push({ node: bare as Node<T>, name: link.name, position: link.position, childCount: 0 });
+        continue;
+      }
+
       entries.push({
         node: structuredClone(node) as Node<T>,
         name: link.name,
