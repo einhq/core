@@ -6,9 +6,10 @@ import { handleDav } from './dav/handler.ts';
 import { isDavPath } from './dav/paths.ts';
 import { DavSignIns } from './dav/sign-in.ts';
 import { DownloadLog } from './download-log.ts';
+import { startFront } from './front/front.ts';
 import { handleAppPair, handleAppSession, handleAppSignIn, handleAppUnpair } from './handlers/app.ts';
 import { handleDevWrite } from './handlers/dev-write.ts';
-import { handleFileSocket, isWebSocketUpgrade } from './handlers/file-socket.ts';
+import { connectFrontSocket, handleFileSocket, isWebSocketUpgrade } from './handlers/file-socket.ts';
 import { handleGetArchive } from './handlers/get-archive.ts';
 import { handleGetDefault } from './handlers/get-default.ts';
 import { handleGetFile, ticketPreflight } from './handlers/get-file.ts';
@@ -68,25 +69,30 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
   // Before `Deno.serve` adds its own listener, so each socket's close frame is this one.
   config.signal.addEventListener('abort', () => sockets.closeAll(1001, 'server stopping'), { once: true });
 
-  const route = async (req: Request, info: Deno.ServeHandlerInfo): Promise<Response> => {
+  /**
+   * The answer to a request a page of another origin may not make: the shell and a socket act as the
+   * session, and a write changes what it may reach, so none is open to such a page, which the browser
+   * hands the cookie to. A socket on a node that carries a ticket acts as that and ignores the cookie.
+   */
+  const refuseCrossOrigin = (req: Request, url: URL, socket: boolean, remoteAddr: Deno.Addr): Response | undefined => {
+    const bearer = url.pathname.startsWith('/file/') && url.searchParams.has('ticket');
+    const actsAsSession = url.pathname.startsWith('/__shell') || (socket && !bearer) || !READ_METHODS.has(req.method);
+    if (!actsAsSession || !carriesSessionCookie(config, req.headers) || !isCrossOrigin(req.headers)) return undefined;
+    logger.warn('refused a request from a page of another origin', {
+      method: req.method,
+      path: url.pathname,
+      origin: req.headers.get('origin'),
+      from: clientAddress(req.headers, remoteAddr),
+    });
+    return new Response('a page of another origin may not use this session', { status: 403 });
+  };
+
+  const route = async (req: Request, info: { remoteAddr: Deno.Addr }): Promise<Response> => {
     try {
       const url = new URL(req.url);
-
-      // The shell and a socket act as the session, and a write changes what it may reach: none is
-      // open to a page of another origin that the browser hands the cookie to. A socket on a node
-      // that carries a ticket acts as that and ignores the cookie.
       const socket = isWebSocketUpgrade(req);
-      const bearer = url.pathname.startsWith('/file/') && url.searchParams.has('ticket');
-      const actsAsSession = url.pathname.startsWith('/__shell') || (socket && !bearer) || !READ_METHODS.has(req.method);
-      if (actsAsSession && carriesSessionCookie(config, req.headers) && isCrossOrigin(req.headers)) {
-        logger.warn('refused a request from a page of another origin', {
-          method: req.method,
-          path: url.pathname,
-          origin: req.headers.get('origin'),
-          from: clientAddress(req.headers, info.remoteAddr),
-        });
-        return new Response('a page of another origin may not use this session', { status: 403 });
-      }
+      const refused = refuseCrossOrigin(req, url, socket, info.remoteAddr);
+      if (refused) return refused;
 
       if (url.pathname.startsWith('/__shell')) {
         return await handleGetShell({ ...config, interactiveTerminals, sockets }, req, url, info.remoteAddr);
@@ -153,21 +159,37 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
       return new Response('Internal Server Error', { status: 500 });
     }
   };
-  const handler = async (req: Request, info: Deno.ServeHandlerInfo): Promise<Response> => withSecurityHeaders(await route(req, info));
-
-  const server = await Deno.serve({
+  const front = startFront({
+    hostname: '0.0.0.0',
     port: config.port,
     signal: config.signal,
-    hostname: '0.0.0.0',
-    onListen(info) {
-      logger.info(`Server started`, { info });
-      config.onListen?.(info);
+    connect: async (req, remoteAddr, port, socket) => {
+      const url = new URL(req.url);
+      return refuseCrossOrigin(req, url, true, remoteAddr) ??
+        await connectFrontSocket({ ...config, sockets }, req, url, clientAddress(req.headers, remoteAddr), port, socket);
     },
-  }, handler);
+  });
+  const server = Deno.serve({
+    // Reached through the front alone, which tells whose requests each connection carries.
+    port: 0,
+    hostname: '127.0.0.1',
+    signal: config.signal,
+    onListen: () => {},
+  }, async (req, { remoteAddr }) => {
+    const client = await front.clientOf(remoteAddr);
+    return client ? withSecurityHeaders(await route(req, { remoteAddr: client })) : new Response('Forbidden', { status: 403 });
+  });
 
   try {
-    await server.finished;
+    const info = await front.listen(server.addr.port);
+    logger.info('Server started', { info });
+    config.onListen?.(info);
+    await Promise.race([server.finished, front.failed]);
   } finally {
+    // A front that failed: the sockets close as they do when the server is stopped. Its connections
+    // end with the front, and a server shuts down once its connections have ended.
+    if (!config.signal.aborted) sockets.closeAll(1001, 'server stopping');
+    await Promise.all([config.signal.aborted ? undefined : server.shutdown().catch(() => undefined), front.ended()]);
     await interactiveTerminals.dispose();
   }
 }

@@ -19,5 +19,10 @@ is kept once it ends.
 - Closing either end ends the connection for both; the other end still reads what it holds. Closing
   the listener, or removing the node, ends every connection, accepted or waiting.
 
+- A client in another thread, such as a page's WebSocket the HTTP front holds, connects with a
+  `port` (`MessagePort`) its messages come and go over. The listener reads and writes such a
+  connection like any other, or accepts with `handOn` and passes the port to a worker of its own:
+  the messages then never take a turn of this thread, while the connection still says when it ends.
+
 `stat` gives a size of 0, whether anyone listens, and how many connections there are
 (`isSocketListener`, `isSocketConnection`).

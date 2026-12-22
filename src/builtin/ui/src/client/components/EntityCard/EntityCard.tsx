@@ -1,5 +1,6 @@
 import { Badge, Box, Card, Center, Group, Image, Skeleton, Stack, Text } from '@mantine/core';
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useCardFit } from '../CardGrid/cardFit.ts';
 import { ENTITY_KIND_STYLES, type EntityKind, kindFill, kindGlyph } from '../../lib/entity-kind.ts';
 import { HatIdenticon } from '../Identity/HatIdenticon.tsx';
@@ -61,6 +62,15 @@ function KindFlag({ kind }: { kind: EntityKind }) {
 
 export type EntityCardProps = {
   title: string;
+  /**
+   * The route the card opens. Its title is a link whose hit area stretches over the whole card,
+   * so a click opens it in place and the browser's own ways open it in a new tab: a middle click,
+   * Ctrl+click, or Open link in new tab from a right click.
+   */
+  href?: string;
+  /** Router state handed along with `href`, as `navigate(to, { state })` would. */
+  linkState?: unknown;
+  /** For a card that does something other than open a route; one that opens a route takes `href`. */
   onClick?: () => void;
   /** Cover image; falls back to `icon` on a raised surface when absent. */
   coverUrl?: string;
@@ -97,7 +107,7 @@ export type EntityCardProps = {
   badges?: ReactNode;
   /** `title` attribute, for the full path behind a name that is not unique. */
   hoverText?: string;
-  /** Buttons along the card's foot. Their clicks stay theirs and do not open the card. */
+  /** Buttons along the card's foot, over the card's link: their clicks stay theirs and do not open the card. */
   actions?: ReactNode;
   /**
    * Goes on the card itself, not on a wrapper: the callers attach a viewport
@@ -111,6 +121,8 @@ export { formatRange };
 
 export function EntityCard({
   title,
+  href,
+  linkState,
   onClick,
   coverUrl,
   coverFallbackUrl,
@@ -226,7 +238,9 @@ export function EntityCard({
         style={{ flex: 1 }}
       >
         {/* Two lines: at five columns a card is ~210px wide and one line cuts most titles mid-word. */}
-        <Text fw={500} lineClamp={2}>{title}</Text>
+        {href
+          ? <Text component={Link} to={href} state={linkState} className='mrx-entity-card-link' fw={500} lineClamp={2}>{title}</Text>
+          : <Text fw={500} lineClamp={2}>{title}</Text>}
         {range && <Text size='xs' c='dimmed'>{range}</Text>}
         {description && <Text size='xs' c='dimmed' lineClamp={2}>{description}</Text>}
 
@@ -239,7 +253,7 @@ export function EntityCard({
         )}
 
         {actions && (
-          <Group gap={6} mt={badges || shownLabels.length > 0 ? 4 : 'auto'} pt={2} onClick={(event) => event.stopPropagation()}>
+          <Group className='mrx-entity-card-actions' gap={6} mt={badges || shownLabels.length > 0 ? 4 : 'auto'} pt={2} onClick={(event) => event.stopPropagation()}>
             {actions}
           </Group>
         )}

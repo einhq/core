@@ -384,7 +384,8 @@ export interface ModuleVFS {
    *
    * @param access - Access context (uid, gid, etc.)
    * @param ref - Node reference (ID, path, or entry)
-   * @param opts - Open options (mode, truncate, etc.)
+   * @param opts - Open options (mode, truncate, etc.); `port`, for a connection to a socket node
+   *   whose client is in another thread, is what its messages come and go over
    * @returns the registry's handle
    */
   open(
@@ -392,6 +393,7 @@ export interface ModuleVFS {
     ref: NodeReference,
     opts?: NodeResolveOptions & {
       mode?: ResourceMode;
+      port?: MessagePort;
     },
   ): Promise<ResourceHandleIf>;
 

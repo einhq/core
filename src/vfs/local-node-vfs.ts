@@ -5175,6 +5175,7 @@ export class LocalNodeVFS implements NodeVFS {
     opts?: NodeResolveOptions & {
       mode?: ResourceMode;
       tx?: Transaction;
+      port?: MessagePort;
     },
   ): Promise<ResourceHandleIf> {
     const mode = opts?.mode || 'r';
@@ -5267,7 +5268,7 @@ export class LocalNodeVFS implements NodeVFS {
           gid: access.gid,
           ...(access.viaLink ? { link: access.viaLink } : {}),
         };
-        return await reg.open(id, { ...this.tierOpts(node), peer } as any, 'r+');
+        return await reg.open(id, { ...this.tierOpts(node), peer, ...(opts?.port ? { port: opts.port } : {}) } as any, 'r+');
       }
 
       // A device's log or track keeps its history: writing one appends to it, `>` as `>>`.

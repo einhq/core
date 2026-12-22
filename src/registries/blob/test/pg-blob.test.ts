@@ -49,3 +49,38 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name: 'PgBlobRegistry: writers of one object at the same moment all succeed, and appends lose nothing',
+  ignore: !PG_URL,
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const ctx = pgTestContext();
+    const registry = new PgBlobRegistry({ prefix: ctx.prefix, pool: ctx.pool });
+    const write = async (id: string, mode: 'w' | 'a', text: string) => {
+      const handle = await registry.open(id, {}, mode);
+      await handle.write(new TextEncoder().encode(text));
+      await handle.close();
+    };
+    const read = async (id: string) => {
+      const handle = await registry.open(id, {}, 'r');
+      const text = await new Response(handle.readable).text();
+      await handle.close();
+      return text;
+    };
+    try {
+      await registry.init();
+      const texts = Array.from({ length: 8 }, (_, index) => `line ${index}\n`);
+      for (let round = 0; round < 5; round++) {
+        // The object is not there yet in the first round, so making it is raced for too.
+        await Promise.all(texts.map((text) => write('replaced', 'w', text)));
+        assertEquals(texts.includes(await read('replaced')), true);
+        await Promise.all(texts.map((text) => write(`log-${round}`, 'a', text)));
+        assertEquals((await read(`log-${round}`)).split(/(?<=\n)/).sort(), texts);
+      }
+    } finally {
+      await ctx.teardown();
+    }
+  },
+});

@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import type { Pool } from 'pg';
+import type { IdLockManager } from '../../lib/async/mod.ts';
 import { AbstractResourceHandle, modeFlags, type RegistryIf, type ResourceMode, type ResourceOptions, ResourceSeekMode } from '../types.ts';
 import type { BlobStat, BlobStatX } from './types.ts';
 
@@ -16,7 +17,10 @@ const STREAM_CHUNK_SIZE = 64 * 1024;
  * operation is one statement in its own implicit transaction (`lo_get`,
  * `lo_put`, or an `lo_open` that the statement's end closes), so an open
  * handle holds no connection between calls and each write is committed when
- * it returns. Operations on one handle run one at a time, in call order.
+ * it returns. Operations on one handle run one at a time, in call order, and
+ * those that change the object wait for the ones of its other handles too:
+ * PostgreSQL refuses, rather than queues, a change to a large object's page
+ * that another transaction is changing.
  */
 export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobStat, BlobStatX> {
   private oid = 0;
@@ -31,6 +35,7 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
     registry: RegistryIf<ResourceOptions, BlobStat, BlobStatX>,
     private pool: Pool,
     private lobTable: string,
+    private locks: IdLockManager,
   ) {
     super(id, options, mode, registry);
     this.append = modeFlags(mode).append;
@@ -48,7 +53,7 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
     this.oid = row.rows[0].loid;
 
     if (modeFlags(this.mode).truncate) {
-      await this.pool.query('SELECT lo_truncate64(lo_open($1, $2), 0)', [this.oid, INV_WRITE]);
+      await this.change(() => this.pool.query('SELECT lo_truncate64(lo_open($1, $2), 0)', [this.oid, INV_WRITE]));
     } else if (this.append) {
       this.offset = await this.end();
     }
@@ -59,6 +64,11 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
     const next = this.queue.then(op);
     this.queue = next.catch(() => {});
     return next;
+  }
+
+  /** Runs `op`, which changes the object, when no other handle is changing it. */
+  private change<T>(op: () => Promise<T>): Promise<T> {
+    return this.locks.withLocks([this.id], op);
   }
 
   private async end(): Promise<number> {
@@ -124,7 +134,7 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
   write(data: Uint8Array): Promise<number> {
     this.assertNotClosed();
     this.assertCanWrite();
-    return this.serial(() => this.writeAt(data));
+    return this.serial(() => this.change(() => this.writeAt(data)));
   }
 
   /** Waits for queued operations; each write is already committed. */
@@ -157,7 +167,7 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
 
     return new WritableStream({
       write: async (chunk) => {
-        await this.serial(() => this.writeAt(chunk));
+        await this.serial(() => this.change(() => this.writeAt(chunk)));
       },
     });
   }

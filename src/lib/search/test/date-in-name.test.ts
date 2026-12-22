@@ -107,6 +107,20 @@ Deno.test({
       assertEquals(paths(await search('christmas --kind directory --from 1990')), []);
     });
 
+    await t.step('the counts are of the albums the page lists, by their pictures or by their name', async () => {
+      await vfs.update(ADMIN_ACCESS, '/albums/christmas-1976', { attrs: { labels: ['snow'] } });
+      type Facets = { total: number; labels: { label: string; count: number }[]; truncated: boolean };
+      const counted = async (args: string) => {
+        const { total, labels, truncated } = await client.execJson<Facets>(`PATH=${bin}:$PATH search ${args} --kind directory --facets`);
+        return { total, labels, truncated };
+      };
+      const snow = [{ label: 'snow', count: 1 }];
+      assertEquals(await counted('christmas --from 1988 --to 1988'), { total: 1, labels: snow, truncated: false });
+      assertEquals(await counted("'christmas 1975'"), { total: 1, labels: [], truncated: false });
+      assertEquals(await counted('christmas --from 1990'), { total: 0, labels: [], truncated: false });
+      assertEquals(await counted('christmas'), { total: 2, labels: snow, truncated: false });
+    });
+
     await t.step('with a region asked too, the album has to hold pictures in it', async () => {
       assertEquals(paths(await search("'christmas 1975' --kind directory --bbox=60,50,20,10")), []);
     });

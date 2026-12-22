@@ -183,6 +183,8 @@ type DispatchTicket = {
 
 export class PipelineEngine {
   private definitions = new Map<string, PipelineDef>();
+  /** Held by one reload of the definitions at a time; see `loadDefinitions`. */
+  private reloadLock = new Mutex();
   private running = false;
   /** One queue handle per consume loop; a handle allows one unacked entry. */
   private handles: ResourceHandleIf[] = [];
@@ -623,8 +625,15 @@ export class PipelineEngine {
    * whose files vanished are dropped. This keeps the boot-time replay burst (one
    * event per definition, each re-reading all) quiet instead of logging every
    * definition on every event.
+   *
+   * One at a time: replacing a definition takes it away and links it again, and a reload that
+   * listed the folder in between must not finish after the one that saw it back, and drop it.
    */
   async loadDefinitions(): Promise<void> {
+    await this.reloadLock.withLock(() => this.readDefinitions());
+  }
+
+  private async readDefinitions(): Promise<void> {
     const defsPath = join(this.pipelinesPath, 'definitions');
 
     let entries;
@@ -729,7 +738,7 @@ export class PipelineEngine {
       return;
     }
 
-    // loadDefinitions runs before start() creates the queue; it is ensured with
+    // The definitions are read before start() creates the queue; it is ensured with
     // these same keys moments later, so there is nothing to rebind yet.
     if (!await this.vfs.exists(ADMIN_ACCESS, this.queuePath)) {
       return;

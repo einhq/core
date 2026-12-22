@@ -1,7 +1,6 @@
 import { Badge } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { useInViewport } from '@mantine/hooks';
-import { useNavigate } from 'react-router-dom';
 import type { SearchResult } from '../../hooks/useSearch.ts';
 import { useAlbumCover } from '../../hooks/useAlbums.ts';
 import { useCover } from '../../hooks/useCover.ts';
@@ -37,7 +36,6 @@ type SearchResultCardProps = {
  * nothing else, a document has no picture at all.
  */
 export function SearchResultCard({ result, actions }: SearchResultCardProps) {
-  const navigate = useNavigate();
   const route = searchResultRoute(result);
   const isAlbum = result.kind === 'album';
   // The folder, not the auto-album sparkle: an album hit routes to /albums whether
@@ -69,7 +67,7 @@ export function SearchResultCard({ result, actions }: SearchResultCardProps) {
       title={result.name}
       // The name is not unique — two albums can share one — so the path stays reachable.
       hoverText={result.path}
-      onClick={route ? () => navigate(route) : undefined}
+      href={route ?? undefined}
       coverUrl={cover.coverUrl}
       coverFallbackUrl={cover.coverFallbackUrl}
       kind={kind}

@@ -125,6 +125,8 @@ type ShellJob = {
   errFd: string;
   outId: string;
   errId: string;
+  /** What it reads as its stdin, the pipe of whoever started it (`keepForJobs`) */
+  stdin?: ShellFdEntry;
   forwarder: AbortController;
   /** Whose job it is: who may read its log and see it in `detach --list` */
   access: Access;
@@ -418,6 +420,8 @@ export class Shell implements TtyIf {
   // sweep that was detached to survive the session dies with it anyway. `reapJob`
   // does that teardown instead, when the job itself is over.
   private detachedFds: Set<string> = new Set();
+  /** Pipes whose owner is done with them, by fd, kept for the jobs that still read them (`keepForJobs`). */
+  private keptForJobs: Map<ShellFdEntry, string> = new Map();
   private fdReadBuffers: Map<string, string> = new Map();
   protected decoder = new TextDecoder();
   protected encoder = new TextEncoder();
@@ -935,7 +939,10 @@ export class Shell implements TtyIf {
     // those belong to the job now, and `reapJob` ends them when it finishes.
     // An fd whose entry changed during the grace was closed by its owner and
     // reopened by someone else since; it is theirs, not ours.
-    const owned = snapshot.filter(([fd, entry]) => this.fdMap.get(fd) === entry);
+    // The stdin of a detached job stays for the job. The shell's own is put at its
+    // end of file, as nobody is left to write to it; a redirected one ends by itself.
+    const owned = snapshot.filter(([fd, entry]) => this.fdMap.get(fd) === entry && !this.keepForJobs(fd, entry, (job) => job.detached));
+    if (this.keptForJobs.has(this.fdMap.get('0')!)) await this.writeEOFTo('0');
     await Promise.all(owned.map(([, entry]) => entry.handle.close().catch(() => {})));
     for (const [fd] of owned) {
       this.fdReadBuffers.delete(fd);
@@ -2414,6 +2421,7 @@ export class Shell implements TtyIf {
       errFd,
       outId,
       errId,
+      stdin: this.fdMap.get(ctx.getStdin()) ?? undefined,
       forwarder,
       access: this.accessIn(ctx),
       detached: false,
@@ -2502,6 +2510,7 @@ export class Shell implements TtyIf {
     this.forwards.delete(job.outId);
     this.forwards.delete(job.errId);
     this.hostJobs.delete(job.pid);
+    await this.releaseStdin(job);
     if (this.closed && !this.hasLiveDetachedJob()) {
       liveShells.delete(this);
     }
@@ -2581,6 +2590,29 @@ export class Shell implements TtyIf {
       this.fdReadBuffers.delete(fd);
     }
     this.detachedFds.delete(fd);
+  }
+
+  /**
+   * Whether a job among `readers` still reads the pipe as its stdin, as a process keeps its own
+   * descriptor when its parent closes theirs. Its fd and buffer then stay until the last job that
+   * reads it has ended (`releaseStdin`), and its owner is not to remove them.
+   */
+  private keepForJobs(fd: string, entry: ShellFdEntry, readers: (job: ShellJob) => boolean = () => true): boolean {
+    const kept = [...this.hostJobs.values()].some((job) => job.stdin === entry && readers(job));
+    if (kept) this.keptForJobs.set(entry, fd);
+    return kept;
+  }
+
+  /** A job has ended: remove the pipe it read as its stdin, if it was kept for this job alone. */
+  private async releaseStdin({ stdin }: ShellJob): Promise<void> {
+    const fd = stdin && this.keptForJobs.get(stdin);
+    if (!fd || this.keepForJobs(fd, stdin)) return;
+    this.keptForJobs.delete(stdin);
+    // Closing the shell has removed it already, and its fd may be another pipe's by now.
+    if (this.fdMap.get(fd) !== stdin) return;
+    await stdin.handle.close().catch(() => {});
+    await this.pipeRemove(fd);
+    this.fdReadBuffers.delete(fd);
   }
 
   /** Close an fd's buffer for writing, so its readers drain and see EOF. */
@@ -2994,9 +3026,10 @@ export class Shell implements TtyIf {
     }
   }
 
-  /** Delete a pipe and its buffer. */
+  /** Delete a pipe and its buffer, once no job reads it as its stdin. */
   async pipeRemove(fd: string): Promise<void> {
     const entry = this.fdMap.get(fd);
+    if (entry && this.keepForJobs(fd, entry)) return;
     if (entry) {
       await this.config.bufferManager.delete(entry.id);
     }

@@ -3954,6 +3954,40 @@ html.mrx-railed:not(.mrx-floating) .mrx-to-top {
   overflow-wrap: anywhere;
 }
 
+/* An entity card that opens a route (`EntityCard`'s `href`): its title is the link, and the link's
+   hit area stretches over the whole card, so a right click anywhere on it offers Open link in new
+   tab. The card is a stacking context of its own, so the stretch stays under what is drawn over the
+   card from outside (a game's favourite heart), and the foot's buttons sit over it. */
+.mrx-entity-card:has(.mrx-entity-card-link) {
+  isolation: isolate;
+}
+
+.mrx-entity-card-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.mrx-entity-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.mrx-entity-card-link:focus-visible {
+  outline: none;
+}
+
+.mrx-entity-card:has(.mrx-entity-card-link:focus-visible) {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+.mrx-entity-card-actions {
+  position: relative;
+  z-index: 2;
+}
+
 /* The install panel's cards (`AddModule`): as many columns as fit, each card as tall as its row with
  * its button at its foot. */
 .mrx-module-cards {

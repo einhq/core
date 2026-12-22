@@ -1364,7 +1364,7 @@ export const search = async (cmd: Command): CmdReturn => {
   let holdingGroups: GroupTally[] | undefined;
   let holdingTruncated = false;
   const pictureFiltered = subjectGroups.length > 0 || fromRaw !== undefined || toRaw !== undefined || occasion !== undefined || region !== undefined || tags.length > 0;
-  const throughPictures = isTimeless(kinds) && pictureFiltered && within === undefined && !groupBy && !flags.facets && !flags.layout;
+  const throughPictures = isTimeless(kinds) && pictureFiltered && within === undefined && !groupBy && !flags.layout;
   const datedOnly = subjectGroups.length === 0 && tags.length === 0 && region === undefined;
   const wordsFirst = throughPictures && datedOnly && (query !== '' || like !== undefined);
   if (throughPictures && !wordsFirst) {

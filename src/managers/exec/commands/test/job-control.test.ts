@@ -50,6 +50,20 @@ Deno.test({
 }, async (t) => {
   const ctx = await testCtx.setup();
 
+  /** What a detached job left in its records, once it has ended. */
+  const finishedJob = async (pid: string) => {
+    const read = (file: string) => readFile(ctx.vfs, `/var/logs/jobs/${pid}/${file}`);
+    const status = async () => {
+      const text = await read('status.json');
+      return text ? JSON.parse(text) as { state: string; exitCode?: number } : undefined;
+    };
+    const ended = await waitFor(async () => (await status())?.state === 'exited', 15_000);
+    const stdout = await read('stdout.log');
+    const stderr = await read('stderr.log');
+    assert(ended, `job ${pid} should end; stdout: ${stdout} stderr: ${stderr}`);
+    return { exitCode: (await status())?.exitCode, stdout, stderr };
+  };
+
   try {
     await t.step('`&` is non-blocking and the job shows up in `jobs`', async () => {
       const client = await testCtx.server.createShellClient();
@@ -345,6 +359,55 @@ Deno.test({
       assertEquals((await readFile(ctx.vfs, '/tmp/redirect-probe.txt')).trim().split('\n').length, 40);
       assertEquals(await readFile(ctx.vfs, `/var/logs/jobs/${detached.pid}/stdout.log`), 'done\n');
       other.close();
+    });
+
+    // The shell's stdin is the job's too, until the job ends: at its end of file once the shell is
+    // gone, for a step that waits on it as the shell closes and for one that starts later.
+    for (
+      const [how, start] of [
+        ['`nohup`', 'nohup source /tmp/stdin-probe.sh'],
+        ['`disown`', 'source /tmp/stdin-probe.sh & echo $!; disown'],
+      ]
+    ) {
+      await t.step(`a job detached with ${how} reads end of file from its stdin once its shell is closed`, async () => {
+        const client = await testCtx.server.createShellClient();
+        await client.exec(
+          "echo 'export JSON_OUTPUT=0; cat; echo waited' > /tmp/stdin-probe.sh && " +
+            "echo 'sleep 0.3; cat; echo later' >> /tmp/stdin-probe.sh && " +
+            'echo \'read LINE; echo "read $?"\' >> /tmp/stdin-probe.sh && ' +
+            "echo '{ cat; echo background; } & wait' >> /tmp/stdin-probe.sh",
+        );
+        const pid = bgPidOf(await client.execString(start));
+        client.close();
+
+        const { exitCode, stdout, stderr } = await finishedJob(pid);
+        assertEquals({ exitCode, stdout, stderr }, { exitCode: 0, stdout: 'waited\nlater\nread 1\nbackground\n', stderr: '' });
+      });
+    }
+
+    await t.step('a detached job starting commands as its shell closes loses none of them', async () => {
+      const client = await testCtx.server.createShellClient();
+      await client.exec("echo 'export JSON_OUTPUT=0; for i in $(seq 1 600); do seq $i $i; done' > /tmp/steps-probe.sh");
+      const pid = bgPidOf(await client.execString('nohup source /tmp/steps-probe.sh'));
+      client.close();
+
+      const { exitCode, stdout, stderr } = await finishedJob(pid);
+      assertEquals({ exitCode, lines: stdout.trim().split('\n').length, stderr }, { exitCode: 0, lines: 600, stderr: '' });
+    });
+
+    await t.step('a detached job reads what `nohup` was given on stdin, after `nohup` and its shell have ended', async () => {
+      const client = await testCtx.server.createShellClient();
+      await client.exec(
+        "echo 'export JSON_OUTPUT=0; sleep 0.5; X=$(echo own); cat; echo \"[$X]\"' > /tmp/input-probe.sh && printf 'one\\ntwo\\n' > /tmp/input-probe.txt",
+      );
+      const fromFile = bgPidOf(await client.execString('nohup source /tmp/input-probe.sh < /tmp/input-probe.txt'));
+      const fromPipe = bgPidOf(await client.execString('cat /tmp/input-probe.txt | nohup source /tmp/input-probe.sh'));
+      client.close();
+
+      for (const pid of [fromFile, fromPipe]) {
+        const { exitCode, stdout, stderr } = await finishedJob(pid);
+        assertEquals({ exitCode, stdout, stderr }, { exitCode: 0, stdout: 'one\ntwo\n[own]\n', stderr: '' });
+      }
     });
 
     await t.step('`kill -KILL` ends a detached job that TERM does not reach', async () => {

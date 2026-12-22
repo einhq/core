@@ -31,13 +31,13 @@ import { createLogger } from '../../../managers/logger/mod.ts';
 import { isStreamReader, STREAM_READER_BUFFER } from '../../../registries/stream/types.ts';
 import type { ResourceHandleIf } from '../../../registries/types.ts';
 import { NodeAccessDeniedError, NodeFrozenError, NodeNotFoundError, NodeReadonlyError } from '../../../vfs/mod.ts';
-import { isSocketConnection } from '../../../registries/socket/types.ts';
+import { isSocketConnection, type SocketConnection } from '../../../registries/socket/types.ts';
 import { NODE_TYPE_SOCKET } from '../../../vfs/types/socket.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
 import { hiddenTaken } from '../hidden-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
 import type { HttpServerConfig } from '../types.ts';
-import type { OpenSockets } from '../ws/open-sockets.ts';
+import { type OpenSockets, type ServerSocket, serverSocket } from '../ws/open-sockets.ts';
 
 const logger = createLogger('http-file-socket');
 
@@ -83,14 +83,14 @@ async function socketAccess(config: SocketConfig, req: Request, url: URL, path: 
   return { access, visitor: isVisitor(access), sessionPath };
 }
 
-/** Open the node at `path` as `access`, or say why not. */
-async function openNode(config: SocketConfig, access: Access, path: string, mode: Mode): Promise<ResourceHandleIf | Refusal> {
+/** Open the node at `path` as `access`, or say why not; a connection's messages go over `port` when it is given. */
+async function openNode(config: SocketConfig, access: Access, path: string, mode: Mode, port?: MessagePort): Promise<ResourceHandleIf | Refusal> {
   try {
     const entry = await config.vfs.resolvePath(access, path);
     const node = await config.vfs.get(access, entry);
     if (node.type === NODE_TYPE_SOCKET) {
       if (mode !== 'rw') return refusal(NODE_SOCKET_CLOSE.badRequest, `a socket node is connected to, with mode=rw; ${path} is one`);
-      return await config.vfs.open(access, entry, { mode: 'r+' });
+      return await config.vfs.open(access, entry, { mode: 'r+', port });
     }
     if (node.type !== NODE_TYPE_STREAM) return refusal(NODE_SOCKET_CLOSE.badRequest, `a socket opens a stream or a socket node; ${path} is a ${node.type}`);
     if (mode === 'rw') return refusal(NODE_SOCKET_CLOSE.badRequest, 'a stream is read or written, not both: open one socket for each, or use a socket node');
@@ -124,7 +124,12 @@ async function reachesThroughLink(vfs: SocketConfig['vfs'], access: Access, crea
  * since, and the visitor reaches it there (`reachesThroughLink`). Undefined for anything else, which
  * is then opened as the visitor, and refused like any write of theirs.
  */
-async function openThroughLink(config: SocketConfig, access: Access, path: string): Promise<{ handle: ResourceHandleIf; link: ViaLink } | Refusal | undefined> {
+async function openThroughLink(
+  config: SocketConfig,
+  access: Access,
+  path: string,
+  port?: MessagePort,
+): Promise<{ handle: ResourceHandleIf; link: ViaLink } | Refusal | undefined> {
   const link = access.link;
   if (!link?.uid || !linkLive(access)) return undefined;
   try {
@@ -134,7 +139,7 @@ async function openThroughLink(config: SocketConfig, access: Access, path: strin
     if (!await reachesThroughLink(config.vfs, access, creator.access.uid, root, path)) return undefined;
     const opened = await config.vfs.resolvePath(creator.access, path);
     if ((await config.vfs.get(creator.access, opened)).type !== NODE_TYPE_SOCKET) return undefined;
-    const handle = await config.vfs.open(creator.access, opened, { mode: 'r+' });
+    const handle = await config.vfs.open(creator.access, opened, { mode: 'r+', port });
     return { handle, link: { id: link.id, ...(creator.expiresAt !== undefined ? { expiresAt: creator.expiresAt } : {}) } };
   } catch (error) {
     const refused = openRefusal(error, path);
@@ -144,81 +149,101 @@ async function openThroughLink(config: SocketConfig, access: Access, path: strin
 }
 
 /** Close `socket` with `code` and `reason` once it is open, or now when it is. */
-function closeSocket(socket: WebSocket, code: number, reason: string): void {
-  const close = () => {
-    try {
-      socket.close(code, reason);
-    } catch { /* closing already */ }
-  };
-  if (socket.readyState === WebSocket.CONNECTING) socket.addEventListener('open', close, { once: true });
-  else if (socket.readyState === WebSocket.OPEN) close();
-}
+const closeSocket = (socket: WebSocket, code: number, reason: string): void => serverSocket(socket).close(code, reason);
+
+/** A node opened for a socket, and what its socket is counted against and closed by. */
+type Opened = { handle: ResourceHandleIf; path: string; mode: Mode; visitor?: string; viaLink?: ViaLink; heldBy?: string };
 
 /**
- * Answer a WebSocket upgrade on `/file/<path>`: the socket, which then reads or writes the node, or
- * closes at once with why it may not. Only a visitor over its share of sockets is refused before
- * the upgrade, with 429, as a shell's socket is.
+ * Open the node a WebSocket upgrade on `/file/<path>` asks for, or say why not: in the close frame of
+ * a socket that opens first (a `Refusal`, with whose visitor it is counted as), or, for a visitor over
+ * its share of sockets, with 429 before the upgrade, as a shell's socket is.
  */
-export async function handleFileSocket(config: SocketConfig, req: Request, url: URL, from: string | undefined): Promise<Response> {
+async function openForSocket(
+  config: SocketConfig,
+  req: Request,
+  url: URL,
+  from: string | undefined,
+  port?: MessagePort,
+): Promise<Opened | (Refusal & { visitor?: string }) | Response> {
   const path = decodeURIComponent(url.pathname.replace('/file', ''));
-  const asked = url.searchParams.get('mode');
-  const mode = asked === 'r' || asked === 'w' || asked === 'rw' ? asked : undefined;
+  const mode = url.searchParams.get('mode');
+  if (path.split('/').some((segment) => segment === '.' || segment === '..')) return refusal(NODE_SOCKET_CLOSE.notFound, `no node at ${path}`);
+  if (mode !== 'r' && mode !== 'w' && mode !== 'rw') return refusal(NODE_SOCKET_CLOSE.badRequest, 'say how the node is opened: mode=r, mode=w or mode=rw');
 
-  let opened: ResourceHandleIf | Refusal;
-  let visitor: string | undefined;
-  let viaLink: ViaLink | undefined;
-  let heldBy: string | undefined;
-  if (path.split('/').some((segment) => segment === '.' || segment === '..')) {
-    opened = refusal(NODE_SOCKET_CLOSE.notFound, `no node at ${path}`);
-  } else if (!mode) {
-    opened = refusal(NODE_SOCKET_CLOSE.badRequest, 'say how the node is opened: mode=r, mode=w or mode=rw');
-  } else {
-    const grant = await socketAccess(config, req, url, path, mode);
-    if ('code' in grant) {
-      opened = grant;
-    } else {
-      if (grant.visitor) {
-        visitor = from ?? '';
-        if (!config.sockets.admitsVisitor(visitor)) {
-          logger.warn('refused a visitor socket over the limit', { from });
-          return new Response('too many connections', { status: 429, headers: { 'Retry-After': '60' } });
-        }
-      }
-      const through = mode === 'rw' ? await openThroughLink(config, grant.access, path) : undefined;
-      if (through && 'handle' in through) {
-        opened = through.handle;
-        viaLink = through.link;
-      } else {
-        opened = through ?? await openNode(config, grant.access, path, mode);
-        if (grant.sessionPath && !('code' in opened)) {
-          if (await hiddenTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode])) heldBy = grant.sessionPath;
-        }
-      }
-    }
+  const grant = await socketAccess(config, req, url, path, mode);
+  if ('code' in grant) return grant;
+  const visitor = grant.visitor ? from ?? '' : undefined;
+  if (visitor !== undefined && !config.sockets.admitsVisitor(visitor)) {
+    logger.warn('refused a visitor socket over the limit', { from });
+    return new Response('too many connections', { status: 429, headers: { 'Retry-After': '60' } });
   }
+  const through = mode === 'rw' ? await openThroughLink(config, grant.access, path, port) : undefined;
+  if (through && 'handle' in through) return { handle: through.handle, path, mode, visitor, viaLink: through.link };
+  const handle = through ?? await openNode(config, grant.access, path, mode, port);
+  if ('code' in handle) return { ...handle, visitor };
+  const hidden = grant.sessionPath !== undefined && await hiddenTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode]);
+  return { handle, path, mode, visitor, ...(hidden ? { heldBy: grant.sessionPath } : {}) };
+}
 
-  const { socket, response } = config.sockets.upgrade(req, visitor);
-  socket.binaryType = 'arraybuffer';
-  if ('code' in opened) {
-    closeSocket(socket, opened.code, opened.reason);
-    return response;
-  }
-
-  const handle = opened;
+/** Close `socket` when what let it open is taken back: its share link, or its session's sight of hidden nodes. */
+function endWithGrant(config: SocketConfig, socket: ServerSocket, { path, mode, viaLink, heldBy }: Opened, from: string | undefined): void {
   if (viaLink) {
     logger.info('a share link connected to a socket node', { link: viaLink.id, path, from });
     endWithLink(config, socket, viaLink);
   } else {
     logger.debug('a socket opened a node', { path, mode, from });
   }
-  if (heldBy) {
-    const release = holdThroughHidden(heldBy, (reason) => closeSocket(socket, NODE_SOCKET_CLOSE.forbidden, reason));
-    socket.addEventListener('close', release, { once: true });
+  if (heldBy) socket.onClose(holdThroughHidden(heldBy, (reason) => socket.close(NODE_SOCKET_CLOSE.forbidden, reason)));
+}
+
+/**
+ * Answer a WebSocket upgrade on `/file/<path>`: the socket, which then reads or writes the node, or
+ * closes at once with why it may not.
+ */
+export async function handleFileSocket(config: SocketConfig, req: Request, url: URL, from: string | undefined): Promise<Response> {
+  const opened = await openForSocket(config, req, url, from);
+  if (opened instanceof Response) return opened;
+  const { socket, response } = config.sockets.upgrade(req, opened.visitor);
+  socket.binaryType = 'arraybuffer';
+  if ('code' in opened) {
+    closeSocket(socket, opened.code, opened.reason);
+    return response;
   }
+  endWithGrant(config, serverSocket(socket), opened, from);
+  const { handle, path, mode } = opened;
   if (mode === 'w') writeFromSocket(socket, handle, path);
   else if (mode === 'r') readIntoSocket(socket, handle, path);
   else connectSocket(socket, handle, path);
   return response;
+}
+
+/**
+ * Connect `socket`, which the HTTP front holds, to the socket node its request names, its messages
+ * going over `port`: the connection, or why there is none, as `openForSocket` says it. The socket
+ * closes when the connection ends, and the other way round.
+ */
+export async function connectFrontSocket(
+  config: SocketConfig,
+  req: Request,
+  url: URL,
+  from: string | undefined,
+  port: MessagePort,
+  socket: ServerSocket,
+): Promise<SocketConnection | Refusal | Response> {
+  const opened = await openForSocket(config, req, url, from, port);
+  if (opened instanceof Response || 'code' in opened) return opened;
+  const { handle, path, visitor } = opened;
+  if (!isSocketConnection(handle)) throw new Error(`${path} opened as no connection`);
+  config.sockets.count(socket, visitor);
+  endWithGrant(config, socket, opened, from);
+  socket.onClose(() => void handle.close().catch(() => {}));
+  // The messages go over the port, so a read answers only once the connection has ended.
+  void handle.read(1).then(() => {
+    const end = connectionEnd(handle);
+    socket.close(end.code, end.reason);
+  }, () => {});
+  return handle;
 }
 
 /** The longest a timer waits at once: a longer delay fires at once. */
@@ -228,8 +253,8 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
  * Close `socket` with 4410 when the link it connected through is turned off, or once it has
  * expired: its expiry is read again when it comes, so one put off since keeps the socket open.
  */
-function endWithLink(config: SocketConfig, socket: WebSocket, link: ViaLink): void {
-  const end = (reason: string) => closeSocket(socket, NODE_SOCKET_CLOSE.gone, reason);
+function endWithLink(config: SocketConfig, socket: ServerSocket, link: ViaLink): void {
+  const end = (reason: string) => socket.close(NODE_SOCKET_CLOSE.gone, reason);
   const release = holdLinkSocket(link.id, end);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = (expiresAt: number | undefined) => {
@@ -242,10 +267,10 @@ function endWithLink(config: SocketConfig, socket: WebSocket, link: ViaLink): vo
     }, Math.max(0, Math.min(expiresAt - Date.now(), MAX_TIMER_MS)));
   };
   arm(link.expiresAt);
-  socket.addEventListener('close', () => {
+  socket.onClose(() => {
     clearTimeout(timer);
     release();
-  }, { once: true });
+  });
 }
 
 /**
@@ -301,6 +326,10 @@ function sendReads(socket: WebSocket, handle: ResourceHandleIf, path: string, do
 /** Why a reader fell behind, as its socket's close frame says it. */
 const fellBehind = refusal(NODE_SOCKET_CLOSE.behind, `fell more than ${STREAM_READER_BUFFER} bytes behind`);
 
+/** Why the connection `handle` ended, as its socket's close frame says it. */
+const connectionEnd = (handle: ResourceHandleIf): Refusal =>
+  isSocketConnection(handle) && handle.behind ? fellBehind : refusal(NODE_SOCKET_CLOSE.ended, 'the connection ended');
+
 /** Each binary message the socket receives is one write of the stream's; the socket's close is the writer's. */
 function writeFromSocket(socket: WebSocket, handle: ResourceHandleIf, path: string): void {
   let closing = false;
@@ -341,11 +370,10 @@ function connectSocket(socket: WebSocket, handle: ResourceHandleIf, path: string
     done.abort();
     closeSocket(socket, code, reason);
   };
-  const ended = () => isSocketConnection(handle) && handle.behind ? fellBehind : refusal(NODE_SOCKET_CLOSE.ended, 'the connection ended');
   writeMessages(socket, handle, path, () => done.signal.aborted, close, refusal(NODE_SOCKET_CLOSE.ended, 'the connection ended'));
   socket.addEventListener('close', () => {
     done.abort();
     void handle.close().catch(() => {});
   }, { once: true });
-  sendReads(socket, handle, path, done.signal, ended);
+  sendReads(socket, handle, path, done.signal, () => connectionEnd(handle));
 }

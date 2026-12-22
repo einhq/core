@@ -13,8 +13,11 @@ export const SOCKET_BACKLOG = 128;
  */
 export type SocketPeer = { uid: number; gid: number; link?: string };
 
-/** How the VFS opens a socket: the node's attrs, and for a connection, who connects. */
-export type SocketResourceOptions = ResourceOptions & { peer?: SocketPeer };
+/**
+ * How the VFS opens a socket: the node's attrs, and for a connection, who connects, and the port the
+ * client's messages come and go over when it is in another thread.
+ */
+export type SocketResourceOptions = ResourceOptions & { peer?: SocketPeer; port?: MessagePort };
 
 /**
  * A socket's listener: the handle the VFS gives the socket's owner who opens it to read, while
@@ -22,8 +25,12 @@ export type SocketResourceOptions = ResourceOptions & { peer?: SocketPeer };
  * connection it has, accepted or waiting.
  */
 export interface SocketListener extends ResourceHandleIf {
-  /** The next connection, waited for; undefined once the listener is closed or the socket's node removed. */
-  accept(signal?: AbortSignal): Promise<SocketConnection | undefined>;
+  /**
+   * The next connection, waited for; undefined once the listener is closed or the socket's node
+   * removed. With `handOn` a connection whose client is in another thread comes with its `port`, for
+   * the listener to pass to a worker of its own, which then talks with the client without this thread.
+   */
+  accept(signal?: AbortSignal, options?: { handOn?: boolean }): Promise<SocketConnection | undefined>;
 }
 
 /**
@@ -37,6 +44,15 @@ export interface SocketConnection extends ResourceHandleIf {
   readonly peer: SocketPeer;
   /** Whether the connection was let go because one end fell more than `SOCKET_BUFFER` behind. */
   readonly behind: boolean;
+  /**
+   * The client's messages, each a `Uint8Array`, both ways: set only on a connection accepted with
+   * `handOn` whose client is in another thread. Whoever holds it reads and writes the messages there;
+   * the connection itself then carries none, but still ends as any other: its `read` waits for the
+   * end, and its `close` ends it.
+   */
+  readonly port?: MessagePort;
+  /** Settles once the listener has accepted the connection, or it ended before that. */
+  readonly taken: Promise<void>;
 }
 
 /** Whether `handle` is a socket's listener, as the VFS opens one for its owner to read. */

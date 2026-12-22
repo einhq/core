@@ -1,3 +1,4 @@
+import { receiveMessageOnPort } from 'node:worker_threads';
 import { AbstractResourceHandle, type RegistryIf, type ResourceHandleIf, type ResourceMode } from '../types.ts';
 import { SOCKET_BACKLOG, SOCKET_BUFFER, type SocketConnection, type SocketListener, type SocketPeer, type SocketResourceOptions } from './types.ts';
 
@@ -38,7 +39,7 @@ export class SocketRegistry implements RegistryIf<SocketResourceOptions> {
     const listener = this.#listeners.get(id);
     if (!listener) throw new Error('nobody listens on the socket');
     if (!opts.peer) throw new Error('a connection to a socket needs whoever connects');
-    return listener.connect(opts.peer);
+    return listener.connect(opts.peer, opts.port);
   }
 
   async exists(_id: string): Promise<boolean> {
@@ -96,11 +97,11 @@ class SocketListenerHandle extends AbstractResourceHandle<SocketResourceOptions>
     return this.#connections.size;
   }
 
-  /** A new connection from `peer`: the client's end, while the listener's waits to be accepted. */
-  connect(peer: SocketPeer): ConnectionEnd {
+  /** A new connection from `peer`, whose messages come and go over `port` when given: the client's end, while the listener's waits to be accepted. */
+  connect(peer: SocketPeer, port?: MessagePort): ConnectionEnd {
     this.assertNotClosed();
     if (this.#waiting.length >= this.backlog) throw new Error('the socket has too many connections waiting');
-    const connection: Connection = new Connection(this.id, this.options, this.registry, peer, this.buffer, () => {
+    const connection: Connection = new Connection(this.id, this.options, this.registry, peer, this.buffer, port, () => {
       this.#connections.delete(connection);
       this.#waiting = this.#waiting.filter((end) => end !== connection.listening);
     });
@@ -110,11 +111,14 @@ class SocketListenerHandle extends AbstractResourceHandle<SocketResourceOptions>
     return connection.client;
   }
 
-  async accept(signal?: AbortSignal): Promise<SocketConnection | undefined> {
+  async accept(signal?: AbortSignal, options: { handOn?: boolean } = {}): Promise<SocketConnection | undefined> {
     for (;;) {
       if (this._closed) return undefined;
       const next = this.#waiting.shift();
-      if (next) return next;
+      if (next) {
+        next.accepted(options.handOn ?? false);
+        return next;
+      }
       signal?.throwIfAborted();
       const arrived = this.#arrived = Promise.withResolvers<void>();
       const closed = () => arrived.resolve();
@@ -154,6 +158,9 @@ class Connection {
   readonly listening: ConnectionEnd;
   #ended = false;
   behind = false;
+  readonly taken = Promise.withResolvers<void>();
+  #reading = false;
+  handedOn = false;
 
   constructor(
     id: string,
@@ -161,6 +168,8 @@ class Connection {
     registry: RegistryIf<SocketResourceOptions>,
     readonly peer: SocketPeer,
     limit: number,
+    /** Where the client's messages come and go when it is in another thread; its end then holds none. */
+    readonly port: MessagePort | undefined,
     private readonly done: () => void,
   ) {
     this.client = new ConnectionEnd(id, options, registry, this, limit);
@@ -175,11 +184,35 @@ class Connection {
     return end === this.client ? this.listening : this.client;
   }
 
+  /** The listener took its end: the port of a client in another thread is handed on with it, or read here from now on. */
+  accepted(handOn: boolean): void {
+    this.taken.resolve();
+    if (!this.port) return;
+    if (handOn) {
+      this.handedOn = true;
+      return;
+    }
+    this.#reading = true;
+    this.port.onmessage = ({ data }: MessageEvent<Uint8Array>) => this.listening.push(data);
+  }
+
+  /** What a client in another thread wrote before it ended the connection, which may still be in its port. */
+  #drain(): void {
+    if (!this.port || !this.#reading) return;
+    for (let next = receiveMessageOnPort(this.port as never); next; next = receiveMessageOnPort(this.port as never)) {
+      this.listening.push(next.message as Uint8Array);
+    }
+  }
+
   /** No more goes either way: each end reads what it holds, and then its end. */
   end(behind = false): void {
     if (this.#ended) return;
+    if (!behind) this.#drain();
+    // What was drained may have let the connection go already.
+    if (this.#ended) return;
     this.#ended = true;
     this.behind = behind;
+    this.taken.resolve();
     this.client.finish();
     this.listening.finish();
     this.done();
@@ -208,6 +241,19 @@ class ConnectionEnd extends AbstractResourceHandle<SocketResourceOptions> implem
 
   get behind(): boolean {
     return this.connection.behind;
+  }
+
+  /** This end, the listener's, was accepted; `handOn` as `SocketListener.accept` takes it. */
+  accepted(handOn: boolean): void {
+    this.connection.accepted(handOn);
+  }
+
+  get port(): MessagePort | undefined {
+    return this.connection.handedOn && this === this.connection.listening ? this.connection.port : undefined;
+  }
+
+  get taken(): Promise<void> {
+    return this.connection.taken.promise;
   }
 
   /** A message from the other end; one that would put this end past its limit lets the connection go. */
@@ -260,8 +306,12 @@ class ConnectionEnd extends AbstractResourceHandle<SocketResourceOptions> implem
   async write(data: Uint8Array): Promise<number> {
     this.assertNotClosed();
     if (this.connection.ended) throw new Error('the connection has ended');
+    if (this.port) throw new Error('the connection was handed on: write to its port');
+    if (data.length === 0) return 0;
     // A copy: the caller may reuse its buffer once the write returns.
-    if (data.length > 0) this.connection.other(this).push(data.slice());
+    const message = data.slice();
+    if (this.connection.port && this === this.connection.listening) this.connection.port.postMessage(message, [message.buffer]);
+    else this.connection.other(this).push(message);
     return data.length;
   }
 

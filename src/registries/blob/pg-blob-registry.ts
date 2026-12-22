@@ -7,6 +7,7 @@
  * Large object operations (lo_*) must occur within a transaction.
  */
 
+import { IdLockManager } from '../../lib/async/mod.ts';
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { Buffer } from 'node:buffer';
 import type { Pool } from 'pg';
@@ -26,6 +27,8 @@ type PgBlobRegistryConfig = {
 
 export class PgBlobRegistry implements BlobRegistryIf {
   private initialized = false;
+  /** Held over each change of an object, by its node id: PostgreSQL refuses two at once. */
+  private locks = new IdLockManager();
 
   constructor(private config: PgBlobRegistryConfig) {}
 
@@ -60,6 +63,11 @@ export class PgBlobRegistry implements BlobRegistryIf {
   async dispose(): Promise<void> {}
 
   async touch(id: string, _opts: ResourceOptions): Promise<boolean> {
+    return await this.locks.withLocks([id], () => this.make(id));
+  }
+
+  /** Creates the object of `id` unless it is there; false when it was. */
+  private async make(id: string): Promise<boolean> {
     if (await this.exists(id)) return false;
 
     const client = await this.config.pool.connect();
@@ -96,6 +104,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
       this,
       this.config.pool,
       this.lobTable,
+      this.locks,
     );
     await rh.init();
 
@@ -211,6 +220,11 @@ export class PgBlobRegistry implements BlobRegistryIf {
   }
 
   async delete(id: string): Promise<boolean> {
+    return await this.locks.withLocks([id], () => this.remove(id));
+  }
+
+  /** Removes the object of `id` and its row; false when there was none. */
+  private async remove(id: string): Promise<boolean> {
     const client = await this.config.pool.connect();
     try {
       await client.query('BEGIN');

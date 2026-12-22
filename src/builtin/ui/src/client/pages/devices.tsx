@@ -19,7 +19,6 @@ import { usePersistedState, usePolledCommand, useUrlParam } from '@ein/ui/hooks'
 import { panelRoute, panelsOf } from '@ein/ui/signals';
 import type { DeviceSummary } from '@ein/api';
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { readingText } from '../lib/device-format.ts';
 
 type Scope = 'all' | 'online';
@@ -53,7 +52,6 @@ export default function DevicesPage() {
   const devices = useMemo(() => data ?? [], [data]);
   // A new frame each time the list is read again.
   const readAt = useMemo(() => String(Date.now()), [data]);
-  const navigate = useNavigate();
 
   const shown = useMemo(() => {
     const matching = devices.filter((device) =>
@@ -111,7 +109,7 @@ export default function DevicesPage() {
                     title: device.label,
                     description: descriptionOf(device),
                     kind: 'device',
-                    onClick: () => navigate(`/devices/${encodeURIComponent(device.name)}`),
+                    href: `/devices/${encodeURIComponent(device.name)}`,
                     badges: (
                       <>
                         {device.online === true && <Badge size='xs' variant='light' color='green'>online</Badge>}
