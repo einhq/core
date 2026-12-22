@@ -11,6 +11,7 @@
 import { receiveMessageOnPort } from 'node:worker_threads';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import { SOCKET_BUFFER } from '../../../registries/socket/types.ts';
+import { closeReason } from '../ws/close-reason.ts';
 import type { ClientAddress, FromFront, ToFront } from './messages.ts';
 import { RequestReader } from './request-reader.ts';
 
@@ -72,7 +73,7 @@ let stopping: { code: number; reason: string } | undefined;
 function closeSocket(socket: WebSocket, code: number, reason: string): void {
   const close = () => {
     try {
-      socket.close(code, reason);
+      socket.close(code, closeReason(reason));
     } catch { /* closing already */ }
   };
   if (socket.readyState === WebSocket.CONNECTING) socket.addEventListener('open', close, { once: true });

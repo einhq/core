@@ -39,10 +39,10 @@ type UseShareResult = {
 };
 
 /**
- * A node's sharing, read and written.
+ * Who has access to a node, read and written.
  *
- * `enabled` exists because the dialog is closed most of the time: mounting a
- * Share button on every album card should not cost a directory listing each.
+ * `enabled` exists because the dialog is closed most of the time: mounting an
+ * Access button on every album card should not cost a directory listing each.
  */
 export function useShare(path: string | undefined, enabled = true): UseShareResult {
   const [info, setInfo] = useState<AccessInfo | null>(null);

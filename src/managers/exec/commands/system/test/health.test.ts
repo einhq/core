@@ -57,21 +57,27 @@ const work = (fields: { failed?: number; completedLastHour?: number } = {}): Pip
 const calm = { needsPerson: 0, input: 0 };
 
 Deno.test('health', async (t) => {
+  await t.step('a module whose setup failed needs a person, whatever the work does', () => {
+    const modules = [{ name: 'module tide', state: 'fail' as const, reason: 'it does not work' }];
+    const answer = assessHealth({ pools: [pool([])], work: work(), attention: calm, services: [], modules }, NOW);
+    assertEquals([answer.verdict, answer.checks], ['needs-person', modules]);
+  });
+
   await t.step('nothing waiting is healthy', () => {
-    const answer = assessHealth({ pools: [pool([])], work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({ pools: [pool([])], work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals([answer.verdict, answer.summary], ['healthy', 'healthy: nothing waiting']);
   });
 
   await t.step('work waiting and draining is catching up, with the slowest kind', () => {
     const pools = [pool([kind('faces', { ready: 300, perHour: 600, etaMs: HOUR / 2 }), kind('transcribe', { ready: 1200, perHour: 300, etaMs: 4 * HOUR })])];
-    const answer = assessHealth({ pools, work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({ pools, work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals(answer.verdict, 'catching-up');
     assertEquals(answer.summary, 'catching up: 1,500 jobs waiting, the slowest kind done in 4h00m');
   });
 
   await t.step('work waiting that nothing finishes is stuck, and the kind says how long it has waited', () => {
     const pools = [pool([kind('faces', { ready: 40, oldestReadyAt: NOW - 3 * HOUR })])];
-    const answer = assessHealth({ pools, work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({ pools, work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals(answer.verdict, 'stuck');
     assertEquals(answer.checks, [{ name: 'kind faces', state: 'ok', reason: '40 waiting, the oldest for 3h00m' }]);
   });
@@ -79,13 +85,13 @@ Deno.test('health', async (t) => {
   await t.step('a kind waiting behind other work is fine, however long it has waited', () => {
     const onOcr = worker({ kinds: ['faces', 'ocr'], currentKind: 'ocr', running: { ocr: 2 } });
     const pools = [pool([kind('faces', { ready: 677, oldestReadyAt: NOW - 3 * HOUR })], [onOcr])];
-    const answer = assessHealth({ pools, work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({ pools, work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals(answer.checks, [{ name: 'kind faces', state: 'ok', reason: '677 waiting behind other work, the oldest for 3h00m' }]);
   });
 
   await t.step('a kind waiting for an hour while the workers that take it are idle is a warning', () => {
     const pools = [pool([kind('faces', { ready: 40, oldestReadyAt: NOW - 2 * HOUR })], [worker()])];
-    const answer = assessHealth({ pools, work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({ pools, work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals(answer.checks, [{
       name: 'kind faces',
       state: 'warn',
@@ -104,11 +110,12 @@ Deno.test('health', async (t) => {
       work: work({ completedLastHour: 12 }),
       attention: calm,
       services: [],
+      modules: [],
     }, NOW);
     // Instances finished in the last hour: the engine drains, if this kind does not.
     assertEquals(resting.verdict, 'catching-up');
     assertEquals(resting.checks, [{ name: 'kind faces', state: 'ok', reason: '40 waiting: EMS could not run it just now, and it is tried again on its own in 1m30s' }]);
-    const handedBack = assessHealth({ pools: [pool([kind('faces', { ready: 40, refusal })], [worker()])], work: work(), attention: calm, services: [] }, NOW);
+    const handedBack = assessHealth({ pools: [pool([kind('faces', { ready: 40, refusal })], [worker()])], work: work(), attention: calm, services: [], modules: [] }, NOW);
     assertEquals(handedBack.checks[0].reason, '40 waiting: EMS could not run it just now, and it is tried again on its own');
   });
 
@@ -118,7 +125,13 @@ Deno.test('health', async (t) => {
       since: NOW - 42 * 60_000,
       reason: 'detect-faces: ems: faces.detect model worker is not answering (ConnectionRefusedError) (model_unavailable)',
     };
-    const answer = assessHealth({ pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal })])], work: work(), attention: calm, services: [] }, NOW);
+    const answer = assessHealth({
+      pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal })])],
+      work: work(),
+      attention: calm,
+      services: [],
+      modules: [],
+    }, NOW);
     assertEquals(answer.checks, [{
       name: 'kind faces',
       state: 'warn',
@@ -138,12 +151,13 @@ Deno.test('health', async (t) => {
       work: work(),
       attention: calm,
       services: [],
+      modules: [],
     }, NOW);
     assertEquals(answer.checks, [{ name: 'kind faces', state: 'ok', reason: '677 waiting behind other work, the oldest for 3h00m' }]);
   });
 
   await t.step('failed work that runs again on its own is a warning; work for a person fails', () => {
-    const answer = assessHealth({ pools: [], work: work({ failed: 5 }), attention: { needsPerson: 2, input: 7 }, services: [] }, NOW);
+    const answer = assessHealth({ pools: [], work: work({ failed: 5 }), attention: { needsPerson: 2, input: 7 }, services: [], modules: [] }, NOW);
     assertEquals(answer.verdict, 'needs-person');
     assertEquals(answer.checks.map((check) => [check.name, check.state]), [['failed work', 'fail'], ['failed work', 'warn'], ['input', 'ok']]);
     assertEquals(answer.checks[1].reason, '3 failed instances, run again on their own after 1 h, 6 h and 24 h');
@@ -151,7 +165,7 @@ Deno.test('health', async (t) => {
 
   await t.step("a service's failed check needs a person, and leads the list", () => {
     const services = [{ name: 'ems gpu', state: 'fail' as const, reason: 'this host is meant to have a card, and none is visible', service: 'ems-link' }];
-    const answer = assessHealth({ pools: [pool([kind('faces', { ready: 3, perHour: 60 })])], work: work(), attention: calm, services }, NOW);
+    const answer = assessHealth({ pools: [pool([kind('faces', { ready: 3, perHour: 60 })])], work: work(), attention: calm, services, modules: [] }, NOW);
     assertEquals([answer.verdict, answer.summary], ['needs-person', 'needs a person: 1 check failed']);
     assertEquals(answer.checks[0].service, 'ems-link');
   });

@@ -430,6 +430,17 @@ export class SystemTestHarness {
     return client;
   }
 
+  /** Open a shell of the admin's whose stdin never ends, as nothing writes it and nothing closes it. The caller closes the shell. */
+  async openShell(env: Record<string, string> = {}): Promise<Shell> {
+    const { cem, vfs, bufferManager } = this.instance ?? {};
+    if (!cem || !vfs || !bufferManager) throw new Error('instance not started');
+
+    const { sessionPath } = await this.createHttpSession();
+    const shell = new Shell({ cem, vfs, bufferManager, sessionPath, env });
+    await shell.open();
+    return shell;
+  }
+
   /** Connect an SSH client to the instance's SSH server */
   async connectSSH(opts?: { username?: string; password?: string }): Promise<Client> {
     if (!this.instance) throw new Error('instance not started');

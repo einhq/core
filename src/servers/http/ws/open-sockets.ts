@@ -1,3 +1,5 @@
+import { closeReason } from './close-reason.ts';
+
 /** How many sockets visitors — the guest, a share link's — may hold open from one address. */
 export const VISITOR_SOCKETS_PER_ADDRESS = 32;
 
@@ -16,7 +18,7 @@ export const serverSocket = (socket: WebSocket): ServerSocket => ({
   close(code, reason) {
     const close = () => {
       try {
-        socket.close(code, reason);
+        socket.close(code, closeReason(reason));
       } catch { /* closing already */ }
     };
     if (socket.readyState === WebSocket.CONNECTING) socket.addEventListener('open', close, { once: true });

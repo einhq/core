@@ -15,27 +15,32 @@
  * ordinary read or write check, but for a share link's visitor connecting to a socket node under a link made with `--sockets`:
  * that connects as the link's creator, and closes when the link expires or is turned off. A softlink
  * below what the link opens is followed when its creator or an administrator made it, so a socket
- * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens. A
- * socket a session opens only because it sees hidden nodes closes when it hides them again.
+ * kept elsewhere, such as a hosted game's in `/var`, is reached from the node the link opens.
+ *
+ * What lets a socket open has to go on doing so (`../socket-grants.ts`): it closes with 4403 once its
+ * session has signed out or signed in as someone else, or its access — its account's groups counted
+ * as they are now, the link's creator's for a connection through a link — no longer reaches the node.
  *
  * What is refused before the socket opens is said in its close frame, which a page can read, as
  * 4000 + the HTTP status the same refusal would get (`NODE_SOCKET_CLOSE`).
  */
 
-import { ADMIN_UID, isVisitor, linkLive } from '../../../lib/access/mod.ts';
-import { holdThroughHidden } from '../../../lib/auth/hidden.ts';
+import { ADMIN_ACCESS, ADMIN_UID, GUEST_ACCESS, isVisitor, linkLive, storedAccess, verifyAccess } from '../../../lib/access/mod.ts';
+import { withGroupsOfNow } from '../../../lib/auth/member-gids.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 import type { Access } from '../../../lib/access/types.ts';
 import { holdLinkSocket, isLinkExpired, linkSocketAccess, readLinkRecord } from '../../../lib/links/mod.ts';
 import { createLogger } from '../../../managers/logger/mod.ts';
 import { isStreamReader, STREAM_READER_BUFFER } from '../../../registries/stream/types.ts';
 import type { ResourceHandleIf } from '../../../registries/types.ts';
-import { NodeAccessDeniedError, NodeFrozenError, NodeNotFoundError, NodeReadonlyError } from '../../../vfs/mod.ts';
+import type { NodeId } from '../../../vfs/node.ts';
+import { NodeAccessDeniedError, type NodeEntry, NodeFrozenError, NodeNotFoundError, NodeReadonlyError } from '../../../vfs/mod.ts';
 import { isSocketConnection, type SocketConnection } from '../../../registries/socket/types.ts';
+import { isSessionNode } from '../../../vfs/types/session.ts';
 import { NODE_TYPE_SOCKET } from '../../../vfs/types/socket.ts';
 import { NODE_TYPE_STREAM } from '../../../vfs/types/stream.ts';
-import { hiddenTaken } from '../hidden-taken.ts';
 import { getSession, refusesGuest } from '../session.ts';
+import type { SocketGrants } from '../socket-grants.ts';
 import type { HttpServerConfig } from '../types.ts';
 import { type OpenSockets, type ServerSocket, serverSocket } from '../ws/open-sockets.ts';
 
@@ -48,9 +53,11 @@ type Mode = 'r' | 'w' | 'rw';
 type Refusal = { code: number; reason: string };
 /** Whom a socket acts as: its access, whether it counts as a visitor's, and the session it acts as, when it does. */
 type Grant = { access: Access; visitor: boolean; sessionPath?: string };
-/** The share link a visitor's connection to a socket node was opened through, and until when it lasts. */
+/** The share link a visitor's socket was opened through, and until when it lasts. */
 type ViaLink = { id: string; expiresAt?: number };
-type SocketConfig = HttpServerConfig & { sockets: OpenSockets };
+type SocketConfig = HttpServerConfig & { sockets: OpenSockets; grants: SocketGrants };
+/** A node open for a socket. */
+type OpenNode = { handle: ResourceHandleIf; id: NodeId };
 
 /** Whether `req` asks to become a WebSocket. */
 export const isWebSocketUpgrade = (req: Request): boolean => req.headers.get('upgrade')?.toLowerCase() === 'websocket';
@@ -78,23 +85,25 @@ async function socketAccess(config: SocketConfig, req: Request, url: URL, path: 
     const access = config.devices?.fileTicketAccess(ticket, path);
     return access ? { access, visitor: isVisitor(access) } : refusal(NODE_SOCKET_CLOSE.forbidden, 'the ticket has run out or is for another file');
   }
-  const { access, sessionPath } = await getSession(config, req.headers, { create: false, refresh: false });
-  if (await refusesGuest(config, access)) return refusal(NODE_SOCKET_CLOSE.signIn, 'sign in first');
-  return { access, visitor: isVisitor(access), sessionPath };
+  const { access: signedIn, sessionPath } = await getSession(config, req.headers, { create: false, refresh: false });
+  if (await refusesGuest(config, signedIn)) return refusal(NODE_SOCKET_CLOSE.signIn, 'sign in first');
+  const access = await withGroupsOfNow(config.vfs, signedIn);
+  if (!access) return refusal(NODE_SOCKET_CLOSE.forbidden, 'the account is disabled or gone');
+  return { access, visitor: isVisitor(access), ...(sessionPath ? { sessionPath } : {}) };
 }
 
 /** Open the node at `path` as `access`, or say why not; a connection's messages go over `port` when it is given. */
-async function openNode(config: SocketConfig, access: Access, path: string, mode: Mode, port?: MessagePort): Promise<ResourceHandleIf | Refusal> {
+async function openNode(config: SocketConfig, access: Access, path: string, mode: Mode, port?: MessagePort): Promise<OpenNode | Refusal> {
   try {
     const entry = await config.vfs.resolvePath(access, path);
     const node = await config.vfs.get(access, entry);
     if (node.type === NODE_TYPE_SOCKET) {
       if (mode !== 'rw') return refusal(NODE_SOCKET_CLOSE.badRequest, `a socket node is connected to, with mode=rw; ${path} is one`);
-      return await config.vfs.open(access, entry, { mode: 'r+', port });
+      return { handle: await config.vfs.open(access, entry, { mode: 'r+', port }), id: node.id };
     }
     if (node.type !== NODE_TYPE_STREAM) return refusal(NODE_SOCKET_CLOSE.badRequest, `a socket opens a stream or a socket node; ${path} is a ${node.type}`);
     if (mode === 'rw') return refusal(NODE_SOCKET_CLOSE.badRequest, 'a stream is read or written, not both: open one socket for each, or use a socket node');
-    return await config.vfs.open(access, entry, { mode });
+    return { handle: await config.vfs.open(access, entry, { mode }), id: node.id };
   } catch (error) {
     const refused = openRefusal(error, path);
     if (refused) return refused;
@@ -119,28 +128,33 @@ async function reachesThroughLink(vfs: SocketConfig['vfs'], access: Access, crea
 }
 
 /**
- * Connect a share link's visitor to the socket node at `path` as the link's creator, when the link
- * was made with `--sockets`, the path is under what it opens, the node made before the link or
- * since, and the visitor reaches it there (`reachesThroughLink`). Undefined for anything else, which
- * is then opened as the visitor, and refused like any write of theirs.
+ * The socket node at `path` as a share link's visitor (`access`) connects to it, with the link's
+ * creator's access, when the link was made with `--sockets`, the path is under what it opens, the
+ * node made before the link or since, and the visitor reaches it there (`reachesThroughLink`).
+ * Undefined for anything else.
  */
-async function openThroughLink(
-  config: SocketConfig,
-  access: Access,
-  path: string,
-  port?: MessagePort,
-): Promise<{ handle: ResourceHandleIf; link: ViaLink } | Refusal | undefined> {
+async function socketThroughLink(vfs: SocketConfig['vfs'], access: Access, path: string): Promise<{ creator: Access; entry: NodeEntry; link: ViaLink } | undefined> {
   const link = access.link;
   if (!link?.uid || !linkLive(access)) return undefined;
+  const creator = await linkSocketAccess(vfs, link.id);
+  const root = creator?.opens.find((opened) => path.startsWith(opened === '/' ? '/' : `${opened}/`));
+  if (!creator || root === undefined) return undefined;
+  if (!await reachesThroughLink(vfs, access, creator.access.uid, root, path)) return undefined;
+  const entry = await vfs.resolvePath(creator.access, path);
+  if ((await vfs.get(creator.access, entry)).type !== NODE_TYPE_SOCKET) return undefined;
+  return { creator: creator.access, entry, link: { id: link.id, ...(creator.expiresAt !== undefined ? { expiresAt: creator.expiresAt } : {}) } };
+}
+
+/**
+ * Connect a share link's visitor to the socket node at `path` as the link's creator
+ * (`socketThroughLink`). Undefined for what the link does not connect to, which is then opened as the
+ * visitor, and refused like any write of theirs.
+ */
+async function openThroughLink(config: SocketConfig, access: Access, path: string, port?: MessagePort): Promise<OpenNode & { link: ViaLink } | Refusal | undefined> {
   try {
-    const creator = await linkSocketAccess(config.vfs, link.id);
-    const root = creator?.opens.find((opened) => path.startsWith(opened === '/' ? '/' : `${opened}/`));
-    if (!creator || root === undefined) return undefined;
-    if (!await reachesThroughLink(config.vfs, access, creator.access.uid, root, path)) return undefined;
-    const opened = await config.vfs.resolvePath(creator.access, path);
-    if ((await config.vfs.get(creator.access, opened)).type !== NODE_TYPE_SOCKET) return undefined;
-    const handle = await config.vfs.open(creator.access, opened, { mode: 'r+', port });
-    return { handle, link: { id: link.id, ...(creator.expiresAt !== undefined ? { expiresAt: creator.expiresAt } : {}) } };
+    const through = await socketThroughLink(config.vfs, access, path);
+    if (!through) return undefined;
+    return { handle: await config.vfs.open(through.creator, through.entry, { mode: 'r+', port }), id: through.entry.id, link: through.link };
   } catch (error) {
     const refused = openRefusal(error, path);
     if (refused) return refused;
@@ -148,11 +162,64 @@ async function openThroughLink(
   }
 }
 
+/** Whom the socket `grant` opened acts as now, or undefined when its sign-in is over: signed out, another's, or its account gone. */
+async function accessNow(config: SocketConfig, grant: Grant): Promise<Access | undefined> {
+  if (grant.sessionPath === undefined) return await withGroupsOfNow(config.vfs, grant.access);
+  const session = await config.vfs.get(ADMIN_ACCESS, grant.sessionPath).catch((error) => {
+    if (error instanceof NodeNotFoundError) return undefined;
+    throw error;
+  });
+  const access = session && isSessionNode(session) && !session.attrs.expired ? storedAccess(session.attrs.access) : GUEST_ACCESS;
+  // Someone signed in reads and writes in their own name, which a session signed out or in anew no longer has.
+  if (!isVisitor(grant.access) && access.uid !== grant.access.uid) return undefined;
+  if (await refusesGuest(config, access)) return undefined;
+  return await withGroupsOfNow(config.vfs, access);
+}
+
+/** Whether `access` opens the node `id` in `mode` at `path`, through its share link when the socket was (`throughLink`). */
+async function opensAt(vfs: SocketConfig['vfs'], access: Access, path: string, { id, mode, throughLink }: Pick<Opened, 'id' | 'mode' | 'throughLink'>): Promise<boolean> {
+  try {
+    const through = throughLink ? await socketThroughLink(vfs, access, path) : undefined;
+    if (throughLink && !through) return false;
+    const as = through?.creator ?? access;
+    const node = await vfs.get(as, through?.entry ?? await vfs.resolvePath(as, path));
+    return node.id === id && (mode === 'rw' ? ['r', 'w'] as const : [mode]).every((level) => verifyAccess(as, node.props, level));
+  } catch (error) {
+    if (error instanceof NodeNotFoundError || error instanceof NodeAccessDeniedError) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether what opened a socket would open it now, at its path or at another its node has. True as
+ * well once the node, or the share link the socket was opened through, is gone: those end it
+ * themselves, with 4410.
+ */
+async function stillOpens(config: SocketConfig, opened: Opened): Promise<boolean> {
+  const { vfs } = config;
+  const { id, path, grant, link } = opened;
+  if ((await vfs.getNodesByIds(ADMIN_ACCESS, [id])).size === 0) return true;
+  if (link) {
+    const record = await readLinkRecord(vfs, link.id);
+    if (!record || isLinkExpired(record.attrs)) return true;
+  }
+  const access = await accessNow(config, grant);
+  if (!access) return false;
+  if (await opensAt(vfs, access, path, opened)) return true;
+  for (const other of (await vfs.resolveIdPaths(ADMIN_ACCESS, [id])).get(id) ?? []) {
+    if (other !== path && await opensAt(vfs, access, other, opened)) return true;
+  }
+  return false;
+}
+
 /** Close `socket` with `code` and `reason` once it is open, or now when it is. */
 const closeSocket = (socket: WebSocket, code: number, reason: string): void => serverSocket(socket).close(code, reason);
 
-/** A node opened for a socket, and what its socket is counted against and closed by. */
-type Opened = { handle: ResourceHandleIf; path: string; mode: Mode; visitor?: string; viaLink?: ViaLink; heldBy?: string };
+/**
+ * A node opened for a socket, whom it was opened as, and what its socket is counted against and
+ * closed by: the share link its access holds, and whether the link's creator's access opened it.
+ */
+type Opened = OpenNode & { path: string; mode: Mode; grant: Grant; visitor?: string; link?: ViaLink; throughLink?: boolean };
 
 /**
  * Open the node a WebSocket upgrade on `/file/<path>` asks for, or say why not: in the close frame of
@@ -179,22 +246,20 @@ async function openForSocket(
     return new Response('too many connections', { status: 429, headers: { 'Retry-After': '60' } });
   }
   const through = mode === 'rw' ? await openThroughLink(config, grant.access, path, port) : undefined;
-  if (through && 'handle' in through) return { handle: through.handle, path, mode, visitor, viaLink: through.link };
-  const handle = through ?? await openNode(config, grant.access, path, mode, port);
-  if ('code' in handle) return { ...handle, visitor };
-  const hidden = grant.sessionPath !== undefined && await hiddenTaken(config.vfs, grant.access, path, mode === 'rw' ? ['r', 'w'] : [mode]);
-  return { handle, path, mode, visitor, ...(hidden ? { heldBy: grant.sessionPath } : {}) };
+  if (through && 'handle' in through) return { ...through, path, mode, grant, visitor, throughLink: true };
+  const node = through ?? await openNode(config, grant.access, path, mode, port);
+  if ('code' in node) return { ...node, visitor };
+  const { link } = grant.access;
+  return { ...node, path, mode, grant, visitor, ...(link?.uid ? { link: { id: link.id, expiresAt: link.expiresAt } } : {}) };
 }
 
-/** Close `socket` when what let it open is taken back: its share link, or its session's sight of hidden nodes. */
-function endWithGrant(config: SocketConfig, socket: ServerSocket, { path, mode, viaLink, heldBy }: Opened, from: string | undefined): void {
-  if (viaLink) {
-    logger.info('a share link connected to a socket node', { link: viaLink.id, path, from });
-    endWithLink(config, socket, viaLink);
-  } else {
-    logger.debug('a socket opened a node', { path, mode, from });
-  }
-  if (heldBy) socket.onClose(holdThroughHidden(heldBy, (reason) => socket.close(NODE_SOCKET_CLOSE.forbidden, reason)));
+/** Close `socket` when what let it open is taken back: its share link, or its access to the node. */
+function endWithGrant(config: SocketConfig, socket: ServerSocket, opened: Opened, from: string | undefined): void {
+  const { path, mode, grant, link, throughLink } = opened;
+  if (throughLink) logger.info('a share link connected to a socket node', { link: link?.id, path, from });
+  else logger.debug('a socket opened a node', { path, mode, from });
+  if (link) endWithLink(config, socket, link);
+  config.grants.hold(socket, { id: opened.id, path, sessionPath: grant.sessionPath, stands: () => stillOpens(config, opened) });
 }
 
 /**
@@ -250,7 +315,7 @@ export async function connectFrontSocket(
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
- * Close `socket` with 4410 when the link it connected through is turned off, or once it has
+ * Close `socket` with 4410 when the link it was opened through is turned off, or once it has
  * expired: its expiry is read again when it comes, so one put off since keeps the socket open.
  */
 function endWithLink(config: SocketConfig, socket: ServerSocket, link: ViaLink): void {

@@ -173,6 +173,24 @@ pgTest('PgStore batched moves and links under a path', async (t) => {
       assertEquals((await vfs.audit(ADMIN_ACCESS, { pathPrefix: '/archive/trip', op: 'move', limit: 10 })).length, 1);
     });
 
+    await t.step('renameLinks: the links named after a node are renamed with it, and a relation stays paired', async () => {
+      await mkdirp('/tree/mum/children');
+      await mkdirp('/tree/kid/parents');
+      await mkdirp('/tree/photo');
+      await link('/tree/mum/children', 'kid', '/tree/kid', { relation: { label: 'parent', peerLink: '/tree/kid/parents/mum' } });
+      await link('/tree/kid/parents', 'mum', '/tree/mum', { relation: { label: 'child', peerLink: '/tree/mum/children/kid' } });
+      await link('/tree/photo', 'photographer', '/tree/kid');
+
+      const [moved] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/tree/kid', to: '/tree/Kid' }], { renameLinks: true });
+
+      assertEquals([value(moved).relinked, value(moved).linksRenamed], [2, 1]);
+      assertEquals(await targetOf('/tree/mum/children/Kid'), '/tree/Kid');
+      assertEquals(await targetOf('/tree/photo/photographer'), '/tree/Kid');
+      const peerOf = async (path: string) => (await vfs.get<RelationAttrs>(ADMIN_ACCESS, path, { readlink: true })).attrs.relation?.peerLink;
+      assertEquals(await peerOf('/tree/mum/children/Kid'), '/tree/Kid/parents/mum');
+      assertEquals(await peerOf('/tree/Kid/parents/mum'), '/tree/mum/children/Kid');
+    });
+
     await t.step('moved edges go to the tail of their new parent, in the order given', async () => {
       await mkdirp('/order/src');
       await mkdirp('/order/dst');

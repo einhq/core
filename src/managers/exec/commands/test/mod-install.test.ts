@@ -21,6 +21,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import type {
+  HealthAnswer,
   ModuleChangelog,
   ModuleEntry,
   ModuleGroups,
@@ -30,6 +31,8 @@ import type {
   ModuleSearch,
   SystemInfo,
 } from '../../../../lib/api/mod.ts';
+import { MODULE_API_VERSION } from '../../../../modules/mod.ts';
+import { CORE_API_FILE } from '../mod/core-outdated.ts';
 import { FakeForge, type Files, moduleFiles } from '../../../../testing/fake-forge.ts';
 import { createTestContext, type ShellClient } from '../../../../testing/mod.ts';
 
@@ -283,7 +286,7 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
 
       const search = await client.execJson<ModuleSearch>('mod search reef');
       assertEquals(search.modules.map((module) => [module.release, module.version, module.commit, module.compatible, module.newest]), [
-        ['v0.1.1', '0.1.1', runnable, true, { release: 'v0.2.0', version: '0.2.0', coreApi: '^99.0.0' }],
+        ['v0.1.1', '0.1.1', runnable, true, { release: 'v0.2.0', version: '0.2.0', coreApi: '^99.0.0', core: 'too-old' }],
       ]);
       assertStringIncludes(await run('mod search reef'), 'reef 0.1.1 (0.2.0 needs core API ^99.0.0, this is ');
 
@@ -411,7 +414,10 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       await forge.publish('acme', 'module-swell', moduleFiles('swell', '0.3.0', 'swell 0.3.0', { coreApi: '^99.0.0' }), { tag: 'v0.3.0' });
       const [behind] = await outdated('swell');
       assertEquals([behind.target, behind.latest, behind.behind], [repository, { ref: 'v0.2.0', commit: next, version: '0.2.0' }, true]);
-      assertEquals(await run('mod outdated swell'), 'swell 0.1.0 → 0.2.0 (v0.2.0)');
+      assertEquals(
+        await run('mod outdated swell'),
+        `swell 0.1.0 → 0.2.0 (v0.2.0)\nswell 0.3.0 cannot be installed: it needs core API ^99.0.0, and this core provides ${MODULE_API_VERSION}: EiN is too old for it`,
+      );
 
       // From its branch, a new commit on it is behind, the same version or not; a commit pinned is left out.
       await forge.publish('acme', 'module-swell', moduleFiles('swell', '0.3.1', 'swell main'));
@@ -423,6 +429,67 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       assert((await install(`swell@${old}`)).success);
       assertEquals(await outdated('swell'), []);
       await client.execString('mod-remove --force swell');
+    });
+
+    await t.step('mod outdated says what this core cannot run, what is only a prerelease, and which modules a newer core leaves out', async () => {
+      const outdated = async (args: string) => await client.execJson<ModuleOutdated>(`mod outdated ${args}`);
+      const own = (await client.execJson<SystemInfo>('system-info')).version;
+      const publishCore = (version: string, api: string) =>
+        forge.publish('acme', 'core', { [CORE_API_FILE]: `/** The module API. */\nexport const MODULE_API_VERSION = '${api}';\n` }, { tag: `v${version}` });
+
+      const old = await forge.publish('acme', 'module-ebb', moduleFiles('ebb', '0.1.0', 'ebb 1'), { tag: 'v0.1.0' });
+      await forge.publish('acme', 'module-flow', moduleFiles('flow', '0.1.0', 'flow 1'), { tag: 'v0.1.0' });
+      await forge.publish('acme', 'module-moon', moduleFiles('moon', '0.1.0', 'moon 1', { coreApi: `>=${MODULE_API_VERSION}` }), { tag: 'v0.1.0' });
+      assert((await install('ebb flow moon')).success);
+
+      // The core that runs is the newest: nothing is said of it.
+      await publishCore(own!, MODULE_API_VERSION);
+      assertEquals((await outdated('ebb')).core, { version: own!, api: MODULE_API_VERSION, leaves: [] });
+
+      // A newer one, with a release of ebb for it, which this core passes over, and only a prerelease of flow.
+      await publishCore('98.0.0', '99.0.0');
+      await forge.publish('acme', 'module-ebb', moduleFiles('ebb', '0.2.0', 'ebb 2', { coreApi: '^99.0.0' }), { tag: 'v0.2.0' });
+      await forge.publish('acme', 'module-flow', moduleFiles('flow', '0.2.0-dev.1', 'flow 2', { coreApi: '^99.0.0' }), { tag: 'v0.2.0-dev.1' });
+      const { modules, core } = await outdated('ebb flow moon');
+      const accepts = `^${MODULE_API_VERSION}`;
+      assertEquals(core.latest, { ref: 'v98.0.0', version: '98.0.0', api: '99.0.0' });
+      assertEquals(core.leaves.filter((each) => ['ebb', 'flow', 'moon'].includes(each.name)), [
+        { name: 'ebb', version: '0.1.0', coreApi: accepts, core: 'too-new', fix: { ref: 'v0.2.0', version: '0.2.0' } },
+        { name: 'flow', version: '0.1.0', coreApi: accepts, core: 'too-new', unreleased: { ref: 'v0.2.0-dev.1', version: '0.2.0-dev.1' } },
+      ]);
+      const [ebb, flow] = modules;
+      assertEquals([ebb.behind, ebb.latest.commit, ebb.passed], [false, old, { ref: 'v0.2.0', version: '0.2.0', coreApi: '^99.0.0', core: 'too-old' }]);
+      assertEquals([flow.behind, flow.unreleased], [false, { ref: 'v0.2.0-dev.1', version: '0.2.0-dev.1', coreApi: '^99.0.0', core: 'too-old' }]);
+      const said = await run('mod outdated ebb flow moon');
+      assertStringIncludes(said, `  ebb 0.1.0 needs core API ${accepts}: EiN installs 0.2.0 (v0.2.0), which runs on it, as it starts`);
+      assertStringIncludes(said, `  flow 0.1.0 needs core API ${accepts} and will not work: 0.2.0-dev.1, which runs on it, is not released`);
+      assertStringIncludes(
+        said,
+        `ebb 0.2.0 cannot be installed: it needs core API ^99.0.0, and this core provides ${MODULE_API_VERSION}: EiN is too old for it, and EiN 98.0.0 is not`,
+      );
+      assertStringIncludes(said, 'flow 0.2.0-dev.1 is a newer build, not released');
+      assertEquals(said.includes('moon'), false);
+      assertStringIncludes((await install('ebb@v0.2.0')).error ?? '', 'EiN is too old for it: update EiN first');
+
+      // Another core than the newest, named by its version or a branch.
+      assertEquals((await outdated(`--core ${own} ebb`)).core.leaves, []);
+      assertEquals((await outdated('--core main ebb')).core.latest, { ref: 'main', api: '99.0.0' });
+      // For an older core, an older release of the module does.
+      await forge.publish('acme', 'module-ebb', moduleFiles('ebb', '0.0.9', 'ebb 0', { coreApi: '^0.1.0' }), { tag: 'v0.0.9' });
+      await forge.publish('acme', 'core', { [CORE_API_FILE]: "export const MODULE_API_VERSION = '0.1.0';\n" }, { branch: 'old' });
+      assertEquals((await outdated('--core old ebb')).core.leaves.find((each) => each.name === 'ebb')?.fix, { ref: 'v0.0.9', version: '0.0.9' });
+      assertStringIncludes((await outdated('--core 97.0.0 ebb')).core.problem ?? '', "'97.0.0'");
+
+      // One installed that asks for an older core's API does not work, with nothing newer to update to, and health says so.
+      await client.execString(`echo '{"name":"ebb","version":"0.1.0","coreApi":"^0.1.0"}' > $MOD_INSTALL_PATH/ebb/mod.json`);
+      assertEquals((await client.exec('mod setup ebb')).success, false);
+      assertEquals((await outdated('ebb')).modules[0].unmet, { coreApi: '^0.1.0', core: 'too-new' });
+      const health = await client.execJson<HealthAnswer>('health');
+      assertEquals(health.verdict, 'needs-person');
+      assertStringIncludes(health.checks.find((check) => check.name === 'module ebb')?.reason ?? '', 'EiN is too new for it, and a newer release of ebb is needed');
+
+      await client.execString('mod-remove --force ebb && mod-remove --force flow && mod-remove --force moon');
+      forge.repositories.delete('acme/core');
     });
 
     await t.step('modules named together are one change: a release that breaks its dependents goes in with theirs, and mod outdated says which go together', async () => {

@@ -94,6 +94,11 @@ class ApiShellWebSocketHandler extends BaseWebSocketHandler {
 
     await this.shell.open();
 
+    // Nothing is ever typed here, so a command that reads stdin finds its end unless its exec sends some.
+    const stdin = await this.shell.openIOHandle('rawStdin', 'w');
+    await stdin.writeEOF();
+    await stdin.close();
+
     if (this.closing || isWebSocketClosed(this.ws)) {
       return;
     }
@@ -181,7 +186,8 @@ class ApiShellWebSocketHandler extends BaseWebSocketHandler {
    * Handle exec message - execute command and return result. With `json` false the script
    * runs without `JSON_OUTPUT` and its stdout comes back as the text a terminal would show:
    * the chat drawer's approval card is for a person, not a parser. `stdin` is what the script
-   * reads as its stdin: text a command takes as `-`, which no command string has to carry.
+   * reads as its stdin: text a command takes as `-`, which no command string has to carry. Without
+   * it the script reads end of file at once.
    *
    * A result says `read: true` when nothing in the script wrote (`onWrite`): the Web UI keeps
    * such an answer, and only such, to show while EiN is out of reach.

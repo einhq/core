@@ -8,11 +8,12 @@
  * module is worse than one that refused to install.
  */
 
-import { canParse, parse, parseRange, satisfies } from '@std/semver';
+import { canParse, greaterThanRange, parse, parseRange, satisfies, tryParseRange } from '@std/semver';
 import { inRange } from './version.ts';
 import { join } from '@std/path';
 import type { Access } from '../lib/access/mod.ts';
 import type { NodeVFS } from '../vfs/mod.ts';
+import type { CoreFit } from '../lib/api/mod.ts';
 import { validateConfigOption } from '../lib/config/registry.ts';
 import { contributionsOf, validateContributions } from '../lib/contributions/registry.ts';
 import { manifestConfigOptions, MODULE_API_VERSION, type ModuleManifest } from './types.ts';
@@ -24,6 +25,18 @@ export type ValidationResult = {
   errors: string[];
   /** Things worth saying but not worth refusing over. */
   warnings: string[];
+};
+
+/**
+ * How a core that provides the module API `api`, this one's by default, stands to the range a module
+ * asks for; nothing when it asks for none that parses.
+ */
+export const coreFit = (coreApi: string | null | undefined, api = MODULE_API_VERSION): CoreFit | undefined => {
+  const range = coreApi ? tryParseRange(coreApi) : undefined;
+  if (!range) return undefined;
+  const provided = parse(api);
+  if (satisfies(provided, range)) return 'fits';
+  return greaterThanRange(provided, range) ? 'too-new' : 'too-old';
 };
 
 /** Check `coreApi` against the contract this core provides. */
@@ -46,9 +59,10 @@ export const checkCoreApi = (manifest: ModuleManifest): ValidationResult => {
   }
 
   if (!satisfies(parse(MODULE_API_VERSION), range)) {
-    errors.push(
-      `${manifest.name}: needs @ein/client ${manifest.coreApi}, this core provides ${MODULE_API_VERSION}`,
-    );
+    const cure = coreFit(manifest.coreApi) === 'too-new'
+      ? `EiN is too new for it, and a newer release of ${manifest.name} is needed`
+      : 'EiN is too old for it: update EiN first';
+    errors.push(`${manifest.name}: needs @ein/client ${manifest.coreApi}, this core provides ${MODULE_API_VERSION}: ${cure}`);
   }
 
   return { errors, warnings };

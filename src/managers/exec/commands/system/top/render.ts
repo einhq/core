@@ -320,6 +320,7 @@ const workLines = (data: TopData, width: number, now: number): Row[] => {
     work,
     attention: data.attention ?? { needsPerson: 0, input: 0 },
     services: data.serviceChecks ?? [],
+    modules: data.moduleChecks ?? [],
   }, now);
   lines.push([span(health.summary, `1;${VERDICT_STYLE[health.verdict]}`)]);
   for (const check of health.checks) {

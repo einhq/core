@@ -11,6 +11,7 @@ import { assert, assertEquals, assertRejects } from '@std/assert';
 import { isSocketListener } from '../../../registries/socket/types.ts';
 import { NodeAccessDeniedError } from '../../../vfs/mod.ts';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../lib/paths.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 
@@ -43,6 +44,15 @@ Deno.test({
   const own = baseUrl.replace('localhost', '127.0.0.1');
   const host = new URL(own).host;
   const wsBase = own.replace('http', 'ws');
+  // Their accounts, all but cecilia's in the group `club`.
+  await vfs.create(ADMIN_ACCESS, 'group', GROUPS_PATH, 'club', { props: { mode: 0o755 }, attrs: { gid: 4200 } });
+  await vfs.create(ADMIN_ACCESS, 'directory', `${GROUPS_PATH}/club`, 'users', { props: { mode: 0o755 } });
+  for (const [name, { uid, gid }] of Object.entries({ anna: ANNA, bertil: BERTIL, cecilia: CECILIA })) {
+    await vfs.create(ADMIN_ACCESS, 'user', USERS_PATH, name, { props: { mode: 0o755 }, attrs: { name, uid, gid } });
+    if (name !== 'cecilia') {
+      await vfs.create(ADMIN_ACCESS, 'softlink', `${GROUPS_PATH}/club/users`, name, { props: { softlink: `${USERS_PATH}/${name}` } });
+    }
+  }
   const anna = (await harness.createHttpSession(ANNA)).cookie;
   const bertil = (await harness.createHttpSession(BERTIL)).cookie;
   const cecilia = (await harness.createHttpSession(CECILIA)).cookie;
@@ -118,6 +128,15 @@ Deno.test({
       assertEquals([both.code, both.reason], [NODE_SOCKET_CLOSE.badRequest, 'a stream is read or written, not both: open one socket for each, or use a socket node']);
       assertEquals((await refused('/groups/club/notes.txt', 'mode=r', { cookie: anna })).code, NODE_SOCKET_CLOSE.badRequest);
       assertEquals((await refused('/groups/club/nothing', 'mode=r', { cookie: anna })).code, NODE_SOCKET_CLOSE.notFound);
+    });
+
+    await t.step('a refusal whose reason is longer than a close frame carries is cut to it', async () => {
+      const path = `/groups/club/${'å'.repeat(100)}`;
+      for (const mode of ['r', 'rw']) {
+        const { code, reason } = await refused(path, `mode=${mode}`, { cookie: anna });
+        assertEquals(code, NODE_SOCKET_CLOSE.notFound);
+        assert(new TextEncoder().encode(reason).length > 120 && `no node at ${path}`.startsWith(reason), reason);
+      }
     });
 
     await t.step("the node's own check decides: no group, no read; read alone, no write; the guest signs in first", async () => {

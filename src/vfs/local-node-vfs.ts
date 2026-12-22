@@ -252,6 +252,8 @@ type PlannedMove = {
   toName: string;
   from: NodePath;
   to: NodePath;
+  /** A link renamed with the node it leads to (`renameLinks`): no move the caller asked for, so it has no result. */
+  ofLink?: true;
 };
 
 /** A planned move as its chunk read it before locking: the node at the source, and the one its destination name holds. */
@@ -262,16 +264,17 @@ type AcceptedMove<T extends NodeAttrs> = ReadMove & { node: Node<T>; oldParent: 
 
 /**
  * A chunk of moves read before its transaction: the moves still to make, the nodes they touch —
- * parents, the moved nodes and those their destination names hold — and the links to re-point.
+ * parents, the moved nodes and those their destination names hold — and the links to re-point,
+ * among them `peerIds`, the other halves of the relation links it moves.
  * The two sets of ids are its lock set.
  */
-type MovePlan = { moves: ReadMove[]; nodeIds: NodeId[]; linkIds: Set<NodeId> };
+type MovePlan = { moves: ReadMove[]; nodeIds: NodeId[]; linkIds: Set<NodeId>; peerIds: NodeId[] };
 
 /** An `unlinkMany` edge with its parent resolved; `path` is in the caller's paths. */
 type PlannedUnlink = { index: number; parent: NodeEntry; name: string; path: NodePath };
 
-/** A link a chunk re-points: the link as read, the move it follows, and its change. */
-type Relink = { link: Node; move: PlannedMove; change: NodeUpdate };
+/** A link a chunk re-points: the link as read, its change, and the move its target follows, if it is not `peerLink` alone that changes. */
+type Relink = { link: Node; move?: PlannedMove; change: NodeUpdate };
 
 /** The links to a chunk's moves changed between reading them and taking the locks: the lock set is stale. */
 class LinksChangedError extends NodeInvalidOperationError {
@@ -312,6 +315,9 @@ const movedPath = <M extends { from: NodePath; to: NodePath }>(moves: M[]): (pat
     return undefined;
   };
 };
+
+/** Where the root of the store a move is in stands in the caller's paths, which `from` is one of: `''` for the root itself. */
+const rootOf = (move: PlannedMove): NodePath => move.from.slice(0, move.from.length - join(move.fromParent.vfsAbsPath, move.fromName).length);
 
 /** A node a copy will write, with its children, read before the copy writes anything. */
 type CopyPlan = { node: Node; sourcePath: NodePath; name: string; children: CopyPlan[] };
@@ -375,7 +381,7 @@ const changedAttrNames = (before: NodeAttrs, after: NodeAttrs): string[] => {
 const ACCESS_PROPS = ['mode', 'uid', 'gid', 'acl'] as const;
 
 /** Of `ACCESS_PROPS`, those whose value differs between two snapshots of one node. */
-const changedAccessProps = (before: NodeProps, after: NodeProps): string[] =>
+export const changedAccessProps = (before: NodeProps, after: NodeProps): string[] =>
   ACCESS_PROPS.filter((name) => JSON.stringify(before[name] ?? null) !== JSON.stringify(after[name] ?? null));
 
 type LocalNodeVfsOptions = {
@@ -3761,13 +3767,15 @@ export class LocalNodeVFS implements NodeVFS {
     const results: PromiseSettledResult<RenamedNode<T>>[] = new Array(moves.length);
     const made: PlannedMove[] = [];
 
-    for (let start = 0; start < moves.length; start += WRITE_BATCH) {
+    // The links renamed with a move join its chunk, which is that move's alone.
+    const batch = opts.renameLinks ? 1 : WRITE_BATCH;
+    for (let start = 0; start < moves.length; start += batch) {
       if (opts.signal?.aborted) {
         results.fill({ status: 'rejected', reason: opts.signal.reason }, start);
         break;
       }
 
-      const planned = await this.planMoves(access, moves.slice(start, start + WRITE_BATCH), start, results);
+      const planned = await this.planMoves(access, moves.slice(start, start + batch), start, results);
 
       const own: PlannedMove[] = [];
       const mounted = new Map<NodeVFS, PlannedMove[]>();
@@ -3883,7 +3891,7 @@ export class LocalNodeVFS implements NodeVFS {
     results: PromiseSettledResult<RenamedNode<T>>[],
   ): Promise<void> {
     const reject = (move: PlannedMove, reason: unknown) => {
-      results[move.index] = { status: 'rejected', reason };
+      if (!move.ofLink) results[move.index] = { status: 'rejected', reason };
     };
 
     if (!this.store.moveChild && !this.store.moveChildren) {
@@ -3895,7 +3903,8 @@ export class LocalNodeVFS implements NodeVFS {
     const screened = this.screenMoves(moves, reject);
 
     for (let attempt = 0;; attempt++) {
-      const plan = await this.readMoves<T>(screened, opts, results);
+      const links = opts.renameLinks && opts.relink !== false ? await this.linksToRename(access, screened) : [];
+      const plan = await this.readMoves<T>([...screened, ...links], opts, results);
       // A folder leaving its folder takes all it holds along, so not what the caller does not see.
       const leaving = plan.moves.filter((move) => move.fromParent.id !== move.toParent.id);
       const hidden = await this.hiddenIn(access, leaving.map((move) => move.childId));
@@ -3911,8 +3920,10 @@ export class LocalNodeVFS implements NodeVFS {
       try {
         const done = await this.withTransaction([...plan.nodeIds, ...plan.linkIds], (mut) => this.moveBatch<T>(access, mut, plan, opts, refused));
         for (const move of plan.moves) {
+          if (move.ofLink) continue;
           const value = done.get(move.index);
           results[move.index] = value ? { status: 'fulfilled', value } : { status: 'rejected', reason: refused.get(move.index) };
+          if (value && opts.renameLinks) value.linksRenamed = plan.moves.filter((other) => other.ofLink && done.has(other.index)).length;
         }
         return;
       } catch (error) {
@@ -3975,6 +3986,45 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
+   * `renameLinks`: a move for each link to a moved node that bears its old name, to the new one in
+   * the same folder. Left out are links in a folder the caller may not write, and those inside the
+   * moved tree, whose own path changes with it.
+   */
+  private async linksToRename(access: Access, moves: PlannedMove[]): Promise<PlannedMove[]> {
+    const renamed = moves.filter((move) => move.fromName !== move.toName);
+    if (renamed.length === 0 || !this.store.findSoftlinksUnder) return [];
+
+    const links = await this.store.findSoftlinksUnder(renamed.map((move) => move.from), RELINK_LIMIT + 1);
+    const entries = await this.resolveIdEntries(access, links.map((link) => link.id));
+    const folders = await this.readNodes([...new Set([...entries.values()].flat().map((entry) => entry.parentId))]);
+    const named: PlannedMove[] = [];
+    for (const link of links) {
+      const move = renamed.find((move) => move.from === link.props.softlink);
+      if (!move) continue;
+      const above = rootOf(move);
+      for (const { path, parentId } of entries.get(link.id) ?? []) {
+        const folder = folders.get(parentId);
+        const at = above + path;
+        if (basename(path) !== move.fromName || isPathWithin(at, move.from)) continue;
+        if (!folder || !verifyAccess(access, folder.props, 'w') || !verifyAccess(access, folder.props, 'x')) continue;
+        const parent: NodeEntry = { id: parentId, vfs: this, vfsAbsPath: dirname(path), absPath: dirname(at) };
+        named.push({
+          // Past every index of the call, whose results are the caller's.
+          index: Number.MAX_SAFE_INTEGER - named.length,
+          fromParent: parent,
+          fromName: move.fromName,
+          toParent: parent,
+          toName: move.toName,
+          from: at,
+          to: join(dirname(at), move.toName),
+          ofLink: true,
+        });
+      }
+    }
+    return named;
+  }
+
+  /**
    * What a chunk's transaction needs to know before it begins: the node at each source and the
    * one each destination name holds, and the links to re-point, which with the parents make the
    * lock set. A source that is gone while its destination is there was moved by an earlier call
@@ -4014,8 +4064,9 @@ export class LocalNodeVFS implements NodeVFS {
     if (links.length > RELINK_LIMIT) {
       const reason = new NodeInvalidOperationError(`more than ${RELINK_LIMIT} links point into the moved paths; move fewer at a time`);
       for (const move of read) results[move.index] = { status: 'rejected', reason };
-      return { moves: [], nodeIds: [], linkIds: new Set() };
+      return { moves: [], nodeIds: [], linkIds: new Set(), peerIds: [] };
     }
+    const peerIds = opts.relink !== false ? await this.relationPeers(read) : [];
 
     const nodeIds = new Set<NodeId>();
     for (const move of read) {
@@ -4023,7 +4074,22 @@ export class LocalNodeVFS implements NodeVFS {
       if (move.takenId !== undefined) nodeIds.add(move.takenId);
     }
 
-    return { moves: read, nodeIds: [...nodeIds], linkIds: new Set(links.map((link) => link.id)) };
+    return { moves: read, nodeIds: [...nodeIds], linkIds: new Set([...links.map((link) => link.id), ...peerIds]), peerIds };
+  }
+
+  /** The other halves, in this store, of the relation links among `moves`: their `peerLink` names a path that moves. */
+  private async relationPeers(moves: ReadMove[]): Promise<NodeId[]> {
+    const nodes = await this.readNodes<RelationAttrs>(moves.map((move) => move.childId));
+    const peers = new Set<NodeId>();
+    for (const move of moves) {
+      const node = nodes.get(move.childId);
+      const peerLink = node?.props.softlink ? node.attrs.relation?.peerLink : undefined;
+      const above = rootOf(move);
+      if (!peerLink?.startsWith(`${above}/`)) continue;
+      const peer = await this.resolveEntry(ADMIN_ACCESS, peerLink.slice(above.length), { follow: false, readlink: true }).catch(() => undefined);
+      if (peer?.vfs === this) peers.add(peer.id);
+    }
+    return [...peers];
   }
 
   /** The child id of each `(parent, name)` edge there is, keyed by `edgeKey`; in one read where the store can. */
@@ -4087,7 +4153,7 @@ export class LocalNodeVFS implements NodeVFS {
 
         const destId = edges.get(edgeKey(move.toParent.id, move.toName));
         if (destId !== undefined) {
-          if (opts.failIfExists) throw new NodeAlreadyExistsError(move.toParent.id, move.toName);
+          if (opts.failIfExists || move.ofLink) throw new NodeAlreadyExistsError(move.toParent.id, move.toName);
           // Both names already lead to the node, its own or a hard link: nothing changes.
           if (destId === move.childId) {
             done.set(move.index, { node, relinked: 0 });
@@ -4121,8 +4187,10 @@ export class LocalNodeVFS implements NodeVFS {
       }
       accepted = accepted.filter((move) => !refused.has(move.index));
     }
+    // A link is renamed with the node it leads to, or not at all.
+    if (accepted.every((move) => move.ofLink)) accepted = [];
 
-    const relinks = opts.relink !== false && accepted.length > 0 ? await this.relinksFor(access, mut, accepted, plan.linkIds) : [];
+    const relinks = opts.relink !== false && accepted.length > 0 ? await this.relinksFor(access, mut, accepted, plan) : [];
 
     for (const move of accepted) {
       this.declareWrite(mut, move.node.type);
@@ -4160,7 +4228,7 @@ export class LocalNodeVFS implements NodeVFS {
         const node = written.get(link.id);
         // A link that was itself the node a move replaced is gone.
         if (!node) continue;
-        relinked.set(move.index, (relinked.get(move.index) ?? 0) + 1);
+        if (move) relinked.set(move.index, (relinked.get(move.index) ?? 0) + 1);
         const path = paths.get(link.id)?.[0]?.path;
         if (path === undefined) continue;
         const entry: NodeEntry = { id: link.id, vfs: this, vfsAbsPath: path, absPath: path };
@@ -4190,25 +4258,32 @@ export class LocalNodeVFS implements NodeVFS {
    * The links a chunk's moves re-point, read again under its transaction: each must be one the
    * lock set holds, or the set is stale, and one the caller may write, or the chunk fails. The
    * softlink takes the longest moved source it starts with; a relation link's `peerLink` follows
-   * the same moves.
+   * the same moves, also where the other half it names is what moved.
    */
-  private async relinksFor<T extends NodeAttrs>(access: Access, mut: Mutation, moves: AcceptedMove<T>[], locked: Set<NodeId>): Promise<Relink[]> {
+  private async relinksFor<T extends NodeAttrs>(access: Access, mut: Mutation, moves: AcceptedMove<T>[], { linkIds, peerIds }: MovePlan): Promise<Relink[]> {
     if (!this.store.findSoftlinksUnder) return [];
 
     const where = movedPath(moves);
-    const relinks: Relink[] = [];
-    for (const link of await this.store.findSoftlinksUnder(moves.map((move) => move.from), RELINK_LIMIT + 1, mut.tx)) {
-      if (!locked.has(link.id)) throw new LinksChangedError();
-      const target = where(link.props.softlink!);
-      if (!target) continue;
-      assertAccess(access, link, 'w');
+    const links = new Map((await this.store.findSoftlinksUnder(moves.map((move) => move.from), RELINK_LIMIT + 1, mut.tx)).map((link) => [link.id, link]));
+    for (const [id, peer] of await this.readNodes(peerIds.filter((id) => !links.has(id)), mut.tx)) links.set(id, peer);
 
+    const relinks: Relink[] = [];
+    for (const link of links.values()) {
+      if (!linkIds.has(link.id)) throw new LinksChangedError();
+      const target = where(link.props.softlink ?? '');
       const relation = (link.attrs as RelationAttrs).relation;
       const peer = relation?.peerLink ? where(relation.peerLink) : undefined;
+      if (!target && !peer) continue;
+      assertAccess(access, link, 'w');
+
       relinks.push({
         link,
-        move: target.move,
-        change: { id: link.id, props: { softlink: target.path }, ...(relation && peer ? { attrs: { relation: { ...relation, peerLink: peer.path } } } : {}) },
+        move: target?.move,
+        change: {
+          id: link.id,
+          ...(target ? { props: { softlink: target.path } } : {}),
+          ...(relation && peer ? { attrs: { relation: { ...relation, peerLink: peer.path } } } : {}),
+        },
       });
     }
     return relinks;

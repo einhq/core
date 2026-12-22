@@ -1,13 +1,14 @@
 import { Alert, Badge, Box, Button, Code, Group, List, Loader, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconAlertTriangle, IconDownload, IconRefresh, IconServer2 } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ModuleEntry, SupervisedService, SupervisorJob, SupervisorStatus } from '@ein/api';
+import type { CoreOutdated, ModuleEntry, SupervisedService, SupervisorJob, SupervisorStatus } from '@ein/api';
 import { formatDateTime, formatTime } from '../../../lib/datetime.ts';
 import { shq } from '../../../lib/shquote.ts';
 import { notifyBusy, type ProgressToast } from '../../../signals/notify.ts';
 import { execCommand } from '../../../signals/shell-client.ts';
 import { Dialog, DialogActions } from '../../Surface/Dialog.tsx';
 import { Note } from '../Accounts/PanelParts.tsx';
+import { CoreUpdateNotice } from './CoreFitNotes.tsx';
 
 /** How often `supervisor status` is asked while a job runs, and while none does. */
 const RUNNING_POLL_MS = 3_000;
@@ -220,15 +221,18 @@ const askedFor = (service: SupervisedService): string | null => {
 type ServicesPanelProps = {
   supervisor: Supervisor;
   admin: boolean;
+  /** EiN beside its newest release, and the modules that one leaves out (`mod outdated`). */
+  core?: CoreOutdated;
 };
 
 /**
  * The services beside EiN, as the panel the Modules tab opens beside its list: each with its state,
  * the release it runs, and what the modules ask of it; Install for one not installed, and, as for a
- * module, Update to the newer release for one that has one, and Update all when any has. Without a
+ * module, Update to the newer release for one that has one, and Update all when any has, with what
+ * EiN's update does to the modules. Without a
  * supervisor, how the services are installed and updated on the machine instead.
  */
-export function ServicesPanel({ supervisor, admin }: ServicesPanelProps) {
+export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
   const { status, refresh } = supervisor;
   const [installing, setInstalling] = useState<SupervisedService | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -287,6 +291,7 @@ export function ServicesPanel({ supervisor, admin }: ServicesPanelProps) {
           <Text size='sm' style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{problem}</Text>
         </Alert>
       )}
+      <CoreUpdateNotice core={core} />
       {status?.configured && status.services.length > 0 && (
         <Paper withBorder radius='md' className='mrx-module-installed'>
           {status.services.map((service) => (

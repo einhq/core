@@ -191,7 +191,7 @@ export function ModulesTab() {
               {error.message}
             </Alert>
           )}
-          {services ? <ServicesPanel supervisor={supervisor} admin={admin} /> : overview
+          {services ? <ServicesPanel supervisor={supervisor} admin={admin} core={moduleUpdates.answer?.core} /> : overview
             ? (
               <ModulesOverview
                 modules={all}
@@ -223,6 +223,7 @@ export function ModulesTab() {
                 onChanged={refetch}
                 install={install}
                 update={updateOf(selected)}
+                notes={moduleUpdates.notesOf(selected)}
                 onStarted={refreshInstall}
                 onRemoved={() => {
                   refetch();

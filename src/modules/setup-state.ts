@@ -19,6 +19,10 @@ export const recordModuleSetup = (name: string, problems: string[]): void => {
 /** The last setup's outcome, or undefined when the module has not been set up in this process. */
 export const moduleSetupOf = (name: string): ModuleSetup | undefined => byModule.get(name);
 
+/** The modules whose last setup failed, by name, with what went wrong. */
+export const failedModuleSetups = (): [string, string[]][] =>
+  [...byModule].filter(([, setup]) => !setup.ok).map(([name, setup]): [string, string[]] => [name, setup.problems]).sort(([a], [b]) => a.localeCompare(b));
+
 /** Forget a removed module. */
 export const forgetModuleSetup = (name: string): void => {
   byModule.delete(name);

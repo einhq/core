@@ -6,6 +6,7 @@ import { formatDateTime, formatTime } from '../../../lib/datetime.ts';
 import { execCommand } from '../../../signals/shell-client.ts';
 import { ModuleAvatar } from '../../Identity/ModuleAvatar.tsx';
 import { Note } from '../Accounts/PanelParts.tsx';
+import { CoreUpdateNotice, moduleNotes } from './CoreFitNotes.tsx';
 import { moduleState, STATE_COLOR, STATE_LABEL } from './ModuleList.tsx';
 import { capital, jobTitle, ServiceInstallDialog, StateBadge, type Supervisor } from './SupervisedServices.tsx';
 import { namesList, type PlannedUpdate, startUpdate, UpdateDialog } from './UpdateDialog.tsx';
@@ -69,8 +70,8 @@ type ModulesOverviewProps = {
  * What the Modules tab opens on, for the administrator: everything that can be updated, in one place.
  * The modules with a newer release, each from its version to the new one, the others an update takes
  * with it and what holds it, with Update and What's new (its Changes tab), and Update all for every
- * one nothing holds; EiN and the services beside it with a newer release, with Update and Update all,
- * and those modules need that are not installed, with Install; then what needs a look: modules whose
+ * one nothing holds, and those with a newer build this EiN cannot run or that is not released; EiN and the services beside it with a newer release, with Update and Update all,
+ * the modules EiN's update leaves out of its range, and those services modules need that are not installed, with Install; then what needs a look: modules whose
  * setup failed, repositories that did not answer, how the last install went, with its lines when
  * it failed, and the supervisor's last job when it failed. EiN and its services are listed first, and say so: a module's newer release may need the
  * newer EiN, and is offered once EiN is updated.
@@ -83,6 +84,8 @@ export function ModulesOverview({ modules, updates, supervisor, install, onOpenM
 
   const all = updates.answer?.modules ?? [];
   const behind = all.filter((each) => each.behind && modules.some((module) => module.name === each.name && module.installed?.commit === each.commit));
+  // A module that can be updated says it in its own row.
+  const noted = all.filter((each) => !behind.includes(each) && moduleNotes(each).length > 0);
   const free = behind.filter((each) => (each.held ?? []).length === 0);
   const heldBack = behind.filter((each) => (each.held ?? []).length > 0);
   const broken = modules.filter((module) => moduleState(module) !== 'active');
@@ -221,6 +224,7 @@ export function ModulesOverview({ modules, updates, supervisor, install, onOpenM
             ))}
           </Paper>
         )}
+        <CoreUpdateNotice core={updates.answer?.core} />
         {status?.configured && !status.error && newer.length === 0 && missing.length === 0 && down.length === 0 && (
           <Text size='sm' c='dimmed'>
             <IconCheck size={14} style={{ verticalAlign: '-2px' }} /> EiN and every service run their newest release.
@@ -267,6 +271,7 @@ export function ModulesOverview({ modules, updates, supervisor, install, onOpenM
                         <IconAlertTriangle size={12} style={{ verticalAlign: '-1px' }} /> {why}
                       </Text>
                     ))}
+                    {moduleNotes(each).map((note) => <Text key={note} size='xs' c='dimmed' style={{ overflowWrap: 'anywhere' }}>{note}</Text>)}
                     <Anchor component='button' type='button' size='xs' onClick={() => onOpenModule(each.name, 'changes')}>What's new</Anchor>
                   </>
                 }
@@ -286,13 +291,26 @@ export function ModulesOverview({ modules, updates, supervisor, install, onOpenM
             ))}
           </Paper>
         )}
+        {noted.length > 0 && (
+          <Paper withBorder radius='md' className='mrx-module-installed'>
+            {noted.map((each) => (
+              <Row
+                key={each.name}
+                icon={<ModuleAvatar name={each.name} size={28} />}
+                title={<Anchor component='button' type='button' size='sm' fw={600} c='inherit' onClick={() => onOpenModule(each.name)}>{each.name}</Anchor>}
+                lines={moduleNotes(each).map((note) => <Text key={note} size='xs' c='dimmed' style={{ overflowWrap: 'anywhere' }}>{note}</Text>)}
+              />
+            ))}
+          </Paper>
+        )}
         {heldBack.length > 0 && free.length > 0 && (
           <Text size='xs' c='dimmed'>Update all leaves out {namesList(heldBack.map((each) => each.name))}, which would stop other modules working.</Text>
         )}
         {updates.loading && !updates.answer && <Text size='sm' c='dimmed'>Checking for newer releases…</Text>}
         {updates.answer && behind.length === 0 && (
           <Text size='sm' c='dimmed'>
-            <IconCheck size={14} style={{ verticalAlign: '-2px' }} /> Every module mod install fetched is at its newest release.
+            <IconCheck size={14} style={{ verticalAlign: '-2px' }} />{' '}
+            {noted.length > 0 ? 'There is no release to update a module to.' : 'Every module mod install fetched is at its newest release.'}
           </Text>
         )}
         {updates.error && <Text size='sm' c='red'>The modules could not be checked: {updates.error}</Text>}

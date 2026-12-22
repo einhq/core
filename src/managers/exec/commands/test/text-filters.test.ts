@@ -129,9 +129,10 @@ Deno.test({
         'uniq',
         'tr a b',
       ];
+      const shell = await testCtx.harness.openShell({ JSON_OUTPUT: '1' });
       for (const filter of filters) {
-        // A detached job reads the shell's stdin, which nothing writes.
-        const detached = await client.execJson<{ ok: boolean; pid: string }>(`nohup ${filter}`);
+        // A detached job reads its shell's stdin, which here never ends.
+        const detached = JSON.parse((await shell.runAndCapture(`nohup ${filter}`)).stdout) as { ok: boolean; pid: string };
         assertEquals(detached.ok, true, filter);
         const stateOf = async () => {
           const list = await client.execJson<{ pid: string; state: string; exitCode: number | null }[]>('detach --list');
@@ -148,6 +149,7 @@ Deno.test({
         // Ended by SIGTERM, as bash reports it: 128 + 15.
         assertEquals(await stateOf(), { state: 'exited', exitCode: 143 }, filter);
       }
+      await shell.close();
     });
   } finally {
     client.close();

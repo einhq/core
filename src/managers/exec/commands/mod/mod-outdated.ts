@@ -10,11 +10,17 @@
  * nothing newer that does (`updatesTogether`). Every repository is asked at once, and one that does
  * not answer is named rather than failing the others. Names narrow the list to those modules; the
  * others are asked all the same, for what goes with them.
+ *
+ * What this core cannot run is said too: an installed module that asks for a module API it does not
+ * provide, a newest release passed over for that, and a newer build that is only a prerelease where
+ * those are not taken. And core itself: its newest release (or `--core <ref>`) when it is newer than
+ * what runs, with each installed module its module API leaves out (`readCoreOutdated`).
  */
 
 import { join } from '@std/path';
 import { greaterThan, tryParse } from '@std/semver';
-import type { ModuleInstall, ModuleOutdated, OutdatedModule } from '../../../../lib/api/mod.ts';
+import type { CoreOutdated, ModuleBuild, ModuleInstall, ModuleOutdated, OutdatedModule } from '../../../../lib/api/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { MOD_PATH } from '../../../../lib/paths.ts';
 import {
   fetchFile,
@@ -29,10 +35,11 @@ import {
   type Tokens,
 } from '../../../../modules/forge.ts';
 import { readInstallRecord } from '../../../../modules/install.ts';
-import { checkCoreApi, type ModuleManifest, readManifests } from '../../../../modules/mod.ts';
+import { coreFit, MODULE_API_VERSION, type ModuleManifest, readManifests } from '../../../../modules/mod.ts';
 import { mayUseModule } from '../../../../modules/audience.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { readCoreOutdated } from './core-outdated.ts';
 import { FORGE_TIMEOUT_MS, moduleSources, within } from './sources.ts';
 import { type Manifested, updatesTogether } from '../../../../modules/update-plan.ts';
 
@@ -50,6 +57,24 @@ const readManifest = async (cmd: Command, repository: NonNullable<ReturnType<typ
   } catch {
     return undefined;
   }
+};
+
+/** Whether this core provides the module API a manifest asks for; one that names none is taken to run. */
+const runsHere = (manifest: Partial<ModuleManifest>): boolean => (coreFit(manifest.coreApi) ?? 'fits') === 'fits';
+
+/** A build as its `mod.json` describes it, and how this core stands to it. */
+const buildOf = (ref: string, manifest: Partial<ModuleManifest> | undefined, version = versionOf(manifest)): ModuleBuild => {
+  const core = coreFit(manifest?.coreApi);
+  return { ref, ...(version ? { version } : {}), ...(core ? { coreApi: manifest!.coreApi, core } : {}) };
+};
+
+/** The newest prerelease above every release and `version`, the installed one; nothing when there is none. */
+const newerPrerelease = (refs: Refs, version: string | null) => {
+  const [newest] = releases(refs, true);
+  const parsed = tryParse(newest?.version ?? '');
+  const installed = tryParse(version ?? '');
+  // The newest of all is a release when no prerelease is above it.
+  return parsed?.prerelease?.length && (!installed || greaterThan(parsed, installed)) ? newest : undefined;
 };
 
 /**
@@ -75,25 +100,25 @@ export const checkInstalled = async (
   if (!latest) throw new Error(`${record.repository} has no branch or tag '${record.ref}' any more`);
   let latestVersion = latest.commit === record.commit ? version ?? undefined : undefined;
   let manifest: Partial<ModuleManifest> | undefined;
+  let passed: ModuleBuild | undefined;
   if (latest.commit !== record.commit) {
     manifest = await readManifest(cmd, repository, latest.ref, tokens);
-    // A newest release written for another module API gives way to the newest this core runs, as in `mod install`.
-    if (release && manifest && checkCoreApi(manifest as ModuleManifest).errors.length > 0) {
+    // A newest release written for another module API gives way to the newest this core runs, as in
+    // `mod install`; with none, and for a branch, there is nothing to update to.
+    if (manifest && !runsHere(manifest)) {
+      passed = buildOf(latest.ref, manifest);
       const all = releases(refs, prereleases);
-      const older = await findRelease<ModuleManifest>(
-        repository,
-        all.slice(all.findIndex((each) => each.tag === latest!.ref) + 1),
-        tokens,
-        (each) => checkCoreApi(each).errors.length === 0,
-        within(cmd, FORGE_TIMEOUT_MS),
-      );
-      if (older) {
-        latest = { ref: older.release.tag, commit: older.release.commit };
-        manifest = older.manifest;
-      }
+      const older = release
+        ? await findRelease<ModuleManifest>(repository, all.slice(all.findIndex((each) => each.tag === passed!.ref) + 1), tokens, runsHere, within(cmd, FORGE_TIMEOUT_MS))
+        : undefined;
+      latest = older ? { ref: older.release.tag, commit: older.release.commit } : { ref: record.ref, commit: record.commit };
+      manifest = older?.manifest;
     }
-    latestVersion = versionOf(manifest);
+    latestVersion = latest.commit === record.commit ? version ?? undefined : versionOf(manifest);
   }
+
+  const prerelease = release && !prereleases ? newerPrerelease(refs, version) : undefined;
+  const unreleased = prerelease && buildOf(prerelease.tag, await readManifest(cmd, repository, prerelease.tag, tokens), prerelease.version);
 
   const [published, installed] = [tryParse(latestVersion ?? ''), tryParse(version ?? '')];
   const behind = latest.commit !== record.commit && (!release || !published || !installed || greaterThan(published, installed));
@@ -106,10 +131,52 @@ export const checkInstalled = async (
       target,
       latest: { ref: latest.ref, commit: latest.commit, ...(latestVersion ? { version: latestVersion } : {}) },
       behind,
+      ...(passed ? { passed } : {}),
+      ...(unreleased ? { unreleased } : {}),
     },
     dependencies: latest.commit === record.commit ? undefined : manifest?.dependencies ?? {},
     refs,
   };
+};
+
+/** What a core that does not provide the module API a module asks for is to it, and what cures that; `newCore` is one whose update does. */
+const misfit = (build: Pick<ModuleBuild, 'coreApi' | 'core'>, newCore?: string): string =>
+  `needs core API ${build.coreApi}, and this core provides ${MODULE_API_VERSION}: ${
+    build.core === 'too-new' ? 'EiN is too new for it' : `EiN is too old for it${newCore ? `, and ${newCore} is not` : ''}`
+  }`;
+
+/** What this core cannot run of a module, a line each: the installed one, the newest one passed over, and a newer build not released. */
+const misfits = (module: OutdatedModule, core: CoreOutdated): string => {
+  const cures = (build: ModuleBuild) => core.latest && coreFit(build.coreApi, core.latest.api) === 'fits' ? `EiN ${core.latest.version ?? core.latest.ref}` : undefined;
+  const lines: string[] = [];
+  if (module.unmet) lines.push(`${module.name} ${module.version ?? short(module.commit)} does not work: it ${misfit(module.unmet)}`);
+  if (module.passed) lines.push(`${module.name} ${module.passed.version ?? module.passed.ref} cannot be installed: it ${misfit(module.passed, cures(module.passed))}`);
+  if (module.unreleased) {
+    const { ref, version, core: fit } = module.unreleased;
+    lines.push(`${module.name} ${version ?? ref} is a newer build, not released${fit && fit !== 'fits' ? `; it ${misfit(module.unreleased, cures(module.unreleased))}` : ''}`);
+  }
+  return lines.map((each) => `${each}\n`).join('');
+};
+
+/** The lines for the core update: what it goes to, and each module `listed` it leaves out, with what fixes that. */
+const coreLines = (core: CoreOutdated, listed: (name: string) => boolean, whole: boolean): string => {
+  if (!core.latest) return '';
+  const leaves = core.leaves.filter((each) => listed(each.name));
+  if (leaves.length === 0 && !whole) return '';
+  const to = core.latest.version ?? core.latest.ref;
+  return [
+    `EiN ${core.version} → ${to}, core API ${core.api} → ${core.latest.api}${leaves.length === 0 ? ': every installed module runs on it' : ''}`,
+    ...leaves.map(({ name, version, coreApi, fix, unreleased, problem }) => {
+      const why = `  ${[name, version].filter(Boolean).join(' ')} needs core API ${coreApi}`;
+      if (fix) return `${why}: EiN installs ${fix.version} (${fix.ref}), which runs on it, as it starts`;
+      const cure = problem
+        ? `its releases could not be read: ${problem}`
+        : unreleased
+        ? `${unreleased.version}, which runs on it, is not released`
+        : 'no release of it runs on it';
+      return `${why} and will not work: ${cure}`;
+    }),
+  ].map((each) => `${each}\n`).join('');
 };
 
 /** The lines for a module that is behind: what it is now, what updating takes it to and with which others, and what holds it. */
@@ -121,14 +188,18 @@ const line = (module: OutdatedModule): string => {
 };
 
 export const modOutdated = async (cmd: Command): CmdReturn => {
-  const names = cmd.args.filter((arg) => !arg.startsWith('-'));
+  const flags = parseArgs(cmd.args, { string: ['core'] });
+  const names = flags._.map(String);
   const modulesPath = cmd.env.MOD_PATH || MOD_PATH;
-  const { insecure, tokens, prereleases } = await moduleSources(cmd);
+  const forges = await moduleSources(cmd);
+  const { insecure, tokens, prereleases } = forges;
 
   const manifests = await readManifests(cmd.sys.vfs, cmd.access, modulesPath);
+  const usable: ModuleManifest[] = [];
   const candidates: { name: string; version: string | null; record: ModuleInstall }[] = [];
   for (const [name, manifest] of manifests) {
     if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
+    usable.push(manifest);
     const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(modulesPath, name));
     if (!record || record.ref === record.commit) continue;
     candidates.push({ name, version: manifest.version ?? null, record });
@@ -137,6 +208,7 @@ export const modOutdated = async (cmd: Command): CmdReturn => {
 
   const listed = (name: string) => names.length === 0 || names.includes(name);
   const failed: ModuleOutdated['failed'] = [];
+  const asking = readCoreOutdated(cmd, usable, forges, flags.core || undefined);
   const checked = await Promise.all(candidates.map(async ({ name, version, record }) => {
     try {
       return await checkInstalled(cmd, name, version, record, { insecure, tokens }, prereleases);
@@ -151,21 +223,28 @@ export const modOutdated = async (cmd: Command): CmdReturn => {
   for (const each of checked) {
     if (each?.module.behind) newer.set(each.module.name, { version: each.module.latest.version, dependencies: each.dependencies ?? {} });
   }
-  const modules = checked.flatMap((each) => each && listed(each.module.name) ? [each.module] : []).map((module) => {
+  const modules = checked.flatMap((each) => each && listed(each.module.name) ? [each.module] : []).map((found) => {
+    const coreApi = manifests.get(found.name)?.coreApi;
+    const fit = coreFit(coreApi);
+    const module = fit && fit !== 'fits' ? { ...found, unmet: { coreApi: coreApi!, core: fit } } : found;
     if (!module.behind) return module;
     const { with: together, held } = updatesTogether(module.name, installed, newer);
     return { ...module, together, held };
   });
 
+  const core = await asking;
+
   if (cmd.json) {
-    await cmd.writeJSON({ modules, failed } satisfies ModuleOutdated);
+    await cmd.writeJSON({ modules, failed, core } satisfies ModuleOutdated);
     return failed.length > 0 && modules.length === 0 ? 1 : 0;
   }
 
   for (const { name, reason } of failed) await cmd.writeError(`mod outdated: ${name}: ${reason}\n`);
-  const behind = modules.filter((module) => module.behind);
-  for (const module of behind) await cmd.write(line(module));
-  if (behind.length === 0 && modules.length > 0) await cmd.write(modules.length === 1 ? `${modules[0].name} is up to date\n` : 'Every module is up to date\n');
+  if (core.problem && names.length === 0) await cmd.writeError(`mod outdated: EiN: ${core.problem}\n`);
+  await cmd.write(coreLines(core, listed, names.length === 0));
+  const lines = modules.map((module) => (module.behind ? line(module) : '') + misfits(module, core)).join('');
+  await cmd.write(lines);
+  if (!lines && modules.length > 0) await cmd.write(modules.length === 1 ? `${modules[0].name} is up to date\n` : 'Every module is up to date\n');
   if (modules.length === 0 && failed.length === 0) await cmd.write('No module installed by mod install to check\n');
   return failed.length > 0 && modules.length === 0 ? 1 : 0;
 };
@@ -173,7 +252,15 @@ export const modOutdated = async (cmd: Command): CmdReturn => {
 modOutdated.spec = {
   name: 'mod-outdated',
   effect: 'read' as const,
-  description: 'The installed modules with a newer release, or a newer commit of the branch or tag they were installed from, than the one installed',
+  description:
+    'The installed modules with a newer release, or a newer commit of the branch or tag they were installed from, than the one installed, those this EiN cannot run, and the ones a newer EiN would leave out',
+  flags: [
+    {
+      name: 'core',
+      type: 'string' as const,
+      description: "The release, tag, branch or commit of EiN to check the installed modules against; EiN's newest release when it is newer than this one, without it",
+    },
+  ],
   args: [
     {
       name: 'names',

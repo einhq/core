@@ -176,6 +176,9 @@ const carriesFiles = (event: DragEvent): boolean => event.dataTransfer?.types.in
  * A drag of files over the window raises an overlay with a tile per target; files dropped on a
  * tile go into its target, and files dropped beside the tiles go nowhere (the browser does not
  * open them either). Only drags of files raise it, so a drag of tiles within the page does not.
+ *
+ * The tiles are hidden rather than unmounted while the overlay is down or a drop is being read:
+ * react-dropzone abandons a drop whose dropzone unmounts before its files are read.
  */
 function DropTiles({ targets, keepFolders, disabled, track }: TilesProps & { track: (target: UploadTarget) => UploadTarget }) {
   // How many elements the drag is over: the overlay goes when it has left the last of them.
@@ -211,12 +214,13 @@ function DropTiles({ targets, keepFolders, disabled, track }: TilesProps & { tra
   }, [disabled]);
 
   const reading = uploadReading.value > 0;
-  if ((depth === 0 && !reading) || disabled) return null;
+  if (disabled) return null;
   return (
     <Portal>
       <Box
         p='xl'
         style={{
+          display: depth === 0 && !reading ? 'none' : undefined,
           position: 'fixed',
           inset: 0,
           zIndex: getDefaultZIndex('max'),
@@ -224,40 +228,39 @@ function DropTiles({ targets, keepFolders, disabled, track }: TilesProps & { tra
           overflow: 'auto',
         }}
       >
-        {reading ? <ReadingDrop /> : (
-          <Stack gap='lg' maw={960} mx='auto' mt='10vh'>
-            <Stack gap={4} align='center'>
-              <Text size='xl'>Drop the files on where they go</Text>
-              {keepFolders && <Text size='sm' c='dimmed'>Folders keep their structure.</Text>}
-            </Stack>
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing='md'>
-              {targets.map((target) => (
-                <Dropzone
-                  key={typeof target.path === 'string' ? target.path : target.label}
-                  activateOnClick={false}
-                  radius='md'
-                  p='xl'
-                  getFilesFromEvent={readDroppedFiles}
-                  onDrop={(files) => {
-                    setDepth(0);
-                    if (files.length > 0) addToQueue(files, track(target.path), { keepFolders, label: target.label });
-                  }}
-                >
-                  <Stack gap={4} align='center' style={{ pointerEvents: 'none' }}>
-                    <Dropzone.Accept>
-                      <IconUpload size={36} stroke={1.5} />
-                    </Dropzone.Accept>
-                    <Dropzone.Idle>
-                      <IconFolder size={36} stroke={1.5} />
-                    </Dropzone.Idle>
-                    <Text fw={600} ta='center'>{target.label}</Text>
-                    {target.description && <Text size='xs' c='dimmed' ta='center'>{target.description}</Text>}
-                  </Stack>
-                </Dropzone>
-              ))}
-            </SimpleGrid>
+        {reading && <ReadingDrop />}
+        <Stack gap='lg' maw={960} mx='auto' mt='10vh' display={reading ? 'none' : undefined}>
+          <Stack gap={4} align='center'>
+            <Text size='xl'>Drop the files on where they go</Text>
+            {keepFolders && <Text size='sm' c='dimmed'>Folders keep their structure.</Text>}
           </Stack>
-        )}
+          <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing='md'>
+            {targets.map((target) => (
+              <Dropzone
+                key={typeof target.path === 'string' ? target.path : target.label}
+                activateOnClick={false}
+                radius='md'
+                p='xl'
+                getFilesFromEvent={readDroppedFiles}
+                onDrop={(files) => {
+                  setDepth(0);
+                  if (files.length > 0) addToQueue(files, track(target.path), { keepFolders, label: target.label });
+                }}
+              >
+                <Stack gap={4} align='center' style={{ pointerEvents: 'none' }}>
+                  <Dropzone.Accept>
+                    <IconUpload size={36} stroke={1.5} />
+                  </Dropzone.Accept>
+                  <Dropzone.Idle>
+                    <IconFolder size={36} stroke={1.5} />
+                  </Dropzone.Idle>
+                  <Text fw={600} ta='center'>{target.label}</Text>
+                  {target.description && <Text size='xs' c='dimmed' ta='center'>{target.description}</Text>}
+                </Stack>
+              </Dropzone>
+            ))}
+          </SimpleGrid>
+        </Stack>
       </Box>
     </Portal>
   );

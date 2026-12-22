@@ -1251,6 +1251,11 @@ export class SFTPHandler {
     const releaseLock2 = paths[0] !== paths[1] ? await this.acquirePathLock(paths[1]) : null;
 
     try {
+      if (await this.replacesFrozen(oldVfsPath, newVfsPath)) {
+        this.sendResponse(() => sftp.status(reqid, STATUS_CODE.PERMISSION_DENIED, `${newPath} is frozen: nothing is written over an upload`));
+        return;
+      }
+
       const node = await this.config.vfs.rename(
         this.config.access,
         dirname(oldVfsPath),
@@ -1266,6 +1271,22 @@ export class SFTPHandler {
       releaseLock2?.();
       releaseLock1();
     }
+  }
+
+  /**
+   * Whether renaming `from` to `to` puts another node in the place of a frozen file. A softlink at
+   * `to` counts as itself, not as the file it leads to, and a rename onto the same node replaces nothing.
+   */
+  private async replacesFrozen(from: string, to: string): Promise<boolean> {
+    const nodeAt = (path: string) =>
+      this.config.vfs.get(this.config.access, path, { readlink: true }).catch((err) => {
+        if (err instanceof NodeNotFoundError) return undefined;
+        throw err;
+      });
+    const taken = await nodeAt(to);
+    if (taken?.attrs.frozen !== true) return false;
+    const source = await nodeAt(from);
+    return source !== undefined && source.id !== taken.id;
   }
 
   // ---- SETSTAT ----

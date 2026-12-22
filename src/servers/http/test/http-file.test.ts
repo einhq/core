@@ -7,6 +7,8 @@ import { assertEquals, assertStringIncludes } from '@std/assert';
 import { encodeHex } from '@std/encoding';
 import { ADMIN_ACCESS, GUEST_GID, GUEST_UID } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
+import { storeBody } from '../handlers/store-body.ts';
+import type { HttpServerConfig } from '../types.ts';
 
 /** `data`'s SHA-256, in hex. */
 const sha256Hex = async (data: Uint8Array) => encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>)));
@@ -220,6 +222,42 @@ Deno.test({
 
       const back = await fetch(`${baseUrl}/file/tmp/hello.txt`, { headers: { cookie } });
       assertEquals(await back.text(), 'v2');
+    });
+
+    await t.step('a PUT that breaks off leaves a file as it was, and none it made itself', async () => {
+      for (const path of ['/tmp/hello.txt', '/tmp/never.txt']) {
+        const { hostname, port } = new URL(baseUrl);
+        const conn = await Deno.connect({ hostname, port: Number(port) });
+        const spooled = async () => (await vfs.exists(ADMIN_ACCESS, '/var/spool/uploads/0')) ? (await vfs.children(ADMIN_ACCESS, '/var/spool/uploads/0')).length : 0;
+        const waitFor = async (check: () => Promise<boolean>) => {
+          for (let i = 0; i < 100; i++) {
+            if (await check()) return true;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          return false;
+        };
+        const under = path === '/tmp/hello.txt' ? async () => await spooled() === 1 : () => vfs.exists(ADMIN_ACCESS, path);
+        await conn.write(new TextEncoder().encode(`PUT /file${path} HTTP/1.1\r\nHost: ${hostname}:${port}\r\nCookie: ${cookie}\r\nContent-Length: 1000000\r\n\r\n`));
+        await conn.write(new Uint8Array(64 * 1024));
+        assertEquals(await waitFor(under), true, `the upload to ${path} is under way`);
+        conn.close();
+        assertEquals(await waitFor(async () => !await under()), true, `nothing is left of the upload to ${path}`);
+      }
+
+      const back = await fetch(`${baseUrl}/file/tmp/hello.txt`, { headers: { cookie } });
+      assertEquals(await back.text(), 'v2');
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/tmp/hello.txt')).attrs.size, 2);
+    });
+
+    await t.step('a file its writer may not read is replaced', async () => {
+      await vfs.create(ADMIN_ACCESS, 'file', '/tmp', 'dropbox.txt', { attrs: { name: 'dropbox.txt' }, props: { mode: 0o622 } });
+      const first = await fetch(`${baseUrl}/file/tmp/dropbox.txt`, { method: 'PUT', headers: { cookie }, body: 'an old line' });
+      await first.body?.cancel();
+      const config = { vfs } as unknown as HttpServerConfig;
+      await storeBody(config, { uid: 4321, gid: 4321, gids: [] }, '/tmp/dropbox.txt', new Response('new').body);
+      const handle = await vfs.open(ADMIN_ACCESS, '/tmp/dropbox.txt', { mode: 'r' });
+      assertEquals(new TextDecoder().decode(await handle.read(100)), 'new');
+      await handle.close();
     });
 
     await t.step('POST stores an upload under the name asked for', async () => {

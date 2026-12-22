@@ -9,6 +9,7 @@ import { formatGroupList } from '../../../lib/accounts.ts';
 import { shq } from '../../../lib/shquote.ts';
 import { execCommand } from '../../../signals/shell-client.ts';
 import { Note } from '../Accounts/PanelParts.tsx';
+import { misfitText } from './CoreFitNotes.tsx';
 import { InstallQuestion } from './InstallQuestion.tsx';
 import { ModuleAvatar } from '../../Identity/ModuleAvatar.tsx';
 
@@ -151,7 +152,7 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
           </Box>
         </Group>
         {module.description && <Text size='sm'>{module.description}</Text>}
-        {module.compatible === false && <Note warn>Needs core API {module.coreApi}, which this EiN does not provide.</Note>}
+        {module.compatible === false && <Note warn>{module.name} {misfitText(module.coreApi!, module.core)}{module.core === 'too-old' ? '. Update EiN first.' : '.'}</Note>}
         {module.newest && <NewestNote module={module} />}
         <Group justify='space-between' align='center' gap='xs' mt='auto'>
           <Text size='xs' c='dimmed' title={update ? `${short(standing.entry.installed!.commit)} installed, ${module.release ?? short(module.commit!)} published` : undefined}>
@@ -325,7 +326,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
 
 /** That its newest release asks for a module API this core does not provide, and which release is taken instead; `quiet` says it as a dimmed line. */
 function NewestNote({ module, quiet }: { module: PublishedModule; quiet?: boolean }) {
-  const text = `${module.newest!.version ?? module.newest!.release} needs core API ${module.newest!.coreApi}, which this EiN does not provide; ${
+  const text = `${module.newest!.version ?? module.newest!.release} ${misfitText(module.newest!.coreApi, module.newest!.core)}; ${
     module.version ?? module.release
   } is the newest release it can run.`;
   return quiet ? <Text size='xs' c='dimmed'>{text}</Text> : <Note>{text}</Note>;

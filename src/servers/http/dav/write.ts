@@ -88,7 +88,7 @@ const matches = (header: string, etag: string | undefined): boolean =>
 
 /**
  * PUT: store the body as the file at `path`, made when it is not there. A body that stops part-way
- * leaves no file behind that this request made.
+ * leaves no file behind that this request made, and one it was replacing as it was.
  */
 export async function put(ctx: DavWrite, req: Request, path: string): Promise<Response> {
   const { vfs } = ctx.config;

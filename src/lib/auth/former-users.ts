@@ -13,6 +13,7 @@ import { ADMIN_ACCESS, USERS_GID } from '../access/constants.ts';
 import type { FormerUser } from '../api/users.ts';
 import { FORMER_USERS_PATH } from '../paths.ts';
 import { readText, writeText } from '../ssh/files.ts';
+import type { NodePath } from '../../vfs/node.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
 
@@ -61,11 +62,14 @@ export const readFormerUsers = async (vfs: ModuleVFS): Promise<Map<number, Forme
 /** The last write under way: each reads the file the one before it wrote. */
 let writing: Promise<unknown> = Promise.resolve();
 
-/** Keep `user`, in the place of an entry with the same uid. Throws, writing nothing, when the file there is cannot be read. */
-export const recordFormerUser = (vfs: ModuleVFS, user: FormerUser): Promise<void> => {
+/**
+ * Read the entries and, when `change` says there is something to write, write them back; one write at
+ * a time. Throws, writing nothing, when the file there cannot be read.
+ */
+const changeFormerUsers = (vfs: ModuleVFS, change: (former: Map<number, FormerUser>) => boolean): Promise<void> => {
   const write = writing.then(async () => {
     const former = parseFormerUsers(await readText(vfs, ADMIN_ACCESS, FORMER_USERS_PATH) ?? '');
-    former.set(user.uid, user);
+    if (!change(former)) return;
     const entries = [...former.values()].sort((a, b) => a.uid - b.uid).map(({ uid, username, title, personPath }) =>
       [uid, { username, ...(title ? { name: title } : {}), ...(personPath ? { person: personPath } : {}) }] as const
     );
@@ -73,4 +77,28 @@ export const recordFormerUser = (vfs: ModuleVFS, user: FormerUser): Promise<void
   });
   writing = write.catch(() => {});
   return write;
+};
+
+/** Keep `user`, in the place of an entry with the same uid. */
+export const recordFormerUser = (vfs: ModuleVFS, user: FormerUser): Promise<void> =>
+  changeFormerUsers(vfs, (former) => {
+    former.set(user.uid, user);
+    return true;
+  });
+
+/**
+ * The person at `from` is now at `to`: the entries that name them follow, as softlinks follow a move.
+ * Written as the administrator, whoever moved the person. Answers how many there were.
+ */
+export const repointFormerUsers = async (vfs: ModuleVFS, from: NodePath, to: NodePath): Promise<number> => {
+  let moved = 0;
+  await changeFormerUsers(vfs, (former) => {
+    for (const user of former.values()) {
+      if (user.personPath !== from) continue;
+      user.personPath = to;
+      moved++;
+    }
+    return moved > 0;
+  });
+  return moved;
 };

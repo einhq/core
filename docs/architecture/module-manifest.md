@@ -207,7 +207,7 @@ Environment variables the module reads that are _not_ its settings, documented f
 and the documentation's environment page:
 
 ```json
-{ "key": "NOMINATIM_SEARCH_URL", "kind": "option", "default": "https://nominatim.openstreetmap.org/search", "description": "…" }
+{ "key": "SMHI_METOBS_URL", "kind": "option", "default": "https://opendata-download-metobs.smhi.se/api/version/1.0", "description": "…" }
 ```
 
 `kind` says how the variable reaches its reader: `option` (nobody sets it; export it in a shell to

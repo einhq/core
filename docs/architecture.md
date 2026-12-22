@@ -652,7 +652,7 @@ The second lesson, from searching two people at once (2026-09-20): **intersect i
 
 ### Batched moves and links
 
-`renameMany(access, moves, { failIfExists, relink, signal })` moves many nodes as `rename` moves
+`renameMany(access, moves, { failIfExists, relink, renameLinks, signal })` moves many nodes as `rename` moves
 one, 128 to a chunk, and a chunk is one lock set and one transaction. Before the transaction it
 resolves each distinct parent once, reads every source's and destination's edge in one
 `findChildLinks`, and the softlinks whose target is a source or lies under one in one
@@ -663,7 +663,12 @@ and tried once more — and one the caller may write, or the chunk fails. Only t
 one `moveChildren` statement for the edges and one `updateNodesEach` for the links. A link takes
 the longest moved source its target starts with (moving `/a/b` to `/x` makes `/a/b/c` `/x/c`, and
 `/a/bc` is not under `/a/b`), and a relation link's `relation.peerLink` follows the same moves, so
-two related photos filed together keep both halves. The events follow the commit: per move
+two related photos filed together keep both halves; where a relation link itself moves, its other
+half's `peerLink` follows it. `renameLinks` is for a node whose links bear its name, as a photo's
+`people/<slug>` does: each softlink to the moved node named after it takes the new name in the same
+transaction, which is then of that one move, and the answer counts them (`linksRenamed`). One keeps its
+old name, and still leads to the node, where the caller may not write its folder, where the folder holds
+the new name already, and inside the moved tree. The events follow the commit: per move
 `moved`, per parent one `child-detached` and one `child-attached`, per link `updated`. A move that refuses — into its
 own subtree, onto a name another move in its chunk takes or leaves, onto a taken name with
 `failIfExists`, from a source that is gone — fails alone, before anything is written; a source that
@@ -722,6 +727,21 @@ messages between that client and the listener, with a bounded buffer at each end
 opened it ([src/registries/socket/](../src/registries/socket/)). Over the node's WebSocket a page is
 a client (`?mode=rw`), so a module's service holds one socket and its pages each a connection,
 rather than a pair of streams per page.
+
+**What a node socket was opened by.** A WebSocket on a `stream` or `socket` node is checked when it
+opens and then keeps its handle, so `SocketGrants` (`src/servers/http/socket-grants.ts`) asks again
+while it is open. It subscribes to the VFS's events while any socket is, and checks the sockets a
+change may reach: one to the session a socket acts as (its access, its end), one to any account or
+group, and a move, a removal or a change of mode, owner, group or access list of the node or of any
+node on the way to it, by the path it was opened at and by every other path it has. A socket stays
+when what opened it would open it now, at any of those paths (`stillOpens`, `file-socket.ts`), and
+closes with 4403 otherwise, before the write that made the change returns. The access is the
+session's as it is then, with only the groups its account still has (`withGroupsOfNow`,
+`src/lib/auth/member-gids.ts`), which is also how a socket opens: someone taken out of a group loses
+its sockets at once, though the rest of their sign-in keeps the group until they sign in again. A
+session signed out or signed in as another account ends its sockets whatever anyone may read, and a
+connection through a share link is checked with the link's creator's access. The link's own end, and
+the node's, close a socket with 4410.
 
 Each registry set belongs to one `LocalNodeVFS` backend and is private to it. Node operations
 resolve their target backend before selecting its registry; cross-backend operations such as
@@ -1180,9 +1200,10 @@ setstat keeps the node's. `access-set --pinned-below` leaves hidden nodes alone,
 says `hidden` of a node and of each exception below it; its effective list judges each person as
 they are once they show hidden things. What a session reads only because it sees hidden things
 (`hiddenTaken`, `src/servers/http/hidden-taken.ts`) is held (`holdThroughHidden`,
-`src/lib/auth/hidden.ts`): a node socket, closed with 4403, and a response of `get-file.ts` (a file,
-a range, a stream) or `get-archive.ts`, cut off, when the session hides them again, signs in or out
-(`login`/`logout --session`) or is ended (`sessions.ts`).
+`src/lib/auth/hidden.ts`): a response of `get-file.ts` (a file, a range, a stream) or
+`get-archive.ts` is cut off when the session hides them again, signs in or out
+(`login`/`logout --session`) or is ended (`sessions.ts`). A node socket closes as whenever its access
+ends (see _What a node socket was opened by_).
 
 Hidden media gives nothing away through what is derived from it (EIN-2042). The VFS refuses to
 unlink a hidden node the caller does not see (`hidesHidden`, `src/vfs/assert-access.ts`), and to
@@ -1233,7 +1254,10 @@ deleted one's number from coming back, since nodes' birth and change uids, the a
 access log and signed-in sessions go on naming it. The legacy import (`import-users-groups`) makes its accounts the same way, from `nextAccountId` up, each with
 its own group on a new uid, and gives the legacy groups new gids past those: the legacy archive drew uids
 and gids from one counter, so its numbers would clash. The other imports renumber the ownership,
-ACL entries, creators and authors they carry by slug (`modules/importer/lib/ids.ts`). The accounts and groups boot makes carry a role (`src/lib/auth/roles.ts`), which
+ACL entries, creators and authors they carry by slug (`modules/importer/lib/ids.ts`). They name each
+person by the slug `person-rename --all` gives them, whatever style the legacy archive wrote it in: every
+command reads the extract through `loadExtract` (`modules/importer/lib/extract.ts`), which changes it in
+each record that names one. The accounts and groups boot makes carry a role (`src/lib/auth/roles.ts`), which
 `user-list` and `group-list` report: the administrator and the guest, and the groups `admin`,
 `guest`, `users` and `ssh`. None of them can be deleted, the guest can neither be disabled nor
 given a password, and `users` and `ssh` are never an account's own group. `group-update` changes a
@@ -1374,7 +1398,7 @@ It reads the **whole tree before writing anything**, and writes the **root last*
 
 **Share links.** A link opens a node, and everything below it, to whoever has it, without signing in (`share-link`, `src/managers/exec/commands/node/access/`). Each link is a principal: a uid of its own from `LINK_UID_BASE` up (`newLinkUid`, past every link's and the `lastId` attr `remove` raises on `/var/links`; `user-create` and `group-create` refuse that range), with no account and no home. Its record is a `share-link` node under `/var/links` (mode 0600, the administrator's), named by the link's id — the first 16 hex of the sha256 of its token (22 letters and digits) — and holding the token, so whoever may change the node can copy the link again, its uid, the target node's id, its creator, `expiresAt` (30 days unless given another or none) and how often it was opened. `create` adds `{ uid, mode: 0o5 }` to the node and to every node below it the creator may change, as an access-list edit (see _Recursive access changes_). `open <token> --session` — the Web UI's `/s/<token>` page runs it as the guest — makes the shell and the session node act as the link (`linkAccess`: its uid, no groups, `link: { id, expiresAt }`; `Shell.actAsLink`, the way `login --session` writes the session), in place of any link opened before, so every later connection of that browser, its `GET /file` requests included, reads what this link opens and nothing an earlier one did; the other bits, which are the system's, it gets like anyone (see _The other bits are the system's_). Someone signed in who opens a link stays themselves. A missing, mistyped or expired link gets one answer, so a guesser learns nothing. Signing in from a link becomes the account. `remove` (and `reap`, which the session-reaper service runs over the expired ones) releases the link's uid from every node in every store (`releaseOwner` of kind `uid`), wherever a node went since — so turning a link off reaches a photo moved out of the album — deletes the record, and turns every session node and open shell acting as it back into the guest. `set --expires` changes the expiry in the record, the sessions and the shells alike. `access-info` lists a node's links (tokens for those who may change it) and leaves their entries out of its grants, and `user-whoami` answers a link's principal as the guest, with the link it acts as and what it opens.
 
-**Links into something live, and their pages.** `create --sockets` lets whoever holds the link also connect to the socket nodes under what it opens, made before the link or since, to take part in something live there, such as a game's servers: the one thing a link's visitor does that writes. The node socket (`file-socket.ts`, `openThroughLink`) connects a session holding such a link to a socket node at a path under one of the paths of the node the link opens, which the visitor reaches, with the link's creator's access as it is then (`linkSocketAccess` in `src/lib/links/`: `accessOfUid`, marked `viaLink`), so it never reaches more than they do and ends with their account; the listener is told the link (`SocketPeer.link`). The sockets are held by link id in the process (`holdLinkSocket`): `remove`, and `reap`, close them with 4410, and each closes itself at the link's expiry, read again when it comes. `create --page <route>` keeps the page the link opens (`attrs.page`), in place of the one its node's type or folder has, which `open` and `user-whoami` answer as `route`; the visitor is held to it. `create` also gives the link `{ uid, mode: 0o1 }` on each folder above the node it could not pass through otherwise, such as a group's folder, so a link to something in one opens at all; `remove` takes those with the rest. A link is sent as `CFG_PUBLIC_URL` (`user-whoami` `publicUrl`) followed by `/s/<token>`, else the page's own address.
+**Links into something live, and their pages.** `create --sockets` lets whoever holds the link also connect to the socket nodes under what it opens, made before the link or since, to take part in something live there, such as a game's servers: the one thing a link's visitor does that writes. The node socket (`file-socket.ts`, `openThroughLink`) connects a session holding such a link to a socket node at a path under one of the paths of the node the link opens, which the visitor reaches, with the link's creator's access as it is then (`linkSocketAccess` in `src/lib/links/`: `accessOfUid`, marked `viaLink`), so it never reaches more than they do and closes once they no longer reach the node; the listener is told the link (`SocketPeer.link`). The sockets of a link's visitor, its readers' of streams too, are held by link id in the process (`holdLinkSocket`): `remove`, and `reap`, close them with 4410, and each closes itself at the link's expiry, read again when it comes. `create --page <route>` keeps the page the link opens (`attrs.page`), in place of the one its node's type or folder has, which `open` and `user-whoami` answer as `route`; the visitor is held to it. `create` also gives the link `{ uid, mode: 0o1 }` on each folder above the node it could not pass through otherwise, such as a group's folder, so a link to something in one opens at all; `remove` takes those with the rest. A link is sent as `CFG_PUBLIC_URL` (`user-whoami` `publicUrl`) followed by `/s/<token>`, else the page's own address.
 
 **Display links.** `create <path> --as <user>` makes a link that shows things as an account sees them, for a screen that never signs in (a dashboard on a wall): the record keeps `as`, the account's uid, and `create` still grants the link's own uid on the node, so it opens whoever the account is. Opening it gives the visitor the account's uid and groups with the link held (`linkAccess`; `{ uid, gid, gids, link: { id, uid: <the link's>, expiresAt } }`), the account's `USER` and `HOME`, and the account's setup sourced as a sign-in sources it (`Shell.actAsLink`), so a command run on the screen — the group's todo list, a device the account may see — reads as the account does. It is still a visitor: it writes nothing, through the VFS or a command (see _A visitor changes nothing through a command either_), is never an administrator, and `user-whoami` answers it as the guest with its link, so the Web UI keeps it to the page it opens. Only the account itself, or an administrator, makes one, and never as an account that is the administrator or the guest, is disabled, or is in `admin`, `sudo` or `ssh` (`displayRefusal`, `src/lib/auth/display-account.ts`); `open` asks again, so one whose account no longer qualifies opens nothing, `share-link list` and `access-info` say why (`as.refusal`), and `user-delete` turns off the links shown as the account. `access-info` offers the accounts the caller may choose (`displayAccounts`: their own, and for an administrator every one that qualifies). A session holding any link lasts `CFG_LINK_SESSION_EXPIRES_SEC` (30 days) after its last use, its cookie as long, never past the link's own end (see _The session cookie_).
 
@@ -1520,9 +1544,20 @@ other respect. The separate directory is the whole trick: everything that lists 
 (`ls -l /archive/people`, `search-people`, `usePeople`) reads the **direct** children of the people root,
 so an unnamed person is invisible to all of it without a single filter, while
 `vfs.query({types:['person'], where:[{ref:'unnamed', op:'exists'}]})` finds exactly them.
-`person name` moves one to `<people>/<slug>`; `vfs.rename` re-parents the node so its **id
+`person name` moves one to `<people>/<slug>`; the move re-parents the node so its **id
 survives**, which is what keeps every face pointing at them valid — a copy-and-delete would
-strand all of them. `person merge` folds one person into another (faces re-pointed by id,
+strand all of them.
+
+A named person's slug is made of their name as `Capital_Underscore`, with å, ä and ö in ASCII and a double
+name keeping its hyphen (`Åsa Öberg` -> `Asa_Oberg`), by `slugifyName` (`@archive/people/slug`), which the
+server and the UI share; a second person of a name is numbered (`Asa_Oberg-2`). `person rename` gives a
+person another slug, or with `--all` everyone whose slug is not in that style. What refers to a
+person by path is the softlinks to them, the `peerLink` of their relations and the former users whose person
+they are (`/etc/former-users.yaml`). The links bear the slug as their name too, and commands look them up
+by it, so the move is a `renameMany` with `renameLinks`: all but the former users in one transaction, and
+the move is undone should those fail.
+
+`person merge` folds one person into another (faces re-pointed by id,
 events moved, relation pairs recreated on the destination rather than moved, since each
 peer link records an absolute path).
 
@@ -1823,7 +1858,7 @@ OPTIONS; PROPFIND, depth 0 the resource and any other depth one level, its child
 time and written as they are read, a softlink listed as what it points to and a file's own nodes
 never; PROPPATCH, a file's modification time and nothing else, all or nothing; GET and HEAD
 through `serveFile`; PUT through `storeBody`, refused over a frozen file, removing the file it made
-when the body breaks off, and taking `X-OC-Mtime` as `writtenAt`; MKCOL; MOVE through `renameMany`
+when the body breaks off and leaving one it was replacing as it was, and taking `X-OC-Mtime` as `writtenAt`; MKCOL; MOVE through `renameMany`
 with the softlinks re-pointed and then the retyping a renamed upload gets, and the upload's name (`attrs.name`) when it was the one it was sent under, never onto a folder, a
 frozen file or one with nodes of its own; and DELETE, which moves into the account's trash
 (`trashPut`, `src/lib/trash/`), a trash being read-only there. Its XML is read by a small parser
@@ -1850,6 +1885,13 @@ bytes and keeps `attrs.upload.stored`, which the answer and every later `HEAD` g
 `Content-Location`, so a sender whose last answer was lost learns where its file went. A spool file
 unchanged for `CFG_UPLOAD_EXPIRES_HOURS` is answered as gone, and the `upload-reaper` service
 removes it. `/var` lies outside every pipeline's reach, so nothing starts on the pieces.
+
+**Replacing a file.** A `PUT`, to `/file` or over WebDAV, onto a file that has content collects its
+body in the sender's spool folder first (`holdBody`, `src/servers/http/upload/spool-dir.ts`) and
+writes it over the file, whose node and id stay, once the last byte has arrived; a body that breaks
+off changes nothing, and its spool file is removed at once. That file carries no `attrs.upload`, so
+no `/upload/` request finds it, and `CFG_UPLOAD_SPOOL_GB` does not count it. An empty or new file is written as the body
+arrives, and removed when it was the `PUT` that made it and the body breaks off.
 
 File responses own the VFS handle until their body finishes, fails or is cancelled.
 `file-body` pulls bounded chunks directly from the handle and closes it at the
@@ -1894,8 +1936,9 @@ Two WebSocket modes on `/__shell`:
   its stored workspace with a fresh, closed one. Clients without `terminalId` keep the legacy
   one-socket lifetime.
 - **API** — JSON `{ id, command, stdin? }` → JSON `{ id, result }` (used by UI hooks; `stdin` is
-  text the command reads as its stdin, such as `comment add <path> --body -`; a result says
-  `read: true` when nothing in the script wrote, which the Web UI keeps to read offline, see
+  text the command reads as its stdin, such as `comment add <path> --body -`, and without it the
+  command reads end of file at once; a result says `read: true` when nothing in the
+  script wrote, which the Web UI keeps to read offline, see
   [UI: Without a connection](architecture/ui.md#without-a-connection)), `exec.cancel [id]` —
   which hangs up that running exec as Ctrl-C would, and with it every script the command started
   through `cmd.execute`, so a superseded search stops and its EMS requests close; a script gives
@@ -1966,7 +2009,8 @@ sidecar's over text, an `.xmp` one's over text or XML, an office document's over
 Compound File container it is; `refineMimeByName`). A rename applies those rules to the new name,
 so a client that writes to a temporary name and renames it when done gets the upload's type.
 The same close, or that rename, freezes a file whose type `/etc/frozen-uploads` lists, as an HTTP
-upload is; a write over a frozen file is refused with `PERMISSION_DENIED`.
+upload is; a write over a frozen file, or a rename of another file onto it, is refused with
+`PERMISSION_DENIED`.
 
 ### Outbound SSH — [src/lib/ssh/](../src/lib/ssh/)
 

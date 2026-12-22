@@ -451,14 +451,64 @@ export type PublishedModule = {
   coreApi?: string;
   /** Whether this core provides the module API its `coreApi` asks for; absent when it names none. */
   compatible?: boolean;
+  /** How this core stands to that range; absent when it names none. */
+  core?: CoreFit;
   /** The newest release, when it asks for a module API this core does not provide and an older one is taken. */
-  newest?: { release: string; version?: string; coreApi: string };
+  newest?: { release: string; version?: string; coreApi: string; core?: CoreFit };
 };
 
-/** `mod outdated`: the installed modules `mod install` fetched, beside what updating each would take, and those whose repository did not answer. */
+/**
+ * How a core stands to the module API a module asks for: it provides it, or it is too old for the
+ * module, which a newer core cures, or too new, which a newer release of the module cures.
+ */
+export type CoreFit = 'fits' | 'too-old' | 'too-new';
+
+/**
+ * `mod outdated`: the installed modules `mod install` fetched, beside what updating each would take,
+ * those whose repository did not answer, and what an update of core would leave out.
+ */
 export type ModuleOutdated = {
   modules: OutdatedModule[];
   failed: { name: string; reason: string }[];
+  core: CoreOutdated;
+};
+
+/** Core beside its newest release, or the one asked about, and the installed modules that one's module API leaves out. */
+export type CoreOutdated = {
+  /** What runs: its version and the module API it provides. */
+  version: string;
+  api: string;
+  /** The release, when it is newer than what runs, or the ref asked about, with the module API it provides. */
+  latest?: { ref: string; version?: string; api: string };
+  /** The installed modules whose `coreApi` excludes that module API: each stops working with the update unless it has a `fix`. */
+  leaves: LeftOutModule[];
+  /** Why core's releases could not be read. */
+  problem?: string;
+};
+
+/** An installed module a core update leaves out of its range. */
+export type LeftOutModule = {
+  name: string;
+  version: string | null;
+  coreApi: string;
+  /** How the core updated to stands to that range. */
+  core: CoreFit;
+  /** The module's newest release that core runs, which EiN installs as it starts. */
+  fix?: { ref: string; version: string };
+  /** Without a fix: a newer build that core runs, not released. */
+  unreleased?: { ref: string; version: string };
+  /** Why its releases could not be read. */
+  problem?: string;
+};
+
+/** A build of a module and the module API it asks for. */
+export type ModuleBuild = {
+  /** Its release tag, or the branch. */
+  ref: string;
+  version?: string;
+  coreApi?: string;
+  /** How this core stands to that range; absent when it names none. */
+  core?: CoreFit;
 };
 
 /** One installed module beside what updating it would take. */
@@ -474,6 +524,12 @@ export type OutdatedModule = {
   latest: { ref: string; commit: string; version?: string };
   /** Whether updating moves it on: another commit and, from a release, a higher version. */
   behind: boolean;
+  /** The module API the installed one asks for, when this core does not provide it, so it does not work. */
+  unmet?: { coreApi: string; core: CoreFit };
+  /** The newest release, or its branch's commit, when this core does not provide the module API it asks for, so it is not installed. */
+  passed?: ModuleBuild;
+  /** A prerelease newer than every release and than what is installed, where prereleases are not taken: a newer build, not released. */
+  unreleased?: ModuleBuild;
   /**
    * For one behind: the other installed modules that have to be updated with it, by name, for every
    * range between them to hold, which `mod install` is given beside it (their `target`s).

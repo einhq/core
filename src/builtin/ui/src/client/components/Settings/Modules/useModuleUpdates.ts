@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ModuleEntry, ModuleOutdated, OutdatedModule } from '@ein/api';
+import { moduleNotes } from './CoreFitNotes.tsx';
 import { execCommand } from '../../../signals/shell-client.ts';
 
 /** Another module an update takes along: its name, what it goes to, and what `mod install` is given for it. */
@@ -26,7 +27,8 @@ export const updateTo = (module: OutdatedModule): string =>
 /**
  * `mod outdated` for every installed module, asked once when the tab opens and again with
  * `refresh`, after an install ends; nothing is asked when `enabled` is false, for anyone but the
- * administrator, who alone updates. `updateOf` says where one module stands; `answer` is the whole
+ * administrator, who alone updates. `updateOf` says where one module stands, `notesOf` what of it this
+ * EiN cannot run and what is not released; `answer` is the whole
  * answer, `checkedAt` when it came (epoch ms).
  */
 export function useModuleUpdates(enabled: boolean) {
@@ -57,10 +59,20 @@ export function useModuleUpdates(enabled: boolean) {
 
   const refresh = useCallback(() => setAsked((count) => count + 1), []);
 
-  const updateOf = (module: ModuleEntry): ModuleUpdate => {
+  // An answer from before this module was installed again says nothing of what is installed now.
+  const standing = (module: ModuleEntry): OutdatedModule | undefined => {
     const found = answer?.modules.find((each) => each.name === module.name);
-    // An answer from before this module was installed again says nothing of what is installed now.
-    if (found && found.commit === module.installed?.commit) {
+    return found?.commit === module.installed?.commit ? found : undefined;
+  };
+
+  const notesOf = (module: ModuleEntry): string[] => {
+    const found = standing(module);
+    return found ? moduleNotes(found) : [];
+  };
+
+  const updateOf = (module: ModuleEntry): ModuleUpdate => {
+    const found = standing(module);
+    if (found) {
       if (!found.behind) return { state: 'latest' };
       const together = (found.together ?? []).flatMap((name): UpdatedWith[] => {
         const other = answer?.modules.find((each) => each.name === name);
@@ -73,5 +85,5 @@ export function useModuleUpdates(enabled: boolean) {
     return { state: 'unknown', reason: failed?.reason ?? error ?? 'not checked' };
   };
 
-  return { updateOf, refresh, answer, loading, error, checkedAt };
+  return { updateOf, notesOf, refresh, answer, loading, error, checkedAt };
 }

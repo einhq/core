@@ -68,6 +68,8 @@ type ModulePanelProps = {
   install: ModuleInstallJob | null;
   /** Whether there is something newer to update it to (`mod outdated`). */
   update: ModuleUpdate;
+  /** What of it this EiN cannot run, and a newer build that is not released. */
+  notes: string[];
   /** After an update was started, so how it stands is asked at once. */
   onStarted: () => void;
   /** After it was removed. */
@@ -79,14 +81,14 @@ type ModulePanelProps = {
  * version and its state, and its description, a long one cut to three lines that More opens — with
  * its buttons at the top right: Update, which says what it updates to, and Remove for the
  * administrator, and its documentation for everyone; under the tile why its setup failed, when it
- * did. Under that a tab each: Overview, with who has it, what it needs and what needs it, and where
+ * did, and what `mod outdated` notes of its newer builds. Under that a tab each: Overview, with who has it, what it needs and what needs it, and where
  * it came from; Changes, its repository's commits, what an update brings above the installed one,
  * for a module `mod install` fetched; the module's settings views (Set up), as on the System tab, for the administrator;
  * and what it brings — services with their state now, pages, commands, settings and node types. A
  * tab is drawn only when the module has something for it, with how many. Commands and settings open
  * in place, a command to its help and a setting to its control.
  */
-export function ModulePanel({ module, modules, supervisor, onOpenModule, section, onSection, onChanged, install, update, onStarted, onRemoved }: ModulePanelProps) {
+export function ModulePanel({ module, modules, supervisor, onOpenModule, section, onSection, onChanged, install, update, notes, onStarted, onRemoved }: ModulePanelProps) {
   useSignals();
   const state = moduleState(module);
   const admin = useAccessIds()?.admin === true;
@@ -138,6 +140,7 @@ export function ModulePanel({ module, modules, supervisor, onOpenModule, section
             admin={admin}
             install={install}
             update={update}
+            notes={notes}
             onStarted={onStarted}
             onRemoved={onRemoved}
             onProblem={setProblem}
@@ -161,6 +164,11 @@ export function ModulePanel({ module, modules, supervisor, onOpenModule, section
             {module.setup!.problems.map((problem) => <Text key={problem} size='sm' ff='monospace' style={{ overflowWrap: 'anywhere' }}>{problem}</Text>)}
           </Stack>
         </Alert>
+      )}
+      {notes.length > 0 && (
+        <Stack gap={4}>
+          {notes.map((note) => <Text key={note} size='sm' c='dimmed' style={{ overflowWrap: 'anywhere' }}>{note}</Text>)}
+        </Stack>
       )}
       {state === 'not set up' && (
         <Alert color='yellow' variant='light' icon={<IconAlertTriangle size={16} />} title='Not set up since EiN started'>
@@ -237,6 +245,7 @@ type ActionsProps = {
   admin: boolean;
   install: ModuleInstallJob | null;
   update: ModuleUpdate;
+  notes: string[];
   onStarted: () => void;
   onRemoved: () => void;
   /** Why an update would not start; null clears it. */
@@ -254,7 +263,7 @@ type ActionsProps = {
  * install runs. One that takes other modules along, or leaves a range unmet, says so in a dialog
  * before it starts (`UpdateDialog`), and installs them together.
  */
-function Actions({ module, modules, usedBy, admin, install, update, onStarted, onRemoved, onProblem }: ActionsProps) {
+function Actions({ module, modules, usedBy, admin, install, update, notes, onStarted, onRemoved, onProblem }: ActionsProps) {
   const record = admin ? module.installed : undefined;
   const pinned = record !== undefined && record.ref === record.commit;
   // A release or a prerelease, `v<version>`, is updated to the newest one this core can run, which `mod install` takes without a ref.
@@ -295,7 +304,7 @@ function Actions({ module, modules, usedBy, admin, install, update, onStarted, o
     : behind
     ? `Update to ${behind.to}${behind.together.length > 0 ? ` with ${behind.together.length} more` : ''}`
     : update.state === 'latest'
-    ? 'Latest version'
+    ? notes.length > 0 ? 'No update' : 'Latest version'
     : update.state === 'checking'
     ? 'Checking for updates'
     : 'Update';
@@ -306,7 +315,7 @@ function Actions({ module, modules, usedBy, admin, install, update, onStarted, o
         <Button
           size='xs'
           variant={update.state === 'behind' ? 'filled' : 'default'}
-          leftSection={update.state === 'latest' && !mine ? <IconCheck size={16} /> : <IconRefresh size={16} />}
+          leftSection={update.state === 'latest' && notes.length === 0 && !mine ? <IconCheck size={16} /> : <IconRefresh size={16} />}
           loading={mine}
           disabled={!mine && (running !== null || update.state === 'latest' || update.state === 'checking')}
           title={update.state === 'unknown' ? `Could not check for a newer version: ${update.reason}` : undefined}

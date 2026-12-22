@@ -8,7 +8,8 @@
  * Failed pipeline work is either being run again on its own
  * (`pipeline heal`) or needs a person; input nothing can process is counted apart, since nothing
  * will ever change it. Running steps that have gone quiet and queue entries dropped after their
- * delivery attempts are listed too. A module adds checks of its own through a service's
+ * delivery attempts are listed too, and so is each installed module whose setup failed, which does
+ * nothing until a person sees to it. A module adds checks of its own through a service's
  * `checkCommand` (ems: whether EMS answers, what it is degraded in, the card), asked while that
  * service runs.
  *
@@ -17,6 +18,8 @@
  */
 
 import type { Gauge, HealthAnswer, HealthCheck, PoolKindThroughput, PoolStatAnswer, PoolWorkerInfo } from '../../../../lib/api/system.ts';
+import { mayUseModule } from '../../../../modules/audience.ts';
+import { failedModuleSetups } from '../../../../modules/setup-state.ts';
 import type { PipelineOverview } from '../../../../lib/api/pipeline.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -92,6 +95,16 @@ export const serviceChecks = async (cmd: Command): Promise<HealthCheck[]> =>
 /** The gauges running services draw beside the host's: ems's card memory, say. */
 export const readGauges = async (cmd: Command): Promise<Gauge[]> =>
   (await askServices(cmd, 'gaugeCommand')).flatMap(({ service, answer }) => (answer ?? []).filter(isGauge).map((gauge) => ({ ...gauge, service })));
+
+/** A failed check for each module whose last setup failed, of those the asker may use. */
+export const moduleChecks = async (cmd: Command): Promise<HealthCheck[]> => {
+  const checks: HealthCheck[] = [];
+  for (const [name, problems] of failedModuleSetups()) {
+    if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
+    checks.push({ name: `module ${name}`, state: 'fail', reason: `it does not work, since its setup failed: ${problems.join('; ')} (see Settings → Modules)` });
+  }
+  return checks;
+};
 
 type Backlog = { checks: HealthCheck[]; waiting: number; draining: boolean; slowestEtaMs?: number };
 
@@ -212,19 +225,25 @@ const verdictOf = (checks: HealthCheck[], backlog: Backlog, drained: boolean): P
 };
 
 /** What a verdict is made from; `top` holds most of it already and reads only the rest. */
-type HealthInputs = { pools: PoolStatAnswer[]; work: PipelineOverview; attention: Attention; services: HealthCheck[] };
+type HealthInputs = { pools: PoolStatAnswer[]; work: PipelineOverview; attention: Attention; services: HealthCheck[]; modules: HealthCheck[] };
 
 /** The verdict and the checks, from what was read. */
-export const assessHealth = ({ pools, work, attention, services }: HealthInputs, now = Date.now()): HealthAnswer => {
+export const assessHealth = ({ pools, work, attention, services, modules }: HealthInputs, now = Date.now()): HealthAnswer => {
   const backlog = poolChecks(pools, now);
-  const checks = [...services, ...backlog.checks, ...workChecks(work, attention)];
+  const checks = [...modules, ...services, ...backlog.checks, ...workChecks(work, attention)];
   return { ...verdictOf(checks, backlog, finishedLastHour(work, now)), checks };
 };
 
 /** The health of the system as `health` answers it. */
 const readHealth = async (cmd: Command): Promise<HealthAnswer> => {
-  const [pools, work, attention, services] = await Promise.all([statAllPools(cmd), readPipelineOverview(cmd), readAttention(cmd), serviceChecks(cmd)]);
-  return assessHealth({ pools, work, attention, services });
+  const [pools, work, attention, services, modules] = await Promise.all([
+    statAllPools(cmd),
+    readPipelineOverview(cmd),
+    readAttention(cmd),
+    serviceChecks(cmd),
+    moduleChecks(cmd),
+  ]);
+  return assessHealth({ pools, work, attention, services, modules });
 };
 
 const STATE_ORDER = { fail: 0, warn: 1, ok: 2 } as const;

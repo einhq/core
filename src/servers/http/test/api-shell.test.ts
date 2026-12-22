@@ -6,7 +6,6 @@
  */
 
 import { assert, assertEquals, assertLess } from '@std/assert';
-import { Shell } from '../../../managers/shell/shell.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { API_SHELL_EXEC_TIMEOUT_MS, API_SHELL_MAX_CAPTURE_BYTES } from '../ws/api-shell-handler.ts';
 
@@ -92,16 +91,18 @@ Deno.test({
       assertEquals(await shell.execString('echo again'), 'again\n');
     });
 
+    await t.step('without stdin a script reads end of file at once', async () => {
+      const options = { timeout: 5000 };
+      assertEquals(await shell.execJson('wc -c', options), 0);
+      assertEquals(await shell.execString('cat; read LINE; echo "read $?"', options), 'read 1\n');
+      // Also beside an exec that is sent some, and after it.
+      const [sent, none] = await Promise.all([shell.execJson('wc -c', { ...options, stdin: 'four' }), shell.execJson('wc -c', options)]);
+      assertEquals([sent, none], [4, 0]);
+      assertEquals(await shell.execJson('wc -c', options), 0);
+    });
+
     await t.step('stops a command at its deadline and leaves the shell reusable', async () => {
-      const { sessionPath } = await harness.createHttpSession();
-      const guardedShell = new Shell({
-        cem: instance.cem,
-        vfs: instance.vfs,
-        bufferManager: instance.bufferManager,
-        sessionPath,
-        env: {},
-      });
-      await guardedShell.open();
+      const guardedShell = await harness.openShell();
 
       try {
         const concurrent = guardedShell.runAndCapture('sleep 0.15 && echo concurrent', undefined, {

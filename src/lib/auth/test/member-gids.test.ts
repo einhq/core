@@ -1,12 +1,12 @@
 /**
  * `accessOfUser`: the access an account signs in with, read from its user node, for work done on
- * its behalf.
+ * its behalf; and `withGroupsOfNow`: a sign-in's access without what its account has lost since.
  */
 
 import { assertEquals, assertRejects } from '@std/assert';
-import { ADMIN_ACCESS, USERS_GID } from '../../access/mod.ts';
+import { type Access, ADMIN_ACCESS, GUEST_ACCESS, LINK_UID_BASE, USERS_GID } from '../../access/mod.ts';
 import { createTestContext, testCommands } from '../../../testing/mod.ts';
-import { accessOfUser } from '../member-gids.ts';
+import { accessOfUser, withGroupsOfNow } from '../member-gids.ts';
 
 const testCtx = createTestContext({ boot: true });
 
@@ -36,6 +36,27 @@ Deno.test({
       await assertRejects(() => accessOfUser(vfs, ADMIN_ACCESS, 'nobody-here'));
       await cmd.shouldSucceed('mkdir -p /etc/users/not-a-user');
       await assertRejects(() => accessOfUser(vfs, ADMIN_ACCESS, 'not-a-user'), Error, 'not a user');
+    });
+
+    await t.step('a sign-in keeps the groups and roles its account still has, gains none, and is over with the account', async () => {
+      await cmd.shouldSucceed('group-create crew --gid 7301 && group-create late --gid 7302');
+      await cmd.shouldSucceed('group-add-member crew anna --admin && group-add-member family anna --admin');
+      const signedIn: Access = { ...await accessOfUser(vfs, ADMIN_ACCESS, 'anna'), sid: 'session-1', seesHidden: true };
+      assertEquals([...signedIn.adminGids!].sort(), [7300, 7301]);
+      assertEquals(await withGroupsOfNow(vfs, signedIn), signedIn);
+
+      await cmd.shouldSucceed('group-remove-member family anna && group-set-role crew anna member && group-add-member late anna');
+      const { adminGids: _, ...rest } = signedIn;
+      assertEquals(await withGroupsOfNow(vfs, signedIn), { ...rest, gids: signedIn.gids.filter((gid) => gid !== 7300) });
+
+      await cmd.shouldSucceed('group-remove-member users anna');
+      assertEquals((await withGroupsOfNow(vfs, signedIn))!.gids.includes(USERS_GID), false);
+
+      await cmd.shouldSucceed('user-disable anna');
+      assertEquals(await withGroupsOfNow(vfs, signedIn), undefined);
+      assertEquals(await withGroupsOfNow(vfs, { ...signedIn, uid: 3999 }), undefined);
+      const link: Access = { uid: LINK_UID_BASE, gid: LINK_UID_BASE, gids: [], link: { id: 'x', uid: LINK_UID_BASE } };
+      for (const kept of [ADMIN_ACCESS, GUEST_ACCESS, link]) assertEquals(await withGroupsOfNow(vfs, kept), kept);
     });
   } finally {
     admin.close();

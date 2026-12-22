@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.17
+MODULE_API_VERSION 0.16.19
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -1189,6 +1189,7 @@ src/client/mod.ts readSystemSettings b7ef5f2e74d5 0|f564a7144c6e=f564a7144c6e,@s
 src/client/mod.ts readTail 723b012f72f5 0|f564a7144c6e=f564a7144c6e,1|d7aa62e3541c=d7aa62e3541c,2|336e2b46aff6=336e2b46aff6,3|b3d9da3d9fc5=b3d9da3d9fc5,@signature=0451835f9428
 src/client/mod.ts readUiNav c36e25ec6f5f 0|eb9f71dac5a9=eb9f71dac5a9,@signature=2cdc0b4b9a1c
 src/client/mod.ts refineMimeByName 507ea9b3e316 0|336e2b46aff6=336e2b46aff6,1|336e2b46aff6=336e2b46aff6,@signature=5d850c6098ae
+src/client/mod.ts repointFormerUsers f1076b7baaa0 0|f564a7144c6e=f564a7144c6e,1|a97fd9b19c92=a97fd9b19c92,2|a97fd9b19c92=a97fd9b19c92,@signature=76e36b4311b5
 src/client/mod.ts reportUnknownFlags 6a78c6fb1de8 0|15d7e3c609a0=15d7e3c609a0,1|a16bff8fef55=a16bff8fef55,@signature=278d12e8dcf1
 src/client/mod.ts resolveDefaultOwnership 3952ad1b2c31 0|c273bb9e9528=c273bb9e9528,1|e05c872d6b52=e05c872d6b52,@signature=fd55c929ac82
 src/client/mod.ts seriesPath f9969fb62c83 0|336e2b46aff6=336e2b46aff6,@signature=6358a41c59d5
@@ -1252,6 +1253,8 @@ src/lib/api/mod.ts ContainerMember 88a45bff169e front=273b87ccb874,id=752fa5797e
 src/lib/api/mod.ts ControlAnswer 25cd147320a6 message=3711f975e410,value=c9bb9f40efa8
 src/lib/api/mod.ts ControlRequest 3e79bf6ea0d2 at=f9e6ea108483,by=2e436585632a,value=c9bb9f40efa8
 src/lib/api/mod.ts ControlSchema 4f148ee820b6
+src/lib/api/mod.ts CoreFit 55412cb1c8fb
+src/lib/api/mod.ts CoreOutdated d50d9dd427d7 api=0398aee21fe0,latest=43acb7bab414,leaves=2322333933a2,problem=cc09979bd869,version=103f4ae183fc
 src/lib/api/mod.ts CrawlCoverage dd91f9013e82 candidates=b2ccc562f3d9,covered=e7fd72745b72,etaMs=4335b7111c73,kinds=47ee7f719d18,perHour=44ea6a464925,pipeline=4d16cdec526e,remaining=9e09cd4b5df6
 src/lib/api/mod.ts DEVICES_GROUPNAME d4c3ad057218
 src/lib/api/mod.ts DOCUMENT_VIEW_FILE aca2c503ecd5
@@ -1323,6 +1326,7 @@ src/lib/api/mod.ts LanguageModelReply a5936966caae content=ce725f60e741,model=aa
 src/lib/api/mod.ts LayoutIndexItem bcb73da0928f angle=52c82d269c12,duration=b84d0f7db628,hasDerivatives=df766730f247,height=64579e3c11b3,kind=9ad95c4075ee,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,stackCount=a48b3d338e26,takenAt=b8695a78b354,width=a3309c29fc2e
 src/lib/api/mod.ts LayoutIndexRow d5c143b5de14
 src/lib/api/mod.ts LayoutMediaKind 841bbd2055f9
+src/lib/api/mod.ts LeftOutModule 4832ed036077 core=070070fa4201,coreApi=631c8c3d23e3,fix=19d03a9e52a4,name=6d0c36381511,problem=cc09979bd869,unreleased=f8dc94677ec2,version=40823ead045f
 src/lib/api/mod.ts ListedCommand 2ef83be47754 module=a18fa72ffaa2,name=6d0c36381511,spec=0c214b035dc8
 src/lib/api/mod.ts LogLine 4eba4fe221cb extra=60751f7008e8,level=1fb3f1f81f7c,message=ef0bf4d895db,name=6d0c36381511,timestamp=8b43ca55f2d3
 src/lib/api/mod.ts LogReadBuckets 6127f33fe888 buckets=541165507516
@@ -1333,6 +1337,7 @@ src/lib/api/mod.ts MapPosition e8d338bbca9c lat=ab04728f0de4,lng=7ef8fe750a12,zo
 src/lib/api/mod.ts MembershipChanged fa44baf9121d action=8e88617fb8ff,group=fa0113d0351a,membership=4fdce512fa79,user=f5dd46b51dfb
 src/lib/api/mod.ts MembershipRole b5092e93ba23
 src/lib/api/mod.ts MetricPoint 148c3764d23d at=8cd35eed1400,value=8dd8911155c9
+src/lib/api/mod.ts ModuleBuild eb9cfb3b383e core=11a485f349ed,coreApi=0e19443e1c1b,ref=5bab60719c93,version=b3cf6f09d5d6
 src/lib/api/mod.ts ModuleChangelog 17e0b6d0c684 commits=d438e8a042c8,installed=1e8e0d20b373,latest=4d87f05cb524,more=463098874662,name=6d0c36381511,repository=b87f65f27efe
 src/lib/api/mod.ts ModuleEntry 1782805893cf commands=f98a324167ff,coreApi=0e19443e1c1b,dependencies=74d1d3a9d78f,description=644be3c4d4da,groups=03a5640883b2,installed=5074fb1fb309,name=6d0c36381511,path=3fd20668ef6e,routes=47403b686c8c,serviceRanges=3faed31dbcfd,services=76eb9d98ed7c,setup=21ef97054b57,version=40823ead045f,webUis=e0713e52a29a
 src/lib/api/mod.ts ModuleGroups 3ddc9b28ea52 groups=df5ef28e2a7f,name=6d0c36381511
@@ -1340,7 +1345,7 @@ src/lib/api/mod.ts ModuleInstall efda086a5998 at=f9e6ea108483,commit=ff520a93c1b
 src/lib/api/mod.ts ModuleInstallJob 098eab40b22d args=3d90c35b349d,by=2e436585632a,finishedAt=79a3d2e9bbdf,id=752fa5797ebe,installed=93344ce6f618,lines=7bf46bee46ab,result=6662f91c9d4d,startedAt=f7a48429c31f,state=02bcf625bf3b,unpacking=ebd1d209fc05
 src/lib/api/mod.ts ModuleInstallResult ada7b9c3e3b0 failed=a1c764bbd71a,installed=420e5c6cdcef,ok=23e6985ecee8
 src/lib/api/mod.ts ModuleInstallStatus 1ee18d56ab68 install=05b3c435c0bb
-src/lib/api/mod.ts ModuleOutdated a041b1f6308b failed=ae5bc5555247,modules=948cf26b8a5a
+src/lib/api/mod.ts ModuleOutdated 62b81a11c528 core=203e251166c6,failed=ae5bc5555247,modules=948cf26b8a5a
 src/lib/api/mod.ts ModuleSearch d398b651cd14 failed=5c344902269d,modules=bf3d2fbeff73
 src/lib/api/mod.ts ModuleSetup fe19b5504218 at=8cd35eed1400,ok=23e6985ecee8,problems=8893d997c20b
 src/lib/api/mod.ts MvAnswer d3c776c77f0d failed=d44eace00090,moved=2989b701e1c7,ok=23e6985ecee8,relinked=2337f90e5c1f
@@ -1356,7 +1361,7 @@ src/lib/api/mod.ts NodeTypeDoc 1ee25a0cb32b category=4a108656163b,description=c4
 src/lib/api/mod.ts NodeTypeGrowth 9651fab7cf8c months=96cfca46a8f0,total=08c7a0b849b7,totalBytes=d9605855ffba,type=e22be5ee8605,years=e9723bd38428
 src/lib/api/mod.ts NodeTypeReference 96e70a9a9255 category=51bd90ce51c5,count=56355d434a33,description=644be3c4d4da,label=995d88c00ff2,owner=e042e7caef36,type=e22be5ee8605
 src/lib/api/mod.ts OnThisDayEntry 0f79d809163e path=c29ab32b39f5,route=66a673b16b8a,source=0c6e4d4f274b,title=f6007128d157,year=2483b032582a
-src/lib/api/mod.ts OutdatedModule 36125999a76e behind=1db806f2fb4a,commit=ff520a93c1b2,held=9109551423ba,latest=4d87f05cb524,name=6d0c36381511,ref=5bab60719c93,target=d9c423f5ed28,together=b201a212986e,version=40823ead045f
+src/lib/api/mod.ts OutdatedModule 9913ed8e4099 behind=1db806f2fb4a,commit=ff520a93c1b2,held=9109551423ba,latest=4d87f05cb524,name=6d0c36381511,passed=cf0018b0f950,ref=5bab60719c93,target=d9c423f5ed28,together=b201a212986e,unmet=0aa0f734c982,unreleased=8b0d1936d24f,version=40823ead045f
 src/lib/api/mod.ts Owned 736b501bbeed
 src/lib/api/mod.ts PictureSize 9c111e7021f8 height=2d6643d8656a,width=4f23b8406a01
 src/lib/api/mod.ts PipelineInstance 8b48e3cbf2ea completedAt=5b21d7233912,id=752fa5797ebe,pipeline=4d16cdec526e,startedAt=4e4642f81a31,status=606b7556b079,triggerPath=4bae9b3a4715
@@ -1377,7 +1382,7 @@ src/lib/api/mod.ts PositionShape 28a3ba6871f5 lat=ab04728f0de4,lng=7ef8fe750a12,
 src/lib/api/mod.ts PrimaryGroupSet d2a7b58d1bd5 newGid=07f04aba80bc,oldGid=47a68257dc5a,primaryGroup=f223461e33b6,username=02356e67b2c7
 src/lib/api/mod.ts ProcessEntry d13fb00b8b79 args=3d90c35b349d,cwd=fb782f68dd39,foreground=883e22b5086c,label=995d88c00ff2,name=6d0c36381511,origin=1effd6aae38e,pid=ec0ff4b14805,service=8f8407357b77,startedAt=4e4642f81a31,tty=6de472af68af,uid=d8def3ee020e,user=f5dd46b51dfb
 src/lib/api/mod.ts Provided e14fad881e1e
-src/lib/api/mod.ts PublishedModule 300b8679622e branch=70f96d1f0a0c,commit=9b0dafbfb592,compatible=ccf87e54b076,coreApi=0e19443e1c1b,description=c4833b0d92ac,name=6d0c36381511,newest=b3b9e34691cc,release=f19ca1059fc2,repository=b87f65f27efe,source=0c6e4d4f274b,version=b3cf6f09d5d6
+src/lib/api/mod.ts PublishedModule 1aee3ec5b820 branch=70f96d1f0a0c,commit=9b0dafbfb592,compatible=ccf87e54b076,core=11a485f349ed,coreApi=0e19443e1c1b,description=c4833b0d92ac,name=6d0c36381511,newest=79128c6bedc2,release=f19ca1059fc2,repository=b87f65f27efe,source=0c6e4d4f274b,version=b3cf6f09d5d6
 src/lib/api/mod.ts QueueDead 03d6b34abacf
 src/lib/api/mod.ts QueueDeadEntry 7e1a0c912f12 attempts=e412f70b5f1e,deadAt=854c7ad50fb4
 src/lib/api/mod.ts QueueEntry cd02a2e85f48 createdAt=3fab28d6de66,data=a84f1433fe25,id=68a9430f9688,routingKey=0aaab78acdde

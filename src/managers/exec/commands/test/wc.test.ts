@@ -72,8 +72,9 @@ Deno.test({
     });
 
     await t.step('a terminating signal ends a wc waiting on stdin', async () => {
-      // A detached job reads the shell's stdin, which nothing writes.
-      const detached = await client.execJson<{ ok: boolean; pid: string }>('nohup wc');
+      // A detached job reads its shell's stdin, which here never ends.
+      const shell = await testCtx.harness.openShell({ JSON_OUTPUT: '1' });
+      const detached = JSON.parse((await shell.runAndCapture('nohup wc')).stdout) as { ok: boolean; pid: string };
       assertEquals(detached.ok, true);
       const stateOf = async () => {
         const list = await client.execJson<{ pid: string; state: string; exitCode: number | null }[]>('detach --list');
@@ -89,6 +90,7 @@ Deno.test({
       }
       // Ended by SIGTERM, as bash reports it: 128 + 15.
       assertEquals(await stateOf(), { state: 'exited', exitCode: 143 });
+      await shell.close();
     });
   } finally {
     client.close();

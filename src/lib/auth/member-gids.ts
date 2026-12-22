@@ -1,5 +1,5 @@
 import { join, resolve } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID, ADMIN_GROUPNAME, GUEST_GID, USERS_GID } from '../access/constants.ts';
+import { ADMIN_ACCESS, ADMIN_GID, ADMIN_GROUPNAME, ADMIN_UID, GUEST_GID, GUEST_UID, isLinkUid, USERS_GID } from '../access/constants.ts';
 import type { Access } from '../access/types.ts';
 import { isAdmin } from '../access/verify-access.ts';
 import type { GroupId } from '../mode/types.ts';
@@ -206,6 +206,13 @@ export const groupEntriesFor = async (vfs: ModuleVFS, access: Access, dir: strin
   return groups;
 };
 
+/** The active account with `uid`, by name, and its user node; undefined when none has it. */
+const activeAccount = async (vfs: ModuleVFS, uid: number): Promise<{ name: string; node: Node<UserAttrs> } | undefined> => {
+  const users = await vfs.children<UserAttrs>(ADMIN_ACCESS, USERS_PATH).catch(() => []);
+  const entry = users.find((candidate) => isUserNode(candidate.node) && candidate.node.attrs.uid === uid);
+  return entry && !entry.node.attrs.inactive ? { name: entry.name, node: entry.node } : undefined;
+};
+
 /**
  * The access the account with `uid` signs in with (`userAccess`), or undefined when no active
  * account has it. For work done as a node's owner without their session: a tracker posting to their
@@ -213,8 +220,40 @@ export const groupEntriesFor = async (vfs: ModuleVFS, access: Access, dir: strin
  */
 export const accessOfUid = async (vfs: ModuleVFS, uid: number): Promise<Access | undefined> => {
   if (uid === ADMIN_ACCESS.uid) return { ...ADMIN_ACCESS, gids: [...ADMIN_ACCESS.gids] };
-  const users = await vfs.children<UserAttrs>(ADMIN_ACCESS, USERS_PATH).catch(() => []);
-  const entry = users.find((candidate) => isUserNode(candidate.node) && candidate.node.attrs.uid === uid);
-  if (!entry || !isUserNode(entry.node) || entry.node.attrs.inactive) return undefined;
-  return await userAccess(vfs, ADMIN_ACCESS, entry.name, entry.node);
+  const account = await activeAccount(vfs, uid);
+  return account && await userAccess(vfs, ADMIN_ACCESS, account.name, account.node);
+};
+
+/**
+ * `access`, taken from an account's sign-in, with only the groups and admin roles among its own that
+ * the account still has; undefined when no active account has its uid. The administrator, the guest
+ * and a share link's own principal are in no group they can be taken out of, and stay as they are.
+ * Only the groups `access` has are asked about, so it costs a few lookups however many there are.
+ */
+export const withGroupsOfNow = async (vfs: ModuleVFS, access: Access): Promise<Access | undefined> => {
+  if (access.uid === ADMIN_UID || access.uid === GUEST_UID || isLinkUid(access.uid)) return access;
+  const account = await activeAccount(vfs, access.uid);
+  if (!account) return undefined;
+  const { adminGids = [], ...rest } = access;
+
+  const linked = async (group: string, dir: string): Promise<boolean> => {
+    const path = join(GROUPS_PATH, group, dir);
+    const link = await vfs.get(ADMIN_ACCESS, join(path, account.name), { readlink: true }).catch((error) => {
+      if (error instanceof NodeNotFoundError) return undefined;
+      throw error;
+    });
+    return link !== undefined && isMembership(path, account.name, link);
+  };
+  const groups = (await vfs.children<GroupAttrs>(ADMIN_ACCESS, GROUPS_PATH)).filter(({ node }) => isGroupNode(node) && access.gids.includes(node.attrs.gid));
+  const linkedInto = async (dir: string, among: GroupId[]): Promise<GroupId[]> => {
+    const asked = groups.filter(({ node }) => among.includes(node.attrs.gid));
+    const links = await Promise.all(asked.map(({ name }) => linked(name, dir)));
+    return asked.filter((_, at) => links[at]).map(({ node }) => node.attrs.gid);
+  };
+
+  const [members, admins] = await Promise.all([linkedInto(MEMBERS_DIR, access.gids), linkedInto(ADMINS_DIR, adminGids)]);
+  const now = sessionGids(account.node.attrs, members);
+  const gids = access.gids.filter((gid) => now.includes(gid));
+  const stillAdmin = adminGids.filter((gid) => gids.includes(gid) && admins.includes(gid));
+  return { ...rest, gids, ...(stillAdmin.length > 0 ? { adminGids: stillAdmin } : {}) };
 };

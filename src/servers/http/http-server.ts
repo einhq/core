@@ -23,6 +23,7 @@ import { handlePostFile } from './handlers/post-file.ts';
 import { handlePutFile } from './handlers/put-file.ts';
 import { isCrossOrigin } from './same-origin.ts';
 import { carriesSessionCookie } from './session.ts';
+import { SocketGrants } from './socket-grants.ts';
 import { HttpServerConfig } from './types.ts';
 import { isUploadPath, Uploads } from './upload/handler.ts';
 import { InteractiveTerminalRegistry } from './ws/interactive-terminal-registry.ts';
@@ -66,6 +67,7 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
   const uploads = new Uploads(config);
   const interactiveTerminals = new InteractiveTerminalRegistry(config);
   const sockets = new OpenSockets();
+  const grants = new SocketGrants(config.vfs);
   // Before `Deno.serve` adds its own listener, so each socket's close frame is this one.
   config.signal.addEventListener('abort', () => sockets.closeAll(1001, 'server stopping'), { once: true });
 
@@ -114,7 +116,7 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
         return await handleLive(config, req, url);
       } else if (url.pathname.startsWith('/file/')) {
         if (req.method === 'OPTIONS' && url.searchParams.has('ticket')) return ticketPreflight();
-        if (socket && req.method === 'GET') return await handleFileSocket({ ...config, sockets }, req, url, clientAddress(req.headers, info.remoteAddr));
+        if (socket && req.method === 'GET') return await handleFileSocket({ ...config, sockets, grants }, req, url, clientAddress(req.headers, info.remoteAddr));
         const devWrite = await handleDevWrite(config, req, url, info.remoteAddr);
         if (devWrite) return devWrite;
         if (req.method === 'GET' || req.method === 'HEAD') {
@@ -166,7 +168,7 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
     connect: async (req, remoteAddr, port, socket) => {
       const url = new URL(req.url);
       return refuseCrossOrigin(req, url, true, remoteAddr) ??
-        await connectFrontSocket({ ...config, sockets }, req, url, clientAddress(req.headers, remoteAddr), port, socket);
+        await connectFrontSocket({ ...config, sockets, grants }, req, url, clientAddress(req.headers, remoteAddr), port, socket);
     },
   });
   const server = Deno.serve({

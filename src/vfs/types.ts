@@ -154,6 +154,13 @@ export type RenameManyOptions = {
   failIfExists?: boolean;
   /** Re-point the softlinks at or under each moved path. Default true. */
   relink?: boolean;
+  /**
+   * Give each softlink to a moved node that bears the node's old name its new one, in the move's own
+   * transaction, which is then of that move alone. A link keeps its name, still leading to the node,
+   * where the caller may not write its folder, where the folder has the new name already, inside the
+   * moved tree, and in another store.
+   */
+  renameLinks?: boolean;
   /** Checked between chunks: once it aborts, every move not yet made is refused with its reason. */
   signal?: AbortSignal;
 };
@@ -170,6 +177,8 @@ export type RenamedNode<T extends NodeAttrs = NodeAttrs> = {
   node: Node<T>;
   /** Softlinks re-pointed because of this move: those whose target was at or under its path. */
   relinked: number;
+  /** With `renameLinks`: how many of those took the node's new name. */
+  linksRenamed?: number;
   /** The source was already gone and the destination there: a move an earlier call made. */
   already?: true;
 };

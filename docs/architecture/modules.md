@@ -342,6 +342,19 @@ an `http://` one is refused ([forge.ts](../../src/modules/forge.ts)) unless its 
 named in `CFG_MODULE_SOURCES_INSECURE`, whose tokens are given as `http://host=token`. Unpacking
 keeps only whether a file is executable: `0755` with any execute bit in the archive, `0644` else.
 
+**What this core, or the next, cannot run.** `mod outdated`
+([mod-outdated.ts](../../src/managers/exec/commands/mod/mod-outdated.ts)) says of each installed
+module what updating it takes, and beside that what `coreFit` finds against `MODULE_API_VERSION`:
+the installed one's `coreApi` when this core does not provide it (`unmet`), a newest release passed
+over for the same (`passed`), and, where prereleases are not taken, a prerelease above every release
+(`unreleased`). Its `core` part is an update of core
+([core-outdated.ts](../../src/managers/exec/commands/mod/core-outdated.ts)): the first source with a
+repository `core` gives its newest release, or the ref `--core` names; the module API that one
+provides is read from its `src/modules/types.ts`; and each installed module whose `coreApi` excludes
+it is listed, with the module's newer release that accepts it, which the new core's boot installs,
+or else a prerelease that does, or nothing, when the module stops working with the update. A module
+whose setup failed is a failed check of `health`.
+
 **Before anything is replaced** a module must pass what `mod setup` would refuse it for: `coreApi`
 against this core, its exports and its pages. It must be no deployment's: a name the deployment
 mounts at `DEV_MODULES_PATH` runs from there, `mod install` refuses it, and boot says so when the

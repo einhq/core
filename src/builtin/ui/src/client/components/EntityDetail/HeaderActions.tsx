@@ -36,7 +36,7 @@ export type PageAction = {
 
 /**
  * What can be done to what a page shows, laid out the same on every page: Upload (or the page's
- * own `lead` buttons), Share and Edit as buttons in the header's corner, in that order, then the
+ * own `lead` buttons), Access and Edit as buttons in the header's corner, in that order, then the
  * page's own buttons and the cast icon for a screen near the browser, then ⋮ with the page's own
  * items and Move to trash last. On a phone, and scrolled down in the header's last row, ⋮ has all
  * of them in it but the cast icon, which stays beside it.
@@ -44,7 +44,7 @@ export type PageAction = {
 export type PageActions = {
   /** Files into a directory: Upload, and a drop target over the window. */
   upload?: UploadDropzoneProps;
-  /** The node the Share button opens the access dialog for. */
+  /** The node the Access button opens the access dialog for. */
   access?: string;
   /** Opens the edit dialog. */
   edit?: () => void;

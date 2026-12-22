@@ -238,6 +238,85 @@ Deno.test('VFS renameMany', async (t) => {
       // A moved event says where the node came from.
       assertEquals(seen.find((event) => event.type === 'moved')?.fromPath, '/ev/src/e.jpg');
     });
+
+    /** A pair of relation links, `at/children/<b>` and `<b's path>/parents/<a>`. */
+    const pair = async (a: string, b: string) => {
+      const [aLink, bLink] = [`${a}/children/${b.split('/').pop()}`, `${b}/parents/${a.split('/').pop()}`];
+      await mkdirp(vfs, ADMIN_ACCESS, `${a}/children`);
+      await mkdirp(vfs, ADMIN_ACCESS, `${b}/parents`);
+      await link(vfs, ADMIN_ACCESS, `${a}/children`, b.split('/').pop()!, b, { relation: { label: 'parent', peerLink: bLink } });
+      await link(vfs, ADMIN_ACCESS, `${b}/parents`, a.split('/').pop()!, a, { relation: { label: 'child', peerLink: aLink } });
+      return { aLink, bLink };
+    };
+    const peerOf = async (path: string) => (await vfs.get<RelationAttrs>(ADMIN_ACCESS, path, { readlink: true })).attrs.relation?.peerLink;
+
+    await t.step('a relation link that moves is followed by the peerLink of its other half', async () => {
+      const { aLink, bLink } = await pair('/kin/a', '/kin/b');
+
+      const [moved] = await vfs.renameMany(ADMIN_ACCESS, [{ from: aLink, to: '/kin/a/children/bea' }]);
+
+      assertEquals(value(moved).relinked, 0);
+      assertEquals(await peerOf(bLink), '/kin/a/children/bea');
+      assertEquals(await peerOf('/kin/a/children/bea'), bLink);
+    });
+
+    await t.step('renameLinks: the links named after the node take its new name, in its own transaction', async () => {
+      await pair('/tree/mum', '/tree/kid');
+      await pair('/tree/kid', '/tree/baby');
+      await mkdirp(vfs, ADMIN_ACCESS, '/tree/photo/people');
+      await link(vfs, ADMIN_ACCESS, '/tree/photo/people', 'kid', '/tree/kid');
+      await link(vfs, ADMIN_ACCESS, '/tree/photo', 'photographer', '/tree/kid');
+      // Inside the moved tree: it follows, under the name it has.
+      await link(vfs, ADMIN_ACCESS, '/tree/kid', 'kid', '/tree/kid');
+      transactions = 0;
+
+      const [moved, other] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/tree/kid', to: '/tree/Kid' }, { from: '/tree/mum', to: '/tree/Mum' }], { renameLinks: true });
+
+      assertEquals(transactions, 2);
+      assertEquals([value(moved).relinked, value(moved).linksRenamed], [5, 3]);
+      assertEquals([value(other).relinked, value(other).linksRenamed], [1, 1]);
+      assertEquals(await targetOf(vfs, '/tree/photo/people/Kid'), '/tree/Kid');
+      assertEquals(await targetOf(vfs, '/tree/photo/photographer'), '/tree/Kid');
+      assertEquals(await targetOf(vfs, '/tree/Kid/kid'), '/tree/Kid');
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/tree/photo/people/kid', { follow: false }), false);
+      for (const [link, peer] of [['/tree/Mum/children/Kid', '/tree/Kid/parents/Mum'], ['/tree/Kid/children/baby', '/tree/baby/parents/Kid']]) {
+        assertEquals(await peerOf(link), peer);
+        assertEquals(await peerOf(peer), link);
+        assertEquals(await vfs.exists(ADMIN_ACCESS, link), true);
+        assertEquals(await vfs.exists(ADMIN_ACCESS, peer), true);
+      }
+    });
+
+    await t.step('renameLinks: a move that is refused renames no link', async () => {
+      await mkdirp(vfs, ADMIN_ACCESS, '/no/anna');
+      await mkdirp(vfs, ADMIN_ACCESS, '/no/Anna');
+      await mkdirp(vfs, ADMIN_ACCESS, '/no/links');
+      await link(vfs, ADMIN_ACCESS, '/no/links', 'anna', '/no/anna');
+
+      const [refused] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/no/anna', to: '/no/Anna' }], { failIfExists: true, renameLinks: true });
+
+      assertInstanceOf(reason(refused), NodeAlreadyExistsError);
+      assertEquals(await targetOf(vfs, '/no/links/anna'), '/no/anna');
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/no/links/Anna', { follow: false }), false);
+    });
+
+    await t.step('renameLinks: a link keeps its name where the new one is taken or its folder is not the caller’s, and follows all the same', async () => {
+      await mkdirp(vfs, ADMIN_ACCESS, '/keep');
+      await vfs.create(ADMIN_ACCESS, 'directory', '/keep', 'mine', { props: { ...OWNER, mode: 0o755 } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/keep/mine', 'bo', { props: { ...OWNER, mode: 0o755 } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/keep', 'taken', { props: { ...OWNER, mode: 0o755 } });
+      await mkdirp(vfs, ADMIN_ACCESS, '/keep/theirs');
+      await link(vfs, ADMIN_ACCESS, '/keep/taken', 'bo', '/keep/mine/bo');
+      await link(vfs, ADMIN_ACCESS, '/keep/taken', 'Bo', '/keep');
+      await link(vfs, ADMIN_ACCESS, '/keep/theirs', 'bo', '/keep/mine/bo');
+
+      const [moved] = await vfs.renameMany(OWNER, [{ from: '/keep/mine/bo', to: '/keep/mine/Bo' }], { renameLinks: true });
+
+      assertEquals([value(moved).relinked, value(moved).linksRenamed], [2, 0]);
+      assertEquals(await targetOf(vfs, '/keep/taken/bo'), '/keep/mine/Bo');
+      assertEquals(await targetOf(vfs, '/keep/taken/Bo'), '/keep');
+      assertEquals(await targetOf(vfs, '/keep/theirs/bo'), '/keep/mine/Bo');
+    });
   } finally {
     await ctx.dispose();
   }
@@ -283,6 +362,22 @@ Deno.test('VFS renameMany across mounts', async (t) => {
       assertEquals(await vfs.exists(ADMIN_ACCESS, '/mnt/out/n.jpg'), false);
       assertEquals(await readFile(vfs, ADMIN_ACCESS, '/data/n.jpg'), 'n');
       assertEquals(await targetOf(vfs, '/data/links/to-n'), '/data/n.jpg');
+    });
+
+    await t.step('renameLinks renames the links of the node’s own store, and its relation links stay paired', async () => {
+      await mkdirp(vfs, ADMIN_ACCESS, '/mnt/ann/children');
+      await mkdirp(vfs, ADMIN_ACCESS, '/mnt/ben/parents');
+      await link(vfs, ADMIN_ACCESS, '/mnt/ann/children', 'ben', '/mnt/ben', { relation: { label: 'parent', peerLink: '/mnt/ben/parents/ann' } });
+      await link(vfs, ADMIN_ACCESS, '/mnt/ben/parents', 'ann', '/mnt/ann', { relation: { label: 'child', peerLink: '/mnt/ann/children/ben' } });
+      await link(vfs, ADMIN_ACCESS, '/data/links', 'ben', '/mnt/ben');
+
+      const [result] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/ben', to: '/mnt/Ben' }], { renameLinks: true });
+
+      assertEquals([value(result).relinked, value(result).linksRenamed], [2, 1]);
+      assertEquals(await targetOf(vfs, '/data/links/ben'), '/mnt/Ben');
+      const relationOf = async (path: string) => (await vfs.get<RelationAttrs>(ADMIN_ACCESS, path, { readlink: true })).attrs.relation?.peerLink;
+      assertEquals(await relationOf('/mnt/ann/children/Ben'), '/mnt/Ben/parents/ann');
+      assertEquals(await relationOf('/mnt/Ben/parents/ann'), '/mnt/ann/children/Ben');
     });
   } finally {
     await vfs.dispose();

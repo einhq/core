@@ -1,9 +1,8 @@
 /**
  * Seeing hidden nodes (`MODE_HIDDEN`, EIN-2119): off in every sign-in until its account enters its
  * password again (`hidden on`), when its access gets `seesHidden`. What is here changes an access
- * accordingly, and keeps what a session reads only because it sees hidden things, node sockets and
- * responses, so that hiding them again (`hidden off`), signing in or out, or ending the session
- * ends them.
+ * accordingly, and keeps the responses a session reads only because it sees hidden things, so that
+ * hiding them again (`hidden off`), signing in or out, or ending the session ends them.
  */
 
 import type { Access } from '../access/types.ts';
@@ -27,8 +26,8 @@ const holds = new Map<string, Set<Hold>>();
 const HIDDEN_OFF = 'hidden things were hidden again';
 
 /**
- * Keep something the session at `sessionPath` reads only because it sees hidden nodes — a node
- * socket, a download, a stream — so that `end` stops it when the session hides them again or signs
+ * Keep something the session at `sessionPath` reads only because it sees hidden nodes — a
+ * download, a stream — so that `end` stops it when the session hides them again or signs
  * out. Returns what lets it go, once it has ended by itself.
  */
 export const holdThroughHidden = (sessionPath: string, end: (reason: string) => void): () => void => {

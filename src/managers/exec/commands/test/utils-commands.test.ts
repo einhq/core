@@ -99,8 +99,7 @@ Deno.test({
     await t.step('jq names a flag it does not implement instead of reading stdin', async () => {
       // A real-jq flag this subset lacks is refused before stdin is read: parseArgs would take
       // the argument after it as its value and leave a non-filter in the filter's location, and
-      // stdin in the API shell never ends. No pipe here on purpose: the failure has to come
-      // before the read, not from an empty one.
+      // the empty stdin would end it with nothing said.
       await cmd.shouldFailWith(
         `jq -n --arg path /a/b.avif --argjson size 1 '{versionPath: $path, size: $size}'`,
         'jq: unknown flag -n --arg --argjson',

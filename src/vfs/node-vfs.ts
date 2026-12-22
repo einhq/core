@@ -296,9 +296,11 @@ export interface ModuleVFS {
    * Move many nodes, as `rename` moves one, in the order given: in chunks of a fixed size, each of
    * which takes its whole lock set and is one transaction. In the same transaction every softlink
    * the store holds whose target is a moved path, or lies under one, is re-pointed at the new
-   * path, and a relation link's `relation.peerLink` with it; the caller must be able to write each
-   * such link, or the chunk fails. Links another store holds, and those to a node moved between
-   * stores, are re-pointed once the moves are made, as far as the caller can see them.
+   * path, and a relation link's `relation.peerLink` with it, as is the `peerLink` that names a moved
+   * relation link; the caller must be able to write each such link, or the chunk fails. Links
+   * another store holds, and those to a node moved between stores, are re-pointed once the moves
+   * are made, as far as the caller can see them. `renameLinks` renames the links named after a
+   * moved node with it.
    *
    * A move that refuses — no access, a source that is gone, a taken name with `failIfExists`, a
    * move into its own subtree, a destination another move in the chunk names or empties — fails

@@ -370,15 +370,15 @@ Deno.test({
       ]
     ) {
       await t.step(`a job detached with ${how} reads end of file from its stdin once its shell is closed`, async () => {
-        const client = await testCtx.server.createShellClient();
-        await client.exec(
+        const shell = await testCtx.harness.openShell();
+        await shell.runAndCapture(
           "echo 'export JSON_OUTPUT=0; cat; echo waited' > /tmp/stdin-probe.sh && " +
             "echo 'sleep 0.3; cat; echo later' >> /tmp/stdin-probe.sh && " +
             'echo \'read LINE; echo "read $?"\' >> /tmp/stdin-probe.sh && ' +
             "echo '{ cat; echo background; } & wait' >> /tmp/stdin-probe.sh",
         );
-        const pid = bgPidOf(await client.execString(start));
-        client.close();
+        const pid = bgPidOf((await shell.runAndCapture(start)).stdout);
+        await shell.close();
 
         const { exitCode, stdout, stderr } = await finishedJob(pid);
         assertEquals({ exitCode, stdout, stderr }, { exitCode: 0, stdout: 'waited\nlater\nread 1\nbackground\n', stderr: '' });
@@ -413,9 +413,10 @@ Deno.test({
     await t.step('`kill -KILL` ends a detached job that TERM does not reach', async () => {
       const client = await testCtx.server.createShellClient();
 
-      // `read` parks on the shell's stdin, which nothing ever writes: an await
+      // `read` parks on its shell's stdin, which here never ends: an await
       // no cooperative signal reaches, like a pipe whose writer is gone.
-      const detached = await client.execJson<{ ok: boolean; pid: string }>('nohup read STUCK');
+      const shell = await testCtx.harness.openShell({ JSON_OUTPUT: '1' });
+      const detached = JSON.parse((await shell.runAndCapture('nohup read STUCK')).stdout) as { ok: boolean; pid: string };
       assertEquals(detached.ok, true);
 
       const stateOf = async () => {
@@ -432,6 +433,7 @@ Deno.test({
       const gone = await waitFor(async () => (await stateOf())?.state === 'exited', 3000);
       assert(gone, 'SIGKILL should end the job');
       assertEquals((await stateOf())?.exitCode, 137);
+      await shell.close();
       client.close();
     });
 

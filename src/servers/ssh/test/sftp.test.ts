@@ -114,6 +114,25 @@ Deno.test({
           assertEquals((err as { code?: number }).code, STATUS_CODE.PERMISSION_DENIED);
           assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/frozen.png')).attrs.size, png.length);
 
+          // Nor is another file renamed over it, while a rename to its own name changes nothing
+          await sftp.writeFile('/home/admin/other.txt', new TextEncoder().encode('other'));
+          const over = await assertRejects(() => sftp.rename('/home/admin/other.txt', '/home/admin/frozen.png'));
+          assertEquals((over as { code?: number }).code, STATUS_CODE.PERMISSION_DENIED);
+          assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/frozen.png')).attrs.size, png.length);
+          assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/other.txt')).attrs.size, 5);
+          await sftp.rename('/home/admin/frozen.png', '/home/admin/frozen.png');
+
+          // The frozen file itself is renamed, over a file that is not frozen too
+          await sftp.rename('/home/admin/frozen.png', '/home/admin/other.txt');
+          assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/other.txt')).attrs.size, png.length);
+
+          // A softlink is replaced, not the frozen file it leads to
+          await sftp.symlink('/home/admin/other.txt', '/home/admin/link.png');
+          await sftp.writeFile('/home/admin/plain.txt', new TextEncoder().encode('plain'));
+          await sftp.rename('/home/admin/plain.txt', '/home/admin/link.png');
+          assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/link.png')).attrs.size, 5);
+          assertEquals((await vfs.get(ADMIN_ACCESS, '/home/admin/other.txt')).attrs.size, png.length);
+
           // A RAF opens with an ASCII header, so only the name it is renamed to says it is a picture
           const raf = new Uint8Array(256);
           raf.set(new TextEncoder().encode('FUJIFILMCCD-RAW 0201FF116501X-Pr'));

@@ -248,6 +248,43 @@ Deno.test({
       assert(await waitFor(false), 'the file went with the upload');
     });
 
+    await t.step('an upload that breaks off over a file leaves the file as it was', async () => {
+      const text = 'the first draft, kept until the second is whole\n';
+      const first = await dav('PUT', '/dav/home/anna/draft.txt', { body: text });
+      await first.body?.cancel();
+      const before = await vfs.get(ADMIN_ACCESS, '/home/anna/draft.txt');
+      const spooled = async () => await vfs.exists(ADMIN_ACCESS, '/var/spool/uploads/4101') ? (await vfs.children(ADMIN_ACCESS, '/var/spool/uploads/4101')).length : 0;
+      const waitFor = async (count: number) => {
+        for (let i = 0; i < 100; i++) {
+          if (await spooled() === count) return true;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        return false;
+      };
+
+      const conn = await Deno.connect({ hostname: '127.0.0.1', port: httpPort });
+      const head = `PUT /dav/home/anna/draft.txt HTTP/1.1\r\nHost: 127.0.0.1:${httpPort}\r\nAuthorization: ${annaAuth}\r\nContent-Length: 1000000\r\n\r\n`;
+      await conn.write(new TextEncoder().encode(head));
+      await conn.write(new Uint8Array(64 * 1024));
+      assert(await waitFor(1), 'the body collects in the spool');
+      conn.close();
+      assert(await waitFor(0), 'the spool file went with the upload');
+
+      const after = await vfs.get(ADMIN_ACCESS, '/home/anna/draft.txt');
+      assertEquals(after.attrs, before.attrs);
+      const kept = await dav('GET', '/dav/home/anna/draft.txt');
+      assertEquals(await kept.text(), text);
+
+      const second = await dav('PUT', '/dav/home/anna/draft.txt', { body: 'the second' });
+      await second.body?.cancel();
+      assertEquals(second.status, 204);
+      const replaced = await vfs.get(ADMIN_ACCESS, '/home/anna/draft.txt');
+      assertEquals(replaced.id, before.id);
+      assertEquals(replaced.attrs.size, 10);
+      assertEquals(replaced.attrs.sha256, await sha256Hex(new TextEncoder().encode('the second')));
+      assertEquals(await spooled(), 0);
+    });
+
     await t.step('DELETE moves into the trash, which is read-only here', async () => {
       const res = await dav('DELETE', '/dav/home/anna/notes.txt');
       await res.body?.cancel();

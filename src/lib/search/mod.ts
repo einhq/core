@@ -2271,7 +2271,7 @@ search.spec = {
       name: 'subject',
       type: 'string' as const,
       description:
-        'media a subject has, as <kind>:<slug or path> (person:anna-exempel, location:…, camera:…) or a path; any kind a subject-<kind> command answers for (repeatable, intersected). For a town or country use --bbox from location-region',
+        'media a subject has, as <kind>:<slug or path> (person:Anna_Exempel, location:…, camera:…) or a path; any kind a subject-<kind> command answers for (repeatable, intersected). For a town or country use --bbox from location-region',
       repeatable: true,
     },
     {
@@ -2345,13 +2345,13 @@ search.spec = {
   ],
   examples: [
     'search segelbåt --kind photo',
-    'search --subject person:anna-exempel --subject person:bo-exempel --kind photo --sort -time',
+    'search --subject person:Anna_Exempel --subject person:Bo_Exempel --kind photo --sort -time',
     "search --subject-name 'person:anna' --kind video",
     'search --bbox=$(location-region Exempelstad --bbox-only) --from 2007 --to 2007',
     'search --occasion midsummer --from 1995 --to 2000',
-    'search --subject person:anna-exempel --group-by album',
+    'search --subject person:Anna_Exempel --group-by album',
     'search --under /archive/albums/Exempelalbum --group-by person',
-    'search --like /archive/albums/Exempelalbum/files/IMG_0001.jpg --subject person:anna-exempel',
+    'search --like /archive/albums/Exempelalbum/files/IMG_0001.jpg --subject person:Anna_Exempel',
     'search --within /home/anna/staging/files --sort time',
     'search --within /home/anna/staging/files --undated --facets',
     'search --within /home/anna/staging/files --missing duplicate.deferred',

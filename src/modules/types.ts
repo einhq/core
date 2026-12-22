@@ -152,8 +152,11 @@ export const MOD_JSON_NAME = 'mod.json';
  * anything a module could be broken by (a caret range `^0.1.0` takes 0.1.x only); removing a symbol
  * no module in the tree names is additive until the first official release. Modules
  * declare the range they accept as `coreApi`.
+ *
+ * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
+ * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.17';
+export const MODULE_API_VERSION = '0.16.19';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

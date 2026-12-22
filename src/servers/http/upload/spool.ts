@@ -9,18 +9,17 @@
  * answers, and the upload-reaper service removes it.
  */
 
-import { basename, dirname, join } from '@std/path';
+import { join } from '@std/path';
 import { ulid } from '@std/ulid';
 import { Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { positiveSetting, readSystemSettings } from '../../../lib/config/mod.ts';
-import { UPLOAD_SPOOL_PATH, VAR_PATH } from '../../../lib/paths.ts';
-import { Node, NodeAlreadyExistsError, NodeNotFoundError, NodeVFS } from '../../../vfs/mod.ts';
-import { NODE_TYPE_DIRECTORY } from '../../../vfs/types/directory.ts';
+import { Node, NodeNotFoundError, NodeVFS } from '../../../vfs/mod.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { createFreeName } from '../free-name.ts';
 import { fileBody } from '../handlers/file-body.ts';
 import { storeBody } from '../handlers/store-body.ts';
 import { HttpServerConfig } from '../types.ts';
+import { makeSpoolDir, spoolDir } from './spool-dir.ts';
 
 /** What an upload is for, as its spool file's `attrs.upload` holds it. */
 export type UploadPlan = {
@@ -63,8 +62,6 @@ export async function spoolLimits(vfs: NodeVFS): Promise<{ maxBytes: number; exp
   };
 }
 
-const spoolDir = (uid: number): string => join(UPLOAD_SPOOL_PATH, String(uid));
-
 const getIfPresent = (vfs: NodeVFS, path: string): Promise<Node | undefined> =>
   vfs.get(ADMIN_ACCESS, path).catch((error) => {
     if (error instanceof NodeNotFoundError) return undefined;
@@ -105,18 +102,9 @@ export async function spooledBytes(vfs: NodeVFS, uid: number, expiresMs: number)
   return bytes;
 }
 
-/** Make the spool folder `path`, and those above it that boot has not made, only the administrator's. */
-async function makeDir(vfs: NodeVFS, path: string): Promise<void> {
-  if (path === VAR_PATH || await getIfPresent(vfs, path)) return;
-  await makeDir(vfs, dirname(path));
-  await vfs.create(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(path), basename(path), { props: { mode: 0o700 } }).catch((error) => {
-    if (!(error instanceof NodeAlreadyExistsError)) throw error;
-  });
-}
-
 /** A new, empty upload of the account `uid`. */
 export async function createUpload(vfs: NodeVFS, uid: number, plan: UploadPlan, expiresMs: number): Promise<SpooledUpload> {
-  await makeDir(vfs, spoolDir(uid));
+  await makeSpoolDir(vfs, spoolDir(uid));
   const id = ulid();
   const node = await vfs.create(ADMIN_ACCESS, NODE_TYPE_FILE, spoolDir(uid), id, { props: { mode: 0o600 }, attrs: { name: id, upload: plan } });
   return spooled(node, id, join(spoolDir(uid), id), expiresMs)!;

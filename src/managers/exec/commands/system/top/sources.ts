@@ -33,7 +33,7 @@ import { statAllPools } from '../../pool/pool-stat.ts';
 import { listServices } from '../../service/service-list.ts';
 import { LEVELS, readLogLines } from '../../utils/dmesg.ts';
 import { readDiskUsage } from '../df.ts';
-import { type Attention, readAttention, readGauges, serviceChecks } from '../health.ts';
+import { type Attention, moduleChecks, readAttention, readGauges, serviceChecks } from '../health.ts';
 import { readHostMetrics } from '../host-metrics.ts';
 import { MINUTE } from '../lib.ts';
 import { listProcesses } from '../ps.ts';
@@ -67,6 +67,8 @@ export type TopData = {
   /** What `health` reads besides the work and the pools. */
   attention?: Attention;
   serviceChecks?: HealthCheck[];
+  /** A failed check for each module whose setup failed. */
+  moduleChecks?: HealthCheck[];
   /** Services' meters, drawn beside RAM and the heap. */
   gauges?: Gauge[];
   services?: ServiceEntry[];
@@ -97,8 +99,8 @@ const SOURCES: Source[] = [
     name: 'health',
     everyMs: 15_000,
     read: async (cmd) => {
-      const [attention, checks] = await Promise.all([readAttention(cmd), serviceChecks(cmd)]);
-      return { attention, serviceChecks: checks };
+      const [attention, checks, modules] = await Promise.all([readAttention(cmd), serviceChecks(cmd), moduleChecks(cmd)]);
+      return { attention, serviceChecks: checks, moduleChecks: modules };
     },
   },
   { name: 'gauges', everyMs: 15_000, read: async (cmd) => ({ gauges: await readGauges(cmd) }) },

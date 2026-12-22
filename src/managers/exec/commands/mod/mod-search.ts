@@ -10,25 +10,18 @@
  */
 
 import { join } from '@std/path';
-import { canParse, greaterThan, parse, parseRange, satisfies, tryParse } from '@std/semver';
-import type { ModuleSearch, PublishedModule } from '../../../../lib/api/mod.ts';
+import { canParse, greaterThan, tryParse } from '@std/semver';
+import type { CoreFit, ModuleSearch, PublishedModule } from '../../../../lib/api/mod.ts';
 import { MOD_PATH } from '../../../../lib/paths.ts';
 import { fetchFile, fetchRefs, findRelease, type ListedRepository, listModuleRepositories, moduleNameOf, releases } from '../../../../modules/forge.ts';
 import { readInstallRecord } from '../../../../modules/install.ts';
-import { checkCoreApi, MODULE_API_VERSION, type ModuleManifest, readManifests } from '../../../../modules/mod.ts';
+import { checkCoreApi, coreFit, MODULE_API_VERSION, type ModuleManifest, readManifests } from '../../../../modules/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { FORGE_TIMEOUT_MS, moduleSources, within } from './sources.ts';
 
-/** Whether this core provides the module API `coreApi` asks for; nothing when it names none that parses. */
-const compatibleWith = (coreApi: string | undefined): boolean | undefined => {
-  if (!coreApi) return undefined;
-  try {
-    return satisfies(parse(MODULE_API_VERSION), parseRange(coreApi));
-  } catch {
-    return undefined;
-  }
-};
+/** What cures a core that does not provide the module API asked for. */
+const cure = (core: CoreFit | undefined): string => core === 'too-old' ? ': update EiN first' : core === 'too-new' ? ': EiN is too new for it' : '';
 
 const versionOf = (manifest: Partial<ModuleManifest> | undefined) => typeof manifest?.version === 'string' ? manifest.version : undefined;
 const coreApiOf = (manifest: Partial<ModuleManifest> | undefined) => typeof manifest?.coreApi === 'string' ? manifest.coreApi : undefined;
@@ -45,18 +38,19 @@ const describe = async (cmd: Command, repository: ListedRepository, tokens: Para
     .then((text) => text === undefined ? undefined : JSON.parse(text) as Partial<ModuleManifest>)
     .catch(() => undefined);
   let newest: PublishedModule['newest'];
-  if (release && compatibleWith(coreApiOf(manifest)) === false) {
+  const newestFit = coreFit(coreApiOf(manifest));
+  if (release && newestFit && newestFit !== 'fits') {
     const older = await findRelease<ModuleManifest>(repository, all.slice(1), tokens, (each) => checkCoreApi(each).errors.length === 0, within(cmd, FORGE_TIMEOUT_MS))
       .catch(() => undefined);
     if (older) {
-      newest = { release: release.tag, ...(versionOf(manifest) ? { version: versionOf(manifest) } : {}), coreApi: coreApiOf(manifest)! };
+      newest = { release: release.tag, ...(versionOf(manifest) ? { version: versionOf(manifest) } : {}), coreApi: coreApiOf(manifest)!, core: newestFit };
       ({ release, manifest } = older);
     }
   }
   const version = versionOf(manifest);
   const coreApi = coreApiOf(manifest);
   const commit = release?.commit ?? refs?.refs.get(`refs/heads/${repository.branch}`) ?? refs?.head;
-  const compatible = compatibleWith(coreApi);
+  const core = coreFit(coreApi);
   return {
     name: moduleNameOf(repository),
     repository: repository.repository,
@@ -67,7 +61,7 @@ const describe = async (cmd: Command, repository: ListedRepository, tokens: Para
     ...(commit ? { commit } : {}),
     ...(version ? { version } : {}),
     ...(coreApi ? { coreApi } : {}),
-    ...(compatible !== undefined ? { compatible } : {}),
+    ...(core ? { compatible: core === 'fits', core } : {}),
     ...(newest ? { newest } : {}),
   };
 };
@@ -103,9 +97,9 @@ const line = (module: PublishedModule, installed: Map<string, { version?: string
       : ' [installed]';
   }
   const api = module.compatible === false
-    ? ` (needs core API ${module.coreApi}, this is ${MODULE_API_VERSION})`
+    ? ` (needs core API ${module.coreApi}, this is ${MODULE_API_VERSION}${cure(module.core)})`
     : module.newest
-    ? ` (${module.newest.version ?? module.newest.release} needs core API ${module.newest.coreApi}, this is ${MODULE_API_VERSION})`
+    ? ` (${module.newest.version ?? module.newest.release} needs core API ${module.newest.coreApi}, this is ${MODULE_API_VERSION}${cure(module.newest.core)})`
     : '';
   return `${module.name}${module.version ? ` ${module.version}` : ''}${state}${api}\n  ${module.description ? `${module.description}\n  ` : ''}${module.repository}\n`;
 };
