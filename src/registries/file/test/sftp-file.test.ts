@@ -29,4 +29,4 @@ binaryConformanceTests('SftpFileRegistry conformance', async () => {
     },
   };
   // ssh2 releases its cipher only once the closed socket has drained, after the test has ended.
-}, { sanitize: false });
+}, { sanitize: false, inPlace: true });

@@ -6,15 +6,12 @@
  */
 
 import { assert, assertEquals, assertRejects } from '@std/assert';
-import type { RegistryIf, ResourceOptions } from '../types.ts';
+import type { BlobRegistryIf } from '../blob/types.ts';
+import type { FileRegistryIf } from '../file/types.ts';
 import { ResourceSeekMode } from '../types.ts';
 
 export type BinarySetup = {
-  registry: RegistryIf<
-    ResourceOptions,
-    { size: number; mtime?: number; birthtime?: number },
-    { size: number; mimetype: string; sha256: string }
-  >;
+  registry: BlobRegistryIf | FileRegistryIf;
   teardown(): Promise<void>;
 };
 
@@ -54,6 +51,8 @@ export type ConformanceOpts = {
   sanitize?: boolean;
   /** The registry's stat reports birthtime and mtime, as file registries do and blob ones do not. */
   times?: boolean;
+  /** `replace` writes the content in place, as on an SFTP server, so a reader may see it half written. */
+  inPlace?: boolean;
 };
 
 export function binaryConformanceTests(name: string, setup: () => Promise<BinarySetup>, opts?: ConformanceOpts) {
@@ -170,6 +169,43 @@ export function binaryConformanceTests(name: string, setup: () => Promise<Binary
           await handle.close();
         }
       });
+
+      await t.step('replace puts the bytes in place of what was there, longer or shorter, and creates what was not', async () => {
+        const text = async () => new TextDecoder().decode(await readAll(registry, 'replaced'));
+        for (const content of ['first version', '2nd', '', 'a longer third version']) {
+          const bytes = enc.encode(content);
+          await registry.replace('replaced', bytes, {});
+          bytes.fill(0);
+          assertEquals(await text(), content);
+        }
+      });
+
+      if (!opts?.inPlace) {
+        await t.step('a reader never sees the content being replaced as anything but one of its versions', async () => {
+          const versions = ['a'.repeat(3000), 'b'.repeat(9000)];
+          await registry.replace('swapped', enc.encode(versions[0]), {});
+          let writing = true;
+          const seen = new Set<string>();
+          const reading = (async () => {
+            while (writing) {
+              const handle = await registry.open('swapped', {}, 'r');
+              try {
+                seen.add(new TextDecoder().decode(await handle.read(64 * 1024)));
+              } finally {
+                await handle.close();
+              }
+              await new Promise((resolve) => setTimeout(resolve));
+            }
+          })();
+          try {
+            for (let n = 1; n <= 40; n++) await registry.replace('swapped', enc.encode(versions[n % 2]), {});
+          } finally {
+            writing = false;
+            await reading;
+          }
+          assertEquals([...seen].filter((content) => !versions.includes(content)), []);
+        });
+      }
 
       await t.step('open for read of missing resource fails', async () => {
         await assertRejects(() => registry.open('does-not-exist', {}, 'r'));

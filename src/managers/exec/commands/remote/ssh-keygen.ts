@@ -71,19 +71,22 @@ async function forgetHost(cmd: Command, spec: string, file: string): Promise<num
   const host = m ? m[1] : spec;
   const port = m ? Number.parseInt(m[2], 10) : 22;
 
-  const text = await readText(cmd.sys.vfs, cmd.access, file);
-  if (text === undefined) {
+  if (!await cmd.sys.vfs.exists(cmd.access, file)) {
     await cmd.writeError(`ssh-keygen: ${file}: No such file or directory\n`);
     return 1;
   }
 
-  const { text: kept, removed } = await removeHost(text, host, port);
+  let removed: number[] = [];
+  await cmd.sys.vfs.rewrite(cmd.access, file, async (text) => {
+    const kept = await removeHost(text, host, port);
+    removed = kept.removed;
+    return removed.length ? kept.text : undefined;
+  });
   if (!removed.length) {
     await cmd.writeError(`Host ${spec} not found in ${file}\n`);
     return 1;
   }
 
-  await writeText(cmd.sys.vfs, cmd.access, file, kept, 0o600);
   for (const line of removed) await cmd.write(`# Host ${spec} found: line ${line}\n`);
   await cmd.write(`${file} updated.\n`);
   return 0;

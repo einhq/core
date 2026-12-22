@@ -20,6 +20,10 @@ IDs starting with `/` are treated as absolute paths relative to the root.
 - `touch()` keeps a bucketed file's write bits in step with its `frozen` attr: cleared while it is
   set (0644 → 0444), the owner's given back once it is lifted. A symlink is left as it is.
 
+- `replace()` writes a temporary file beside the file and renames it over it, keeping mode and owner,
+  so a reader or a stop part-way finds the old content or the new. A file with other hard links, or
+  in a folder EiN may not write in, is written in place.
+
 ### MemoryFileRegistry
 
 Stores files in a `Map<string, Uint8Array>`. Useful for testing.

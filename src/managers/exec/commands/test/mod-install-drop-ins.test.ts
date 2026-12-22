@@ -2,11 +2,13 @@
  * mod install and mod remove, and the services that read the modules' drop-ins (`dropIns`): a
  * module put in place with drop-ins new or changed restarts them once its drop-ins are linked, so
  * they read them; an update that leaves its drop-ins as they were leaves them running; and a module
- * removed restarts them without its own. Booted, so the services run.
+ * removed restarts them without its own. A service an administrator disabled is left stopped by an
+ * update of its own module, as by a change of the drop-ins it reads. Booted, so the services run.
  */
 
 import { assert, assertEquals } from '@std/assert';
 import { FakeForge, type Files, moduleFiles } from '../../../../testing/fake-forge.ts';
+import type { ServiceEntry } from '../../../../lib/api/mod.ts';
 import { createTestContext, type ShellClient } from '../../../../testing/mod.ts';
 
 const forge = new FakeForge();
@@ -59,6 +61,27 @@ Deno.test({ name: 'mod-install drop-ins', sanitizeResources: false, sanitizeOps:
 
     await t.step('a module removed restarts what read its drop-ins', async () => {
       assert(restarted(await run('mod-remove --force writer')));
+    });
+
+    await t.step('a service an administrator disabled stays stopped', async () => {
+      const running = async () =>
+        (await client.execJson<ServiceEntry[]>('service list')).filter(({ name, status }) => name.startsWith('lamp-') && status === 'running').map(({ name }) => name).sort();
+      const lamp = (version: string): Files => ({
+        ...moduleFiles('lamp', version, `lamp ${version}`, { dropIns: { 'tally.d': { restarts: ['lamp-reader'] } } }),
+        'services/lamp-on/start.sh': { text: 'sleep 3600\n', mode: 0o755 },
+        'services/lamp-off/start.sh': { text: 'sleep 3600\n', mode: 0o755 },
+        'services/lamp-reader/start.sh': { text: 'sleep 3600\n', mode: 0o755 },
+        'etc/tally.d/kinds': `${version}\n`,
+      });
+      await forge.publish('acme', 'module-lamp', lamp('1.0.0'));
+      await run('mod install lamp');
+      assertEquals(await running(), ['lamp-off', 'lamp-on', 'lamp-reader']);
+
+      for (const name of ['lamp-off', 'lamp-reader']) await run(`service disable ${name} && service stop ${name}`);
+      await forge.publish('acme', 'module-lamp', lamp('1.0.1'));
+      await run('mod install lamp');
+      assertEquals(await run('$MOD_PATH/lamp/bin/lamp'), 'lamp 1.0.1');
+      assertEquals(await running(), ['lamp-on']);
     });
   } finally {
     client?.close();

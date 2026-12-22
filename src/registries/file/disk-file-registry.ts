@@ -94,6 +94,45 @@ export class DiskFileRegistry implements FileRegistryIf {
     return rh;
   }
 
+  /**
+   * Writes `data` to a temporary file beside the file and renames it over it, keeping the file's
+   * mode and owner. The target of a symlink is what is replaced. A file with other hard links is
+   * written in place, since a rename would leave them the old content; so is one in a folder EiN
+   * may not write in, or whose owner EiN may not give a file to.
+   */
+  async replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+    await this.touch(id, opts);
+    const path = await Deno.realPath(this.getAbspath(id));
+    // A rename asks only for the folder's write bit; the file's own is asked for here.
+    (await Deno.open(path, { write: true })).close();
+    const info = await Deno.stat(path);
+    if ((info.nlink ?? 1) === 1 && await this.swap(path, info, data)) return;
+    await Deno.writeFile(path, data);
+  }
+
+  /** Renames a new file holding `data` over the one at `path`, described by `info`; false when that is not permitted. */
+  private async swap(path: string, info: Deno.FileInfo, data: Uint8Array): Promise<boolean> {
+    const temporary = join(dirname(path), `.${crypto.randomUUID()}.tmp`);
+    try {
+      const file = await Deno.open(temporary, { write: true, createNew: true, mode: 0o600 });
+      try {
+        for (let at = 0; at < data.length;) at += await file.write(data.subarray(at));
+        const made = await file.stat();
+        if (info.uid !== null && info.gid !== null && (made.uid !== info.uid || made.gid !== info.gid)) await Deno.chown(temporary, info.uid, info.gid);
+        if (info.mode !== null) await Deno.chmod(temporary, info.mode & 0o7777);
+        await file.syncData();
+      } finally {
+        file.close();
+      }
+      await Deno.rename(temporary, path);
+      return true;
+    } catch (error) {
+      await Deno.remove(temporary).catch(() => {});
+      if (error instanceof Deno.errors.PermissionDenied) return false;
+      throw error;
+    }
+  }
+
   /** Checks whether a file with the given id exists on disk. */
   async exists(id: string): Promise<boolean> {
     const abspath = this.getAbspath(id);

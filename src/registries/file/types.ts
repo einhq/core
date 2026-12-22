@@ -29,4 +29,11 @@ export type FileStatX = FileStat & {
  */
 export type FileTier = 'disk' | 'volatile' | 'db';
 
-export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {}
+export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {
+  /**
+   * Put `data` in place of what `id` holds, creating it when it is not there. The change is one
+   * step: whoever reads meanwhile gets the content before or after, and a stop part-way leaves
+   * the one or the other. An SFTP server's file is written in place instead.
+   */
+  replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void>;
+}

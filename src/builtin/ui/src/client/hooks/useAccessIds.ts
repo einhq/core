@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { signal } from '@preact/signals-react';
+import { useSignals } from '@preact/signals-react/runtime';
+import { useEffect } from 'react';
 import type { AccessIds } from '../lib/access.ts';
 import { execCommand } from '../signals/shell-client.ts';
 import type { Whoami as WhoamiResult } from '@ein/api';
 export type { GroupEntry, Whoami as WhoamiResult } from '@ein/api';
 
-// One fetch per page load; access ids only change on login/logout, which
+// Fetched once per page load; access ids only change on login/logout, which
 // load the page again.
-let cached: AccessIds | null = null;
+const accessIds = signal<AccessIds | null>(null);
 let pending: Promise<AccessIds | null> | null = null;
 
 async function fetchAccessIds(): Promise<AccessIds | null> {
@@ -27,27 +29,24 @@ async function fetchAccessIds(): Promise<AccessIds | null> {
   }
 }
 
-/** The reader's uid and group ids, fetched once per page load; null when they cannot be read. */
+/**
+ * The reader's uid and group ids, fetched once per page load; null when they cannot be read, and
+ * the next call then asks again.
+ */
 export const loadAccessIds = (): Promise<AccessIds | null> =>
   pending ??= fetchAccessIds().then((result) => {
-    cached = result;
+    if (result) accessIds.value = result;
+    else pending = null;
     return result;
   });
 
-/** The reader's uid and group ids — the guest's too, whom `canAccess` never lets write, nor a sign-in shown as a group; null while loading. */
+/** The reader's uid and group ids — the guest's too, whom `canAccess` never lets write, nor a sign-in shown as a group; null until they are read. */
 export function useAccessIds(): AccessIds | null {
-  const [ids, setIds] = useState<AccessIds | null>(cached);
+  useSignals();
 
   useEffect(() => {
-    if (cached) return;
-    let cancelled = false;
-    loadAccessIds().then((result) => {
-      if (!cancelled) setIds(result);
-    });
-    return () => {
-      cancelled = true;
-    };
+    void loadAccessIds();
   }, []);
 
-  return ids;
+  return accessIds.value;
 }

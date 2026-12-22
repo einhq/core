@@ -37,39 +37,28 @@ export async function ensureSshDir(vfs: NodeVFS, access: Access, home: string): 
 }
 
 /**
- * Write a whole file, creating it the first time with `mode`. Keys and
- * known_hosts are content the user made, not a regenerable rendition, so they
- * live on the `db` tier (backed up with the database).
+ * Rewrite a file by its text, empty when it is not there yet: it is then created with `mode`. Keys
+ * and known_hosts are content the user made, not a regenerable rendition, so they live on the `db`
+ * tier (backed up with the database).
  */
-export async function writeText(
-  vfs: ModuleVFS,
-  access: Access,
-  path: string,
-  text: string,
-  mode: number,
-): Promise<void> {
-  const encoded = new TextEncoder().encode(text);
-
+async function changeText(vfs: ModuleVFS, access: Access, path: string, mode: number, change: (text: string) => string): Promise<void> {
   if (!await vfs.exists(access, path)) {
     const name = basename(path);
-    const attrs: FileAttrs = { name, mimetype: 'text/plain', size: encoded.length };
-    await vfs.create<FileAttrs>(access, NODE_TYPE_FILE, dirname(path), name, {
+    const attrs: FileAttrs = { name, mimetype: 'text/plain', size: 0 };
+    await vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(path), name, {
       props: { uid: access.uid, gid: access.gid, mode, tier: 'db' },
       attrs,
     });
   }
+  await vfs.rewrite(access, path, change);
+}
 
-  const handle = await vfs.open(access, path, { mode: 'w' });
-  try {
-    await handle.write(encoded);
-  } finally {
-    await handle.close();
-  }
+/** Write a whole file, creating it the first time with `mode` */
+export async function writeText(vfs: ModuleVFS, access: Access, path: string, text: string, mode: number): Promise<void> {
+  await changeText(vfs, access, path, mode, () => text);
 }
 
 /** Append a line, creating the file (mode 0600) when it is missing */
 export async function appendLine(vfs: NodeVFS, access: Access, path: string, line: string): Promise<void> {
-  const current = await readText(vfs, access, path) ?? '';
-  const sep = current === '' || current.endsWith('\n') ? '' : '\n';
-  await writeText(vfs, access, path, `${current}${sep}${line}\n`, 0o600);
+  await changeText(vfs, access, path, 0o600, (text) => `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${line}\n`);
 }

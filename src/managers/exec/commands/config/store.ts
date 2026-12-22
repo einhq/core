@@ -17,7 +17,7 @@ import {
 import { type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 
-/** A settings file's owner and mode, for `writeLayer` to create it with. */
+/** A settings file's owner and mode, for `changeLayer` to create it with. */
 type FileProps = { uid: number; gid: number; mode: number };
 
 /** The file `config set` writes an option to, for the calling session: a secret's own, or its scope's. */
@@ -41,7 +41,7 @@ const optionFileProps = (cmd: Command, option: ConfigOption): FileProps =>
  * A missing file is not an error: an install that has changed nothing has no
  * `/etc/config` worth creating, and every option still resolves to its default.
  */
-export const readLayer = async (cmd: Command, path: string, access = cmd.access): Promise<string> => {
+const readLayer = async (cmd: Command, path: string, access = cmd.access): Promise<string> => {
   try {
     const handle = await cmd.sys.vfs.open(access, path, { mode: 'r' });
     try {
@@ -54,14 +54,12 @@ export const readLayer = async (cmd: Command, path: string, access = cmd.access)
   }
 };
 
-/** Write a layer, creating the node with `props` the first time. */
-export const writeLayer = async (cmd: Command, path: string, text: string, props: FileProps): Promise<void> => {
-  const encoded = new TextEncoder().encode(text);
-
+/** Rewrite a layer by its text, creating the node with `props` the first time, when its text is empty. */
+export const changeLayer = async (cmd: Command, path: string, change: (text: string) => string, props: FileProps): Promise<void> => {
   if (!await cmd.sys.vfs.exists(cmd.access, path)) {
     const name = basename(path);
-    const attrs: FileAttrs = { name, mimetype: 'text/plain', size: encoded.length };
-    await cmd.sys.vfs.create<FileAttrs>(cmd.access, NODE_TYPE_FILE, dirname(path), name, {
+    const attrs: FileAttrs = { name, mimetype: 'text/plain', size: 0 };
+    await cmd.sys.vfs.ensure<FileAttrs>(cmd.access, NODE_TYPE_FILE, dirname(path), name, {
       props: {
         ...props,
         // Content the operator edits and `pg_dump` should carry, not a
@@ -71,13 +69,7 @@ export const writeLayer = async (cmd: Command, path: string, text: string, props
       attrs,
     });
   }
-
-  const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'w' });
-  try {
-    await handle.write(encoded);
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(cmd.access, path, change);
 };
 
 /** A change to one option's line in its file. */
@@ -124,7 +116,7 @@ export const writeOptions = async (cmd: Command, edits: OptionEdit[]): Promise<R
         await cmd.sys.vfs.update(cmd.access, path, { props });
       }
     }
-    await writeLayer(cmd, path, fileEdits.reduce((text, { edit }) => edit(text), await readLayer(cmd, path)), props);
+    await changeLayer(cmd, path, (before) => fileEdits.reduce((text, { edit }) => edit(text), before), props);
   }
   const options = edits.map(({ option }) => option);
   const restarts = await restartConsumers(cmd, [...new Set(options.flatMap((option) => option.restarts ?? []))]);

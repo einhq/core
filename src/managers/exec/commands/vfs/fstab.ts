@@ -66,37 +66,32 @@ export async function updateFstab(
   point: string,
   entry: FstabEntry | undefined,
 ): Promise<boolean> {
-  const text = await readFstab(vfs, access, path);
-  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
-  let changed = false;
-
-  const kept = lines.filter((line) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) return true;
-    const same = splitFields(trimmed)[0] === point;
-    changed ||= same;
-    return !same;
-  });
-  if (entry) {
-    kept.push(formatFstabLine(entry));
-    changed = true;
-  }
-  if (!changed) return false;
-
-  const encoded = new TextEncoder().encode(kept.length ? `${kept.join('\n')}\n` : '');
   if (!await vfs.exists(access, path)) {
+    if (!entry) return false;
     const name = basename(path);
-    await vfs.create<FileAttrs>(access, NODE_TYPE_FILE, dirname(path), name, {
+    await vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(path), name, {
       // Hosts and users of other machines: not for everyone to read
       props: { uid: access.uid, gid: access.gid, mode: 0o600, tier: 'db' },
-      attrs: { name, mimetype: 'text/plain', size: encoded.length },
+      attrs: { name, mimetype: 'text/plain', size: 0 },
     });
   }
-  const handle = await vfs.open(access, path, { mode: 'w' });
-  try {
-    await handle.write(encoded);
-  } finally {
-    await handle.close();
-  }
-  return true;
+
+  let changed = false;
+  await vfs.rewrite(access, path, (text) => {
+    const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+    const kept = lines.filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return true;
+      const same = splitFields(trimmed)[0] === point;
+      changed ||= same;
+      return !same;
+    });
+    if (entry) {
+      kept.push(formatFstabLine(entry));
+      changed = true;
+    }
+    if (!changed) return undefined;
+    return kept.length ? `${kept.join('\n')}\n` : '';
+  });
+  return changed;
 }

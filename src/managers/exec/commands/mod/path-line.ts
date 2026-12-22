@@ -1,5 +1,4 @@
 import { basename, dirname, join } from '@std/path';
-import { toText } from '@std/streams/to-text';
 import { ADMIN_ACCESS, ADMIN_GID, ADMIN_GROUPNAME, ADMIN_UID } from '../../../../lib/access/mod.ts';
 import { BASHRC_GROUPS_PATH, ETC_PATH } from '../../../../lib/paths.ts';
 import { NodeNotFoundError } from '../../../../vfs/mod.ts';
@@ -17,29 +16,6 @@ export const buildPathExportLine = (binPath: string): string =>
   // patterns literally (module bin paths contain no glob chars or spaces).
   `case ":$PATH:" in *:${binPath}:*) ;; *) export PATH="$PATH:${binPath}";; esac`;
 
-const readText = async (cmd: Command, path: string): Promise<string | undefined> => {
-  try {
-    const handle = await cmd.sys.vfs.open(ADMIN_ACCESS, path, { mode: 'r' });
-    try {
-      return await toText(handle.readable);
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    if (error instanceof NodeNotFoundError) return undefined;
-    throw error;
-  }
-};
-
-const writeText = async (cmd: Command, path: string, text: string): Promise<void> => {
-  const handle = await cmd.sys.vfs.open(ADMIN_ACCESS, path, { mode: 'w' });
-  try {
-    await handle.write(new TextEncoder().encode(text));
-  } finally {
-    await handle.close();
-  }
-};
-
 /** The group setup files there are, by path. */
 const groupRcFiles = async (cmd: Command): Promise<string[]> => {
   try {
@@ -52,9 +28,7 @@ const groupRcFiles = async (cmd: Command): Promise<string[]> => {
 
 /** Add `line` to the end of the file at `path` unless it has it, creating the file, the administrator's and readable by all. */
 const addLine = async (cmd: Command, path: string, line: string): Promise<boolean> => {
-  const text = await readText(cmd, path);
-  if (text?.split('\n').includes(line)) return false;
-  if (text === undefined) {
+  if (!await cmd.sys.vfs.exists(ADMIN_ACCESS, path)) {
     if (dirname(path) === BASHRC_GROUPS_PATH) {
       await cmd.sys.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(BASHRC_GROUPS_PATH), basename(BASHRC_GROUPS_PATH), {
         props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o755 },
@@ -64,19 +38,25 @@ const addLine = async (cmd: Command, path: string, line: string): Promise<boolea
     const attrs: FileAttrs = { name, mimetype: 'text/plain', size: 0 };
     await cmd.sys.vfs.ensure<FileAttrs>(ADMIN_ACCESS, NODE_TYPE_FILE, dirname(path), name, { props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o644, tier: 'db' }, attrs });
   }
-  const before = text ?? '';
-  await writeText(cmd, path, `${before}${before && !before.endsWith('\n') ? '\n' : ''}${line}\n`);
-  return true;
+  return await cmd.sys.vfs.rewrite(ADMIN_ACCESS, path, (text) => {
+    if (text.split('\n').includes(line)) return undefined;
+    return `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
+  });
 };
 
 /** Take `line` out of the file at `path`; a group's file left with nothing in it goes. */
 const removeLine = async (cmd: Command, path: string, line: string): Promise<boolean> => {
-  const text = await readText(cmd, path);
-  if (text === undefined || !text.split('\n').includes(line)) return false;
-  const kept = text.split('\n').filter((row) => row !== line).join('\n');
-  if (path.startsWith(`${BASHRC_GROUPS_PATH}/`) && kept.trim() === '') await cmd.sys.vfs.unlink(ADMIN_ACCESS, path, BASHRC_GROUPS_PATH);
-  else await writeText(cmd, path, kept);
-  return true;
+  if (!await cmd.sys.vfs.exists(ADMIN_ACCESS, path)) return false;
+  let removed = false;
+  await cmd.sys.vfs.rewrite(ADMIN_ACCESS, path, async (text) => {
+    if (!text.split('\n').includes(line)) return undefined;
+    removed = true;
+    const kept = text.split('\n').filter((row) => row !== line).join('\n');
+    if (!path.startsWith(`${BASHRC_GROUPS_PATH}/`) || kept.trim() !== '') return kept;
+    await cmd.sys.vfs.unlink(ADMIN_ACCESS, path, BASHRC_GROUPS_PATH);
+    return undefined;
+  });
+  return removed;
 };
 
 /**

@@ -76,7 +76,7 @@ export type GroupEntry = {
   mayManage?: boolean;
   /** `user-groups`: the user's standing in it. */
   membership?: MembershipRole;
-  /** A feature group, not an audience: `ssh` or `sudo`, or one a module is kept to (`mod groups`). Nothing is shared with it. */
+  /** A feature group, not an audience: `ssh`, `sudo` or `devices`, or one a module is kept to (`mod groups`). Nothing is shared with it. */
   feature?: true;
 };
 

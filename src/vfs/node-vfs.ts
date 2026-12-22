@@ -399,6 +399,24 @@ export interface ModuleVFS {
     },
   ): Promise<ResourceHandleIf>;
 
+  /**
+   * Change a small text file by what it says: `change` is given its text and answers what to put in
+   * its place, or undefined to leave it as it is. Rewrites of one file are made one at a time, each
+   * on what the one before it left, and the new text is put in place in one step: a reader finds
+   * the text before or after, never an empty file, and a stop part-way leaves one or the other. An
+   * `open` that writes does not wait for a rewrite. The file must be there (`ensure` it first), and
+   * `change` must not rewrite the same file, which would wait for itself. An error it throws
+   * changes nothing.
+   *
+   * @returns whether the text changed; one answered as it was is not written
+   */
+  rewrite(
+    access: Access,
+    ref: NodeReference,
+    change: (text: string) => string | undefined | Promise<string | undefined>,
+    opts?: NodeResolveOptions,
+  ): Promise<boolean>;
+
   stat(
     access: Access,
     ref: NodeReference,

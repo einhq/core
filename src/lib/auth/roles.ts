@@ -3,6 +3,7 @@ import {
   ADMIN_GROUPNAME,
   ADMIN_UID,
   ADMIN_USERNAME,
+  DEVICES_GROUPNAME,
   GUEST_GROUPNAME,
   GUEST_UID,
   GUEST_USERNAME,
@@ -34,6 +35,6 @@ export const groupRole = (groupname: string, gid: GroupId | undefined): GroupRol
   return undefined;
 };
 
-/** Whether a group opens a feature rather than names an audience: `ssh`, `sudo`, or one a module is kept to (`featured`). */
+/** Whether a group opens a feature rather than names an audience: `ssh`, `sudo`, `devices`, or one a module is kept to (`featured`). */
 export const isFeatureGroup = (groupname: string, role: GroupRole | undefined, featured: ReadonlySet<string>): boolean =>
-  role === 'ssh' || role === 'sudo' || featured.has(groupname);
+  role === 'ssh' || role === 'sudo' || groupname === DEVICES_GROUPNAME || featured.has(groupname);

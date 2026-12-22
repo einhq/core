@@ -19,6 +19,7 @@ import type { BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
 
 // PostgreSQL large object mode flags
 const INV_READ = 0x00040000;
+const INV_WRITE = 0x00020000;
 
 type PgBlobRegistryConfig = {
   pool: Pool;
@@ -109,6 +110,29 @@ export class PgBlobRegistry implements BlobRegistryIf {
     await rh.init();
 
     return rh;
+  }
+
+  /**
+   * Empties and writes the object in one transaction. A reader's statement sees it as it was before
+   * or after; one that reads content longer than a chunk takes several, and may see some of each.
+   */
+  async replace(id: string, data: Uint8Array, _opts: ResourceOptions): Promise<void> {
+    await this.locks.withLocks([id], async () => {
+      await this.make(id);
+      const client = await this.config.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: [{ loid }] } = await client.query(`SELECT loid FROM ${this.lobTable} WHERE node_id = $1`, [id]);
+        await client.query('SELECT lo_truncate64(lo_open($1, $2), 0)', [loid, INV_WRITE]);
+        await client.query('SELECT lo_put($1, 0, $2)', [loid, Buffer.from(data)]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
   }
 
   async exists(id: string): Promise<boolean> {

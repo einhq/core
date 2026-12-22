@@ -89,6 +89,10 @@ export class TieredFileRegistry implements FileRegistryIf {
     return this.route(opts).open(id, opts, mode);
   }
 
+  replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+    return this.route(opts).replace(id, data, opts);
+  }
+
   async exists(id: string): Promise<boolean> {
     return (await this.probe(id)) !== undefined;
   }

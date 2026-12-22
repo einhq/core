@@ -182,6 +182,16 @@ export class SftpFileRegistry implements FileRegistryIf {
     return handle;
   }
 
+  /** Empties the file and writes it: a server need not offer a rename that replaces a file. */
+  async replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+    const handle = await this.open(id, opts, 'w');
+    try {
+      await handle.write(data);
+    } finally {
+      await handle.close();
+    }
+  }
+
   async exists(id: string): Promise<boolean> {
     try {
       await (await this.conn.get()).lstat(this.conn.remote(id));

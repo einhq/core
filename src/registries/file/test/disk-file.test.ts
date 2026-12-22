@@ -92,3 +92,49 @@ Deno.test('DiskFileRegistry: a truncating open empties a file with content and w
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test('DiskFileRegistry: replace keeps the mode, follows a symlink, reaches every hard link and leaves nothing beside the file', async () => {
+  const root = await Deno.makeTempDir({ prefix: 'mrx-disk-replace-' });
+  const registry = new DiskFileRegistry({ rootPath: root });
+  await registry.init();
+  const replace = async (id: string, text: string) => await registry.replace(id, new TextEncoder().encode(text), {});
+
+  try {
+    await Deno.writeTextFile(`${root}/plain`, 'old');
+    await Deno.chmod(`${root}/plain`, 0o640);
+    await replace('/plain', 'new');
+    assertEquals(await Deno.readTextFile(`${root}/plain`), 'new');
+    assertEquals((await Deno.stat(`${root}/plain`)).mode! & 0o777, 0o640);
+
+    await Deno.symlink(`${root}/plain`, `${root}/link`);
+    await replace('/link', 'through the link');
+    assertEquals(await Deno.readTextFile(`${root}/plain`), 'through the link');
+    assertEquals((await Deno.lstat(`${root}/link`)).isSymlink, true);
+
+    await Deno.link(`${root}/plain`, `${root}/twin`);
+    await replace('/plain', 'both');
+    assertEquals(await Deno.readTextFile(`${root}/twin`), 'both');
+
+    // Root writes whatever the mode
+    if (Deno.uid() !== 0) {
+      await Deno.writeTextFile(`${root}/kept`, 'kept');
+      await Deno.chmod(`${root}/kept`, 0o444);
+      await assertRejects(() => replace('/kept', 'changed'), Deno.errors.PermissionDenied);
+      assertEquals(await Deno.readTextFile(`${root}/kept`), 'kept');
+
+      // In a folder that takes no new file, the file is written where it is
+      await Deno.mkdir(`${root}/closed`);
+      await Deno.writeTextFile(`${root}/closed/file`, 'old');
+      await Deno.chmod(`${root}/closed`, 0o555);
+      await replace('/closed/file', 'new');
+      assertEquals(await Deno.readTextFile(`${root}/closed/file`), 'new');
+      await Deno.chmod(`${root}/closed`, 0o755);
+    }
+
+    const names = (await Array.fromAsync(Deno.readDir(root))).map((entry) => entry.name).filter((name) => name.endsWith('.tmp'));
+    assertEquals(names, []);
+  } finally {
+    await registry.dispose();
+    await Deno.remove(root, { recursive: true });
+  }
+});

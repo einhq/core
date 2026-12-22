@@ -13,7 +13,7 @@ import {
 } from '../../../../lib/config/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { readLayer, writeLayer } from './store.ts';
+import { changeLayer } from './store.ts';
 
 /** Settings: everything with the CFG_ prefix, except a secret, which no shell may be given. */
 const isSettingKey = (key: string): boolean => key.startsWith('CFG_') && !isSecretKey(key);
@@ -27,12 +27,13 @@ const moveRenamedSettings = async (cmd: Command, etcPath: string): Promise<strin
   const homes = await cmd.sys.vfs.children(cmd.access, homesPath).catch(() => []);
   const changed: string[] = [];
   for (const path of [systemConfigPath(etcPath), ...homes.map((home) => userConfigPath(join(homesPath, home.name)))]) {
-    const text = await readLayer(cmd, path);
-    const next = RENAMED_SETTINGS.reduce((current, [from, to]) => renameRcEntry(current, from, to), text);
-    if (next === text) continue;
-    // The file is there, so the props a new one would be made with go unused.
-    await writeLayer(cmd, path, next, { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o600 });
-    changed.push(path);
+    if (!await cmd.sys.vfs.exists(cmd.access, path)) continue;
+    try {
+      if (await cmd.sys.vfs.rewrite(cmd.access, path, (text) => RENAMED_SETTINGS.reduce((current, [from, to]) => renameRcEntry(current, from, to), text))) changed.push(path);
+    } catch (error) {
+      // What a person has put in the way in their home stops no one else's settings.
+      await cmd.writeError(`config publish: ${path}: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   }
   return changed;
 };
@@ -68,11 +69,8 @@ export const configPublish = async (cmd: Command): CmdReturn => {
 
     // Both are sourced by every shell, so everyone reads them.
     const props = { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o644 };
-    if (text !== await readLayer(cmd, envPath)) await writeLayer(cmd, envPath, text, props);
-
-    const rc = await readLayer(cmd, rcPath);
-    const next = withLinesLast(rc, bashrcSourceLines(etcPath));
-    if (next !== rc) await writeLayer(cmd, rcPath, next, props);
+    await changeLayer(cmd, envPath, () => text, props);
+    await changeLayer(cmd, rcPath, (rc) => withLinesLast(rc, bashrcSourceLines(etcPath)), props);
 
     const renamed = await moveRenamedSettings(cmd, etcPath);
 

@@ -44,7 +44,7 @@ export type AccessInfo = {
     title?: string;
     members: number;
     role?: GroupRole;
-    /** A feature group (`ssh`, `sudo`, one a module is kept to), which the dialog offers last. */
+    /** A feature group (`ssh`, `sudo`, `devices`, one a module is kept to), which the dialog offers last. */
     feature?: true;
     /**
      * Its admins, as far as the caller may list its members: they edit what the group may only

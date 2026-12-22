@@ -49,6 +49,14 @@ export class MemoryFileRegistry implements FileRegistryIf {
     return rh;
   }
 
+  /** Puts a copy of `data` in place of the file's content, creating the file when it is not there. */
+  async replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+    await this.touch(id, opts);
+    const file = this.files.get(id)!;
+    file.data = data.slice();
+    file.mtime = Date.now();
+  }
+
   /** Checks whether a file with the given id exists in memory. */
   async exists(id: string): Promise<boolean> {
     return this.files.has(id);

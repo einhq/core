@@ -13,7 +13,8 @@ import type { RelationAttrs } from '../lib/api/relation.ts';
 import { isAdmin, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
-import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype } from '../lib/media/mime.ts';
+import { createSha256 } from '../lib/hash/mod.ts';
+import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype, MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
 import { GroupId, MODE_STICKY, Ownership, UserId } from '../lib/mode/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
 import { RouterManagerIf } from '../managers/router/mod.ts';
@@ -398,6 +399,8 @@ export class LocalNodeVFS implements NodeVFS {
   private eventEmitter = new VfsEventEmitter((access, path) => this.pathReachable(access, path));
   private mountSubscriptions: Map<NodeVFS, EventSubscription> = new Map();
   private lockManager = new IdLockManager();
+  /** Held over each `rewrite`, by node id. Not `lockManager`'s: what a rewrite runs may write nodes, this one too. */
+  private rewriteLocks = new IdLockManager();
   /** Mounted into another VFS, which publishes this one's events under their absolute paths. */
   private mounted = false;
   /** Writes under way, each settled once its after-commit work is done; `dispose` waits for them. */
@@ -5367,25 +5370,8 @@ export class LocalNodeVFS implements NodeVFS {
         } catch {
           startSize = 0;
         }
-        // The mimetype was guessed at creation, usually from a name alone; once
-        // the head of the file has actually been written it can be sniffed. Only
-        // an untyped node is touched — a stored `image/x-canon-cr2`, from the name
-        // or from exiftool, knows more than the sniffer ever will.
-        const untyped = isUntypedMimetype((node.attrs as { mimetype?: string }).mimetype);
         return new SizeTrackingHandle(handle, async (size, sha256, head) => {
-          try {
-            // `writtenAt` is when the content last changed, which `modtime`
-            // cannot say: it moves on every attr update too.
-            const attrs: Record<string, unknown> = { size, sha256, writtenAt: new Date().toISOString() };
-            if (untyped && head && head.length > 0) {
-              attrs.mimetype = await getMimeFromBuffer(head, path);
-            }
-            await this.update(access, path, { attrs });
-          } catch (error) {
-            // The file can be removed while it is being written; its bookkeeping goes with it.
-            if (error instanceof NodeNotFoundError) logger.debug('size tracking skipped, node deleted', { path });
-            else logger.error('size tracking update failed', { error, path });
-          }
+          await this.describeContent(access, path, node, size, sha256, head);
         }, startSize);
       }
 
@@ -5424,6 +5410,77 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     return await entry.vfs.open(access, entry, opts);
+  }
+
+  /**
+   * Record on the file `node` at `path` what its content now is: its size, its hash, null when that
+   * is not known, and when it was written.
+   *
+   * The mimetype was guessed at creation, usually from a name alone; from `head`, the content's
+   * first bytes, it can be sniffed. Only an untyped node is touched — a stored `image/x-canon-cr2`,
+   * from the name or from exiftool, knows more than the sniffer ever will.
+   */
+  private async describeContent(access: Access, path: NodePath, node: Node, size: number, sha256: string | null, head: Uint8Array | undefined): Promise<void> {
+    try {
+      // `writtenAt` is when the content last changed, which `modtime`
+      // cannot say: it moves on every attr update too.
+      const attrs: Record<string, unknown> = { size, sha256, writtenAt: new Date().toISOString() };
+      if (isUntypedMimetype((node.attrs as { mimetype?: string }).mimetype) && head && head.length > 0) {
+        attrs.mimetype = await getMimeFromBuffer(head, path);
+      }
+      await this.update(access, path, { attrs });
+    } catch (error) {
+      // The file can be removed while it is being written; its bookkeeping goes with it.
+      if (error instanceof NodeNotFoundError) logger.debug('size tracking skipped, node deleted', { path });
+      else logger.error('size tracking update failed', { error, path });
+    }
+  }
+
+  async rewrite(
+    access: Access,
+    ref: NodeReference,
+    change: (text: string) => string | undefined | Promise<string | undefined>,
+    opts?: NodeResolveOptions,
+  ): Promise<boolean> {
+    const entry = await this.resolveEntry(access, ref, { ...opts, write: true });
+    this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.rewrite(access, entry, change, opts);
+
+    return await this.rewriteLocks.withLocks([entry.id], async () => {
+      const node = await this.store.getNode(entry.id);
+      assertAccess(access, node, 'r');
+      assertAccess(access, node, 'w');
+      if (node.attrs.frozen) throw new NodeFrozenError(node.id);
+      const reg = this.regs.file;
+      if (node.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(node.type);
+
+      const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
+      // A node is committed before its storage is made, so a new file may have none yet: it reads as
+      // empty, and `replace` makes it. One the node knows a size of has lost its storage, which `open` says.
+      let before = '';
+      if (node.attrs.size || await reg.exists(id)) {
+        const handle = await reg.open(id, this.tierOpts(node), 'r');
+        try {
+          before = await new Response(handle.readable).text();
+        } finally {
+          await handle.close();
+        }
+      }
+
+      const after = await change(before);
+      if (after === undefined || after === before) return false;
+
+      const bytes = new TextEncoder().encode(after);
+      // Under the node's lock, which a delete holds: content put in after it would belong to no node.
+      await this.lockManager.withLocks([entry.id], async () => {
+        await this.store.getNode(entry.id);
+        await reg.replace(id, bytes, this.tierOpts(node));
+      });
+      const hasher = createSha256();
+      hasher.update(bytes);
+      await this.describeContent(access, entry.vfsAbsPath, node, bytes.length, hasher.hex(), bytes.subarray(0, MIME_SAMPLE_BYTES));
+      return true;
+    });
   }
 
   async stat(

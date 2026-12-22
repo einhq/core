@@ -198,6 +198,19 @@ Deno.test({
       ]);
     });
 
+    await t.step('settings set at the same moment from several shells are all kept', async () => {
+      const values = { CFG_SESSION_EXPIRES_SEC: '7200', CFG_ACCESS_LOG_RETENTION_DAYS: '200', CFG_UPLOAD_SPOOL_GB: '12' };
+      const shells = await Promise.all(Object.keys(values).map(() => testCtx.server.createShellClient()));
+      try {
+        await Promise.all(Object.entries(values).map(([key, value], at) => shells[at].execJson(`config-set ${key} ${value}`)));
+        const text = await admin.execString('cat /etc/config');
+        for (const [key, value] of Object.entries(values)) assertStringIncludes(text, `export ${key}='${value}'`);
+        await admin.execJson(`config-unset ${Object.keys(values).join(' ')}`);
+      } finally {
+        for (const shell of shells) shell.close();
+      }
+    });
+
     await t.step('one refused value of several writes none of them', async () => {
       const result = await admin.exec('config set CFG_TRASH_RETENTION_DAYS=60 CFG_SESSION_EXPIRES_SEC=lots');
       assertEquals(result.success, false);

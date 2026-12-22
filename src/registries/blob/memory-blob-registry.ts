@@ -37,6 +37,10 @@ export class MemoryBlobRegistry implements BlobRegistryIf {
     return rh;
   }
 
+  async replace(id: string, data: Uint8Array, _opts: ResourceOptions): Promise<void> {
+    this.blobs.set(id, data.slice());
+  }
+
   async exists(id: string): Promise<boolean> {
     return this.blobs.has(id);
   }

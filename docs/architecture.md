@@ -386,6 +386,17 @@ does not shrink.
 
 Raw content writes go straight to a registry handle (`open → handle.write`), so the VFS never sees them and `attrs.size` / the event stream would go stale. To fix this, `open()` wraps **writable file handles** in a `SizeTrackingHandle` ([src/vfs/size-tracking-handle.ts](../src/vfs/size-tracking-handle.ts)) that, on each flush point (`sync`/`writeEOF`/`close`), refreshes `attrs.size` via `vfs.update` — which emits the usual `'updated'` `NodeEvent`. So every write flush produces an event and `attrs.size` stays correct automatically (uploads, `edit`, shell redirects), rather than depending on an explicit `file-sync` (still needed for `mimetype`). This is what lets `tail -f` on a file **subscribe** to appends instead of polling; log follow instead rides the log registry's blocking read. The flush is skipped when **nothing was written** since the last report, not when the size came out the same — a same-length overwrite moves the content without moving `attrs.size`, and it is the node write that carries `modtime` and the event. That is what makes `modtime` a usable staleness signal for anything cached off a file's content (the `#!ts` bin cache keys on it), and it is why a truncating `'w'` open reports even if it never writes: the truncation itself already changed the file.
 
+**`rewrite` changes a file by what it says.** Reading a file, working out its new text and writing it
+with `open(…, 'w')` is three steps: the open empties the file in one of its own, so another command
+can read it empty, a stop part-way leaves it so, and of two that read first the later write wins.
+`vfs.rewrite(access, path, change)` reads the text, hands it to `change` and puts the answer in
+place, holding a lock of the node's own (not the one node writes take, so `change` may write nodes)
+from the read to the write. The content goes in with the registry's `replace`: one transaction on
+the db tier, a temporary file and a rename on disk, in place on an SFTP mount. It records `size`,
+`sha256` and `writtenAt` as a handle does, and writes nothing when the text is unchanged. Rewrites
+wait for each other, not for an `open` that writes: a file that several change is changed with
+`rewrite` everywhere. Settings, `/etc/fstab`, the PATH lines and `known_hosts` are.
+
 **`writtenAt` rides along too**: the ISO time of that report, i.e. when the content last changed. `modtime` answers "did the node change", which every attr update also does — a pipeline step writing `facesAt` moves it — so it cannot say when the _bytes_ changed. SFTP reports `writtenAt` (falling back to `birthtime`) as a file's mtime, which is what keeps rsync and backup tools from re-sending a photo every time the pipeline learns something about it, and a client's SETSTAT (`rsync -t`, `put -p`) sets it. Content that never passed through the VFS (the legacy import's symlinked originals) has none until it is next written.
 
 **`sha256` rides along in that same write.** A content hash is a property of the bytes exactly as
