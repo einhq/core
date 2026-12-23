@@ -1,17 +1,15 @@
 import { join } from '@std/path';
 import type { GroupRenamed } from '../../../../lib/api/users.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
 import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings, warnings } from './rename.ts';
 
 export const groupRename = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const [from, to] = flags._.map(String);
   const fail = async (message: string): Promise<number> => {
     await cmd.writeError(`group rename: ${message}\n`);
@@ -34,11 +32,12 @@ export const groupRename = async (cmd: Command): CmdReturn => {
 
     const relinked = await makeMoves(cmd, await groupMoves(cmd, from, to));
     if (title === from) await cmd.sys.vfs.update<GroupAttrs>(cmd.access, join(cmd.env.GROUPS_PATH, to), { attrs: { title: to } });
-    const settings = await renameInSettings(cmd, 'group', from, to);
+    const { lines, warn } = warnings(cmd);
+    const settings = await renameInSettings(cmd, warn, 'group', from, to);
     const modules = await renameInModuleGroups(cmd, from, to);
-    const followed = await renameInModules(cmd, 'group', from, to);
+    const followed = await renameInModules(cmd, warn, 'group', from, to);
 
-    if (cmd.json) await cmd.writeJSON({ from, groupname: to, gid, relinked, settings, modules, followed } satisfies GroupRenamed);
+    if (cmd.json) await cmd.writeJSON({ from, groupname: to, gid, relinked, settings, modules, followed, warnings: lines } satisfies GroupRenamed);
     else await cmd.write(`Group '${from}' is '${to}' now; ${relinked} link(s) followed\n`);
     return 0;
   } catch (error) {

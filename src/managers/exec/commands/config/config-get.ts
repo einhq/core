@@ -1,10 +1,11 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { getConfigOption } from '../../../../lib/config/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { resolveEntries, shownValue } from './store.ts';
 
 export const configGet = async (cmd: Command): CmdReturn => {
-  const key = cmd.args[0];
+  const [key] = parseArgs(cmd.args)._;
 
   if (!key) {
     await cmd.writeError('config get: missing setting name\n');

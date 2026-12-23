@@ -1,4 +1,4 @@
-import { dispatchSubcommand } from '../dispatch.ts';
+import { dispatchSubcommand } from '../../dispatch.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 

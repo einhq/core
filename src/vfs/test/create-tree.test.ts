@@ -13,6 +13,7 @@ import { type Access, ADMIN_ACCESS, modeUnder } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
 import { NodeAccessDeniedError, NodeAlreadyExistsError, type NodeEvent, type NodeTreeSpec } from '../mod.ts';
 import { mkdir } from './helpers.ts';
+import { PATIENCE_MS } from '../../testing/patience.ts';
 
 const dir = (name: string, children?: NodeTreeSpec[]): NodeTreeSpec => ({
   type: 'directory',
@@ -109,7 +110,7 @@ Deno.test('VFS createTree', async (t) => {
 
         const start = Date.now();
         while (seen.length === 0) {
-          if (Date.now() - start > 2000) throw new Error('timed out waiting for the created event');
+          if (Date.now() - start > PATIENCE_MS) throw new Error('timed out waiting for the created event');
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       } finally {

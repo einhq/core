@@ -48,6 +48,9 @@ Deno.test({
   await t.step('completion-arg fills a typed flag and its value', async () => {
     assertEquals(await client.execString('completion-arg mknode --word=--un'), '--under=\n');
     assertEquals(await client.execString('cd /opt/tree && completion-arg ls --word=b'), 'beta/\n');
+    // The options already on the line are no operands, and neither are their values
+    assertEquals(await client.execString('cd /opt/tree && completion-arg --word=b -- ls -l --limit 5'), 'beta/\n');
+    assertEquals(await client.execString('completion-arg --word=adm -- chown -R'), await client.execString('completion-arg --word=adm -- chown'));
   });
 
   await t.step('completion-arg asks a script on PATH for the spec it declares', async () => {
@@ -119,6 +122,7 @@ Deno.test({
       assertEquals(await tab('mknode --un'), 'mknode --under=');
       await shell.run('cd /opt/tree');
       assertEquals(await tab('ls b'), 'ls beta/');
+      assertEquals(await tab('ls -l b'), 'ls -l beta/');
       assertEquals(await tab('echo x; ls b'), 'echo x; ls beta/');
       // Paths are listed by their last part
       assertEquals(await list('ls /opt/tree/a'), ['alpha/', 'apple']);

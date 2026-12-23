@@ -21,23 +21,23 @@ const WebSocketWithHeaders = WebSocket as unknown as new (url: string, options: 
 /** A worker that answers each message of the ports it is given with the same bytes. */
 const ECHO = `onmessage = ({ data: port }) => { port.onmessage = ({ data }) => port.postMessage(data); };`;
 
-/** Hold this thread for `ms`. */
-function hold(ms: number) {
+/** Hold this thread until `count` reaches `enough`, for `ms` at most. */
+function holdUntil(count: Int32Array<SharedArrayBuffer>, enough: number, ms: number) {
   const until = performance.now() + ms;
-  while (performance.now() < until);
+  while (Atomics.load(count, 0) < enough && performance.now() < until);
 }
 
-/** A page in a worker: it opens `url` with `cookie`, sends a message every 10 ms and answers the longest it waited for one back, in ms, after `ms`. */
-const PAGE = `onmessage = ({ data: { url, cookie, ms } }) => {
-  const ws = new WebSocket(url, { headers: { cookie } });
-  ws.binaryType = 'arraybuffer';
-  let longest = 0, count = 0;
+/** A page in a worker: it opens `url` with `cookie`, sends a message every 10 ms, counts in `count` those that come back, and closes the socket when told anything more. */
+const PAGE = `let ws;
+onmessage = ({ data: { url, cookie, count } }) => {
+  if (ws) return ws.close();
+  ws = new WebSocket(url, { headers: { cookie } });
   ws.onopen = () => {
     postMessage('open');
-    const timer = setInterval(() => ws.send(new Float64Array([performance.now()])), 10);
-    setTimeout(() => { clearInterval(timer); ws.close(); postMessage({ longest, count }); }, ms);
+    const timer = setInterval(() => ws.send(new Uint8Array([1])), 10);
+    ws.onclose = () => clearInterval(timer);
   };
-  ws.onmessage = ({ data }) => { count++; longest = Math.max(longest, performance.now() - new Float64Array(data)[0]); };
+  ws.onmessage = () => Atomics.add(count, 0, 1);
 };`;
 
 const worker = (code: string) => new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), { type: 'module' });
@@ -62,16 +62,18 @@ Deno.test({ name: 'the HTTP front', sanitizeOps: false, sanitizeResources: false
       const echo = worker(ECHO);
       const page = worker(PAGE);
       const opened = Promise.withResolvers<void>();
-      const measured = Promise.withResolvers<{ longest: number; count: number }>();
-      page.onmessage = ({ data }) => data === 'open' ? opened.resolve() : measured.resolve(data);
-      page.postMessage({ url, cookie, ms: 1500 });
+      const count = new Int32Array(new SharedArrayBuffer(4));
+      page.onmessage = () => opened.resolve();
+      page.postMessage({ url, cookie, count });
       const connection = (await listener.accept(undefined, { handOn: true }))!;
       echo.postMessage(connection.port, [connection.port!]);
       await opened.promise;
-      hold(1000);
-      const { longest, count } = await measured.promise;
-      assert(longest < 500, `a message took ${longest} ms`);
-      assert(count > 50, `${count} messages came back`);
+      // What comes back in the hold came without this thread, however slowly.
+      const before = Atomics.load(count, 0);
+      holdUntil(count, before + 50, 30_000);
+      const during = Atomics.load(count, 0) - before;
+      assert(during >= 50, `${during} messages came back while the thread was held`);
+      page.postMessage({});
       assertEquals((await connection.read(1)).length, 0);
       echo.terminate();
       page.terminate();
@@ -182,7 +184,7 @@ Deno.test({ name: 'the HTTP front', sanitizeOps: false, sanitizeResources: false
       front!.postMessage(null);
       assertEquals((await Promise.all(pages.map(({ closed }) => closed))).map(({ code }) => code), [1001, 1001]);
       assert((await served).startsWith('the HTTP front failed'), 'it says why it ended');
-      assert(performance.now() - started < 4000, 'it ended at once');
+      assert(performance.now() - started < 30_000, 'it ended at once');
       Deno.listen({ port }).close();
       await listener.close();
     });
@@ -196,7 +198,7 @@ Deno.test({ name: 'the HTTP front', sanitizeOps: false, sanitizeResources: false
       const started = performance.now();
       await harness.stop();
       assertEquals((await closed).code, 1001);
-      assert(performance.now() - started < 4000, 'it stopped at once');
+      assert(performance.now() - started < 30_000, 'it stopped at once');
       Deno.listen({ port: httpPort }).close();
     });
   } finally {

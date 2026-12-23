@@ -1,5 +1,5 @@
 /**
- * Shared subcommand dispatch for the `group: true` commands.
+ * Shared subcommand dispatch for the `group: true` commands, core's and a module's (`@ein/client`).
  *
  * A group command is a thin router: `pipeline status` becomes `pipeline-status`.
  * Commands whose spec says `daemon: true`, such as `pipeline-engine`, are
@@ -7,8 +7,17 @@
  * a second engine would consume the same queue and advance every instance twice.
  */
 
-import type { Command } from '../command.ts';
-import type { CmdReturn } from '../types.ts';
+import { UnknownFlagsError } from '../../lib/args/mod.ts';
+import type { CmdReturn, Command as ModuleCommand, ModuleSystemCore } from '../../client/mod.ts';
+import type { CmdSpec } from './spec.ts';
+
+/**
+ * What dispatch uses of a command. A module's type leaves out `cem`, which the command it is handed has.
+ * Not the execution manager's own type, which would bring Node's into the UI's type-check through `@ein/client`.
+ */
+type GroupCommand = Pick<ModuleCommand, 'args' | 'writeError' | 'executeInline'> & {
+  readonly sys: ModuleSystemCore & { readonly cem?: { get(name: string): CmdSpec | undefined } };
+};
 
 /**
  * Re-quote an argument for `executeInline`.
@@ -19,8 +28,11 @@ import type { CmdReturn } from '../types.ts';
  */
 const quote = (arg: string): string => `"${arg.replace(/(["\\$`])/g, '\\$1')}"`;
 
-export const dispatchSubcommand = async (cmd: Command, group: string): CmdReturn => {
+/** Run `<group>-<subcommand>` with the rest of the arguments, its output and exit code the group's own. */
+export const dispatchSubcommand = async (cmd: GroupCommand, group: string): CmdReturn => {
   const [subcommand, ...args] = cmd.args;
+
+  if (subcommand?.startsWith('-')) throw new UnknownFlagsError([subcommand]);
 
   try {
     if (!subcommand) {
@@ -29,7 +41,7 @@ export const dispatchSubcommand = async (cmd: Command, group: string): CmdReturn
 
     const name = `${group}-${subcommand}`;
 
-    if (cmd.sys.cem.get(name)?.daemon) {
+    if (cmd.sys.cem?.get(name)?.daemon) {
       await cmd.writeError(`${group}: '${subcommand}' is a long-running daemon, not a subcommand\n`);
       await cmd.writeError(`Use 'service start ${name}' to run it\n`);
       return 1;

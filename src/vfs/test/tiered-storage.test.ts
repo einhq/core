@@ -7,13 +7,16 @@
 
 import { assert, assertEquals, assertRejects, assertStringIncludes } from '@std/assert';
 import { toText } from '@std/streams/to-text';
+import { createHash } from 'node:crypto';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { RouterManager } from '../../managers/router/mod.ts';
 import { MemoryBlobRegistry } from '../../registries/blob/mod.ts';
 import { DiskFileRegistry, TieredFileRegistry } from '../../registries/file/mod.ts';
 import type { FileTier } from '../../registries/file/types.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
-import { LocalNodeVFS, NodeTierImmutableError } from '../mod.ts';
+import { PgStore } from '../../stores/pg/index.ts';
+import { pgTest, pgTestContext } from '../../testing/gates.ts';
+import { LocalNodeVFS, type NodeStore, NodeTierImmutableError } from '../mod.ts';
 
 const enc = new TextEncoder();
 
@@ -130,5 +133,61 @@ Deno.test('tiered storage routes bytes to the physical tier root', async (t) => 
     await routerManager.dispose();
     await Deno.remove(diskRoot, { recursive: true });
     await Deno.remove(volatileRoot, { recursive: true });
+  }
+});
+
+const stoppedSteps = async (makeStore: () => NodeStore): Promise<void> => {
+  const root = await Deno.makeTempDir({ prefix: 'mrx-stopped-' });
+  const routerManager = new RouterManager();
+  await routerManager.init();
+  routerManager.release();
+  const start = async () => {
+    const vfs = new LocalNodeVFS(makeStore(), routerManager, {
+      file: new TieredFileRegistry({ disk: new DiskFileRegistry({ rootPath: root }), db: new MemoryBlobRegistry() }),
+    });
+    await vfs.initialize();
+    return vfs;
+  };
+
+  try {
+    const before = await start();
+    await before.create(ADMIN_ACCESS, 'file', '/', 'page', { attrs: { name: 'page', size: 0 } });
+    await before.replace(ADMIN_ACCESS, '/page', enc.encode('old text'));
+    const { id } = await before.get(ADMIN_ACCESS, '/page');
+
+    const uuid = crypto.randomUUID();
+    await Deno.mkdir(`${root}/.ein-replacing`, { recursive: true });
+    await Deno.writeTextFile(`${root}/.ein-replacing/.${uuid}.tmp`, 'new text, longer');
+    await Deno.writeTextFile(`${root}/.ein-replacing/.${uuid}.to`, JSON.stringify(`../${id.slice(-2)}/${id}`));
+    await Deno.writeTextFile(`${root}/${id.slice(-2)}/${id}`, 'new te');
+
+    const updated = Promise.withResolvers<string>();
+    routerManager.on(async (routingKey, payload) => {
+      if (routingKey === 'system.vfs.file.updated') updated.resolve((payload as { path: string }).path);
+    });
+    const after = await start();
+    assertEquals(await updated.promise, '/page');
+    const { attrs } = await after.get(ADMIN_ACCESS, '/page');
+    assertEquals([attrs.size, attrs.sha256], [16, createHash('sha256').update('new text, longer').digest('hex')]);
+    const handle = await after.open(ADMIN_ACCESS, '/page', { mode: 'r' });
+    assertEquals(await toText(handle.readable), 'new text, longer');
+    await handle.close();
+  } finally {
+    await routerManager.dispose();
+    await Deno.remove(root, { recursive: true });
+  }
+};
+
+Deno.test('a file whose new content a stop cut short is whole after the next start, and its node says so', async () => {
+  const store = new InMemoryStore({});
+  await stoppedSteps(() => store);
+});
+
+pgTest('a file whose new content a stop cut short is whole after the next start, and its node says so (pg)', async () => {
+  const { pool, prefix, teardown } = pgTestContext();
+  try {
+    await stoppedSteps(() => new PgStore({ pgPool: pool, name: prefix }));
+  } finally {
+    await teardown();
   }
 });

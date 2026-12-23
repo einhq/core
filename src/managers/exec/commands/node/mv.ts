@@ -1,6 +1,6 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import type { MvAnswer } from '../../../../lib/api/node.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -12,15 +12,12 @@ import type { CmdReturn } from '../../types.ts';
  * Each source that does not move is reported on stderr and in the answer's `failed`.
  */
 export const mv = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['no-clobber', 'no-relink'],
     alias: {
       n: 'no-clobber',
     },
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const args = flags._;
 

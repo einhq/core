@@ -1,7 +1,7 @@
 import { join } from '@std/path';
 import { ADMIN_UID } from '../../../../lib/access/mod.ts';
 import type { GroupHome } from '../../../../lib/api/users.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
 import { GROUP_HOME_MODE, GROUP_HOMES_PATH, groupHomePath } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
@@ -29,9 +29,7 @@ export const groupHomeProblem = async (cmd: Command, groupname: string, gid: num
 };
 
 export const groupHome = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['off'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['off'] });
   const groupname = flags._[0] as string | undefined;
   const fail = async (message: string): Promise<number> => {
     await cmd.writeError(`group home: ${message}\n`);

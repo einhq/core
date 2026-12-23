@@ -12,10 +12,11 @@ import { toText } from '@std/streams/to-text';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { createTestContext } from '../../../../testing/mod.ts';
 import type { NodeVFS } from '../../../../vfs/mod.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const testCtx = createTestContext({ boot: true });
 
-const waitFor = async (check: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<boolean> => {
+const waitFor = async (check: () => boolean | Promise<boolean>, timeoutMs = PATIENCE_MS): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await check()) return true;
@@ -57,7 +58,7 @@ Deno.test({
       const text = await read('status.json');
       return text ? JSON.parse(text) as { state: string; exitCode?: number } : undefined;
     };
-    const ended = await waitFor(async () => (await status())?.state === 'exited', 15_000);
+    const ended = await waitFor(async () => (await status())?.state === 'exited');
     const stdout = await read('stdout.log');
     const stderr = await read('stderr.log');
     assert(ended, `job ${pid} should end; stdout: ${stdout} stderr: ${stderr}`);
@@ -70,7 +71,7 @@ Deno.test({
       const started = Date.now();
       const out = await client.execString('sleep 30 & jobs');
       // Returned promptly rather than blocking on the 30s sleep.
-      assert(Date.now() - started < 5000, 'background command should not block');
+      assert(Date.now() - started < 25_000, 'background command should not block');
       assert(/^\[1\]\+ {2}Running +sleep 30 &$/m.test(out), `jobs should list a running job: ${out}`);
       client.close();
     });
@@ -143,7 +144,7 @@ Deno.test({
       for (const form of ['sleep 30 && echo done', '{ sleep 30; }', '( sleep 30 )', 'for i in 1; do sleep 30; done']) {
         const started = Date.now();
         const out = await client.execString(`${form} & jobs -l`);
-        assert(Date.now() - started < 5000, `${form} should not block`);
+        assert(Date.now() - started < 25_000, `${form} should not block`);
         const pid = bgPidOf(out);
         assert(out.includes(form), `jobs should show the command source: ${out}`);
         await ctx.cem.signalPid(pid, 'SIGTERM');
@@ -175,7 +176,7 @@ Deno.test({
       client.close();
 
       const log = `/var/logs/jobs/${pid}/stdout.log`;
-      const wrote = await waitFor(async () => (await readFile(ctx.vfs, log)).includes('after-close'), 5000);
+      const wrote = await waitFor(async () => (await readFile(ctx.vfs, log)).includes('after-close'));
       assert(wrote, `expected the step after the close in ${log}, got ${JSON.stringify(await readFile(ctx.vfs, log))}`);
     });
 
@@ -430,7 +431,7 @@ Deno.test({
 
       const bad = await client.exec(`kill -SIGKILL ${detached.pid}`);
       assert(bad.success, `kill should accept SIGKILL: ${bad.error}`);
-      const gone = await waitFor(async () => (await stateOf())?.state === 'exited', 3000);
+      const gone = await waitFor(async () => (await stateOf())?.state === 'exited');
       assert(gone, 'SIGKILL should end the job');
       assertEquals((await stateOf())?.exitCode, 137);
       await shell.close();

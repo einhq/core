@@ -1,8 +1,8 @@
-import { Button, Group, TextInput } from '@mantine/core';
-import { IconCursorText } from '@tabler/icons-react';
+import { Alert, Button, Group, Stack, Text, TextInput } from '@mantine/core';
+import { IconAlertTriangle, IconCursorText } from '@tabler/icons-react';
 import { type FormEvent, useState } from 'react';
 import { accountNameProblem } from '@ein/api';
-import type { GroupEntry, UserEntry } from '@ein/api';
+import type { GroupEntry, GroupRenamed, UserEntry, UserRenamed } from '@ein/api';
 import { describeNodeError } from '../../../lib/access.ts';
 import { shq } from '../../../lib/shquote.ts';
 import { notify } from '../../../signals/notify.ts';
@@ -18,12 +18,15 @@ type RenameSectionProps = {
   users: UserEntry[];
   groups: GroupEntry[];
   run: Accounts['run'];
-  /** After the rename, with the new name. */
-  onRenamed: (name: string) => void;
+  /** What still has the old name after the rename that gave it this one, a line each. */
+  warnings?: string[];
+  onDismissWarnings: () => void;
+  /** After the rename, with the new name and what still has the old one. */
+  onRenamed: (name: string, warnings: string[]) => void;
 };
 
 /** A new username or group name, refused as it is typed when it is no name or an account or a group has it. */
-export function RenameSection({ kind, name, lead, users, groups, run, onRenamed }: RenameSectionProps) {
+export function RenameSection({ kind, name, lead, users, groups, run, warnings = [], onDismissWarnings, onRenamed }: RenameSectionProps) {
   const [value, setValue] = useState(name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,9 +43,9 @@ export function RenameSection({ kind, name, lead, users, groups, run, onRenamed 
     setBusy(true);
     setError(null);
     try {
-      await run(`${kind}-rename ${shq(name)} ${shq(next)}`);
+      const renamed = await run<UserRenamed | GroupRenamed>(`${kind}-rename ${shq(name)} ${shq(next)}`);
       notify({ message: `${name} is ${next} now.`, color: 'green' });
-      onRenamed(next);
+      onRenamed(next, renamed.warnings);
     } catch (err) {
       setError(describeNodeError(err));
       setBusy(false);
@@ -65,6 +68,21 @@ export function RenameSection({ kind, name, lead, users, groups, run, onRenamed 
         />
         <Button type='submit' variant='default' leftSection={<IconCursorText size={16} />} loading={busy} disabled={!dirty || !!problem}>Rename</Button>
       </Group>
+      {warnings.length > 0 && (
+        <Alert
+          color='yellow'
+          p='xs'
+          title='Some things still have the old name'
+          icon={<IconAlertTriangle size={16} />}
+          withCloseButton
+          closeButtonLabel='Dismiss'
+          onClose={onDismissWarnings}
+        >
+          <Stack gap={4}>
+            {warnings.map((line) => <Text key={line} size='sm' style={{ overflowWrap: 'anywhere' }}>{asSentence(line.replace(/^warning: /, ''))}</Text>)}
+          </Stack>
+        </Alert>
+      )}
     </PanelSection>
   );
 }

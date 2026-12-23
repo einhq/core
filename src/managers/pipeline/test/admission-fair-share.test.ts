@@ -18,6 +18,7 @@ import { PIPELINE_INSTANCES_PATH } from '../../../lib/paths.ts';
 import { assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const HOG_MIME = 'application/x-fair-share-hog';
 const FAST_MIME = 'application/x-fair-share-fast';
@@ -35,7 +36,7 @@ const harness = new SystemTestHarness({
   },
 });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 20000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

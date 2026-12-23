@@ -9,6 +9,7 @@
 import { assertEquals } from '@std/assert';
 import {
   checkCoreApi,
+  checkEtcVersions,
   checkModuleMaps,
   checkServices,
   checkUi,
@@ -277,4 +278,13 @@ Deno.test('an export may name its area, and resolves under it', () => {
     module: 'archive',
     target: './lib/people/genealogy.ts',
   });
+});
+
+Deno.test('etcVersions maps a file to checksums', () => {
+  const sum = 'a'.repeat(64);
+  assertEquals(checkEtcVersions(mod('m')).errors, []);
+  assertEquals(checkEtcVersions(mod('m', { etcVersions: { 'prompt.md': [sum] } })).errors, []);
+  for (const bad of [['x'], { 'prompt.md': sum }, { 'prompt.md': ['abc'] }, { 'prompt.md': [sum.toUpperCase()] }]) {
+    assertEquals(checkEtcVersions(mod('m', { etcVersions: bad as unknown as Record<string, string[]> })).errors.length, 1, JSON.stringify(bad));
+  }
 });

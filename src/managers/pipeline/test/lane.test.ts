@@ -16,6 +16,7 @@ import { PG_URL, pgTestContext } from '../../../testing/gates.ts';
 import { MemoryPoolRegistry, type PoolJob, type PoolRegistryIf } from '../../../registries/pool/mod.ts';
 import { PgPoolRegistry } from '../../../registries/pool/pg-pool-registry.ts';
 import { LANE_OFFSET, type PipelineInstanceAttrs } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
@@ -25,7 +26,7 @@ const POOL = `${POOLS_PATH}/lanepool`;
 const TRIGGERS = `${POOLS_PATH}/triggers`;
 
 /** A predicate that throws counts as "not yet": the nodes it reads are being created under it. */
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   for (;;) {
     try {

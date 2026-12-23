@@ -18,7 +18,7 @@ import { join, resolve } from '@std/path';
 import { configure, type Entry, ERR_UNSAFE_FILENAME, type FileEntry, Reader, ZipReader } from '@zip-js/zip-js';
 import type { UnzipAnswer } from '../../../../lib/api/node.ts';
 import type { Access } from '../../../../lib/access/mod.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { type FrozenUploads, readFrozenUploads } from '../../../../lib/media/frozen-uploads.ts';
 import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
 import { type ResourceHandleIf, ResourceSeekMode } from '../../../../registries/types.ts';
@@ -173,13 +173,10 @@ const fillFrom = async (entry: FileEntry, writable: WritableStream<Uint8Array>, 
 };
 
 export const unzip = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['n', 'o', 'as-upload'],
     string: ['d'],
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const args = flags._;
   if (args.length !== 1) {

@@ -5,7 +5,7 @@
  */
 
 import { audioFileName, imageFileName, type RenditionTable, storyboardFileName, videoFileName } from '../../../../lib/api/renditions.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { readRenditionTable } from '../../../../lib/media/renditions.ts';
 import { RENDITIONS_PATH } from '../../../../lib/paths.ts';
 import type { Command } from '../../command.ts';
@@ -33,9 +33,7 @@ const lines = (table: RenditionTable): string[][] => [
 ];
 
 export const renditions = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  parseArgs(cmd.args);
 
   let read;
   try {

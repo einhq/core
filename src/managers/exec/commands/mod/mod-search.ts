@@ -9,6 +9,7 @@
  * others. Words narrow the list to the modules whose name or description holds each of them.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { canParse, greaterThan, tryParse } from '@std/semver';
 import type { CoreFit, ModuleSearch, PublishedModule } from '../../../../lib/api/mod.ts';
@@ -105,7 +106,7 @@ const line = (module: PublishedModule, installed: Map<string, { version?: string
 };
 
 export const modSearch = async (cmd: Command): CmdReturn => {
-  const words = cmd.args.filter((arg) => !arg.startsWith('-'));
+  const words = parseArgs(cmd.args)._;
   const { sources, problems, tokens, prereleases } = await moduleSources(cmd);
   const failed: ModuleSearch['failed'] = problems.map((reason) => ({ source: 'CFG_MODULE_SOURCES', reason }));
 

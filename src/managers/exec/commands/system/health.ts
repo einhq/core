@@ -17,6 +17,7 @@
  * aggregates — so the dashboard and `top` poll it.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Gauge, HealthAnswer, HealthCheck, PoolKindThroughput, PoolStatAnswer, PoolWorkerInfo } from '../../../../lib/api/system.ts';
 import { mayUseModule } from '../../../../modules/audience.ts';
 import { failedModuleSetups } from '../../../../modules/setup-state.ts';
@@ -255,6 +256,7 @@ const readHealth = async (cmd: Command): Promise<HealthAnswer> => {
 const STATE_ORDER = { fail: 0, warn: 1, ok: 2 } as const;
 
 export const health = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const answer = await readHealth(cmd);
   if (cmd.json) {
     await cmd.writeJSON(answer satisfies HealthAnswer);
@@ -277,6 +279,7 @@ health.spec = {
 };
 
 export const gauges = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const answer = await readGauges(cmd);
   if (cmd.json) {
     await cmd.writeJSON(answer satisfies Gauge[]);

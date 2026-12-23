@@ -5,12 +5,13 @@
  * them. It runs on after the command returns; `supervisor status` says how far it got.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { asker, askSupervisor } from './client.ts';
 
 export const supervisorUpdate = async (cmd: Command): CmdReturn => {
-  const services = cmd.args.filter((arg) => !arg.startsWith('-'));
+  const services = parseArgs(cmd.args)._;
   try {
     await askSupervisor(cmd, 'POST', '/v0/update', { by: asker(cmd), ...(services.length > 0 ? { services } : {}) });
   } catch (error) {

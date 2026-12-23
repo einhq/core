@@ -13,6 +13,7 @@ import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
 import type { NodeId } from '../mod.ts';
 import { mkdir, mkfile } from './helpers.ts';
+import { PATIENCE_MS } from '../../testing/patience.ts';
 
 const OWNER: Access = { uid: 5000, gid: 5000, gids: [5000, 4000] };
 const OTHER: Access = { uid: 6000, gid: 6000, gids: [6000, 4000] };
@@ -182,7 +183,7 @@ Deno.test('VFS id lookups check every ancestor', async (t) => {
         await vfs.create(ADMIN_ACCESS, 'file', '/shared', 'new.jpg', { props: { mode: 0o775 } });
         await vfs.unlink(OWNER, '/home/owner/staging/new.jpg', '/home/owner/staging');
 
-        const deadline = Date.now() + 2000;
+        const deadline = Date.now() + PATIENCE_MS;
         while (!seen.other.includes('created /shared/new.jpg') || !seen.owner.includes('deleted /home/owner/staging/new.jpg')) {
           if (Date.now() > deadline) throw new Error('timed out waiting for events');
           await new Promise((resolve) => setTimeout(resolve, 10));

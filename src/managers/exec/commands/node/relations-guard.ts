@@ -10,6 +10,7 @@
  * flight against the same connections the deletes themselves are using.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { dirname } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { deferred } from '../../../../lib/async/deferred.ts';
@@ -23,6 +24,7 @@ import type { RelationAttrs } from '../../../../lib/api/relation.ts';
 const logger = createLogger('relations-guard');
 
 export const relationsGuard = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   if (!cmd.sys.vfs.subscribe) {
     await cmd.writeError('relations-guard: vfs does not support event subscriptions\n');
     return 1;

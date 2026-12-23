@@ -9,7 +9,7 @@
 
 import { resolve } from '@std/path';
 import * as posix from '@std/path/posix';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { isAdmin } from '../../../../lib/access/mod.ts';
 import { createFileAttrsCollector } from '../../../../lib/media/file-attrs.ts';
 import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
@@ -99,15 +99,12 @@ async function saveTo(cmd: Command, path: string, body: ReadableStream<Uint8Arra
 }
 
 export const curl = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['L', 'f', 's', 'O'],
     string: ['o', 'H'],
     collect: ['H'],
     alias: { L: 'location', f: 'fail', s: 'silent', O: 'remote-name', o: 'output', H: 'header' },
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   if (!isAdmin(cmd.access)) {
     await cmd.writeError('curl: permission denied, only the administrator may fetch URLs\n');

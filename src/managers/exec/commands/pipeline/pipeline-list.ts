@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { PIPELINES_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
 import { toText } from '@std/streams/to-text';
@@ -13,6 +14,7 @@ const describeTrigger = (trigger: PipelineTrigger): string => trigger.on?.join('
 const describeTriggers = (triggers: PipelineTrigger[]): string => triggers.map(describeTrigger).join('; ');
 
 export const pipelineList = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const color = colorer(!cmd.tty);
   const pipelinesPath = cmd.env.PIPELINES_PATH || PIPELINES_PATH;
   const defsPath = join(pipelinesPath, 'definitions');

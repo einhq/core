@@ -1,5 +1,5 @@
 import type { DeviceHistory, DeviceInfo, DeviceSummary, DriverSummary, HistoryAggregate } from '../../../../lib/api/devices.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { verifyAccess } from '../../../../lib/access/verify-access.ts';
 import { DEV_PATH } from '../../../../lib/paths.ts';
 import { NODE_TYPE_CONTROL, NODE_TYPE_DEVICE } from '../../../../vfs/types/device.ts';
@@ -20,9 +20,7 @@ const AGGREGATES: HistoryAggregate[] = ['avg', 'min', 'max', 'sum', 'count', 'fi
  * instead: core's and those modules' services have registered.
  */
 export const devices = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['online', 'drivers'], string: ['class', 'endpoint'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['online', 'drivers'], string: ['class', 'endpoint'] });
   const classes = flags.class ? new Set(String(flags.class).split(',').map((name) => name.trim()).filter(Boolean)) : undefined;
   const words = flags._.map((word) => String(word).toLowerCase()).filter(Boolean);
   try {
@@ -98,9 +96,7 @@ devices.spec = {
 
 /** A device and each of its endpoints: its latest value, a track's fixes, a stream's size and codec, who may write it. */
 export const deviceShow = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const target = parseTarget(String(flags._[0] ?? ''));
   if (!target || target.endpoint) return await fail(cmd, 'device-show', 'usage: device-show <device>');
   try {
@@ -145,9 +141,7 @@ deviceShow.spec = {
  * `--bucket`, summed up per interval. A track's fixes.
  */
 export const deviceHistory = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['n', 'since', 'until', 'bucket', 'agg'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['n', 'since', 'until', 'bucket', 'agg'] });
   const target = parseTarget(String(flags._[0] ?? ''));
   if (!target?.endpoint) return await fail(cmd, 'device-history', 'usage: device-history <device>/<endpoint> [-n 100] [--since 24h] [--bucket 1h --agg avg]');
   try {

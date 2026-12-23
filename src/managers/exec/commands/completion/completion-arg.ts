@@ -2,24 +2,42 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { Node } from '../../../../vfs/mod.ts';
 import { CommandAttrs, NODE_TYPE_COMMAND } from '../../../../vfs/types/command.ts';
 import { Command } from '../../command.ts';
-import { CmdReturn, CmdSpec } from '../../types.ts';
+import { CmdFlagDef, CmdReturn, CmdSpec } from '../../types.ts';
 import { commandSpec } from '../../../../lib/commands/catalogue.ts';
 import { dequoteWord, findCommand, printWords, shellQuote } from './lib/utils.ts';
 
+const isOption = (word: string): boolean => word.startsWith('-') && word.length > 1;
+
+/** How many operands `words` hold: not the options, nor the values given to them as words of their own. */
+const operandCount = (words: string[], flags: CmdFlagDef[]): number => {
+  let count = 0;
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === '--') return count + words.length - i - 1;
+    if (!isOption(words[i])) {
+      count++;
+      continue;
+    }
+    const flag = flags.find(({ name }) => words[i] === (name.length === 1 ? `-${name}` : `--${name}`));
+    if (flag?.type !== undefined && flag.type !== 'bool') i++;
+  }
+  return count;
+};
+
+/** The words of the line come after a `--`, since options are among them. */
 export const completeArg = async (cmd: Command): CmdReturn => {
   try {
     const flags = parseArgs(cmd.args, {
       string: ['word'],
     });
     // The words as typed, backslashes and quotes in them, and as the text they mean
-    const typedArgs = flags._.map(String);
+    const typedArgs = flags._;
     const typedWord = flags.word || '';
-    const positionalArgs = typedArgs.map(dequoteWord);
+    const words = typedArgs.map(dequoteWord);
     const word = dequoteWord(typedWord);
     // A generator, given the words as text
-    const generate = (type: string, value: string) => `completion-${type} ${positionalArgs.map(shellQuote).join(' ')} --word=${shellQuote(value)}`;
+    const generate = (type: string, value: string) => `completion-${type} --word=${shellQuote(value)} -- ${words.map(shellQuote).join(' ')}`;
 
-    const command = positionalArgs[0];
+    const command = words[0];
 
     if (!command) {
       await cmd.writeError('completion-arg: missing command argument');
@@ -51,13 +69,14 @@ export const completeArg = async (cmd: Command): CmdReturn => {
 
     // A group's subcommand completes as the routed command. A script says it is a group
     // (`arg --group`) rather than typing its first argument.
-    if ((spec.group || specArgs[0]?.type === 'subcommand') && positionalArgs.length > 1) {
+    const subcommandAt = words.findIndex((each, i) => i > 0 && !isOption(each));
+    if ((spec.group || specArgs[0]?.type === 'subcommand') && subcommandAt !== -1) {
       // Asked again with the words as typed, as completion-arg takes them
       const strArgs = [
-        `${command}-${positionalArgs[1]}`,
-        ...typedArgs.slice(2),
+        `${command}-${words[subcommandAt]}`,
+        ...typedArgs.slice(subcommandAt + 1),
       ].map(shellQuote).join(' ');
-      return cmd.executeInline(`completion-arg ${strArgs} --word=${shellQuote(typedWord)}`);
+      return cmd.executeInline(`completion-arg --word=${shellQuote(typedWord)} -- ${strArgs}`);
     }
 
     if (word.startsWith('-')) {
@@ -107,8 +126,7 @@ export const completeArg = async (cmd: Command): CmdReturn => {
       await printWords(cmd, completions.length === 1 && completions[0].startsWith('--') ? [`${completions[0]}=`] : completions);
     }
 
-    // The command name is always there, so this is never below 0.
-    const pos = positionalArgs.length - 1;
+    const pos = operandCount(words.slice(1), specFlags);
     // Past the declared arguments, the last one carries on if it is variadic
     // (`mknode -t directory /a /b`); otherwise there is nothing to complete.
     const last = specArgs[specArgs.length - 1];

@@ -143,30 +143,42 @@ type StringPositionals<R> = { [K in keyof R]: K extends '_' ? string[] : R[K] };
 /** Retype `f` to return `_` as `string[]`, keeping its generic signature. */
 const typedPositionals = <A extends unknown[], R>(f: (...args: A) => R) => f as unknown as (...args: A) => StringPositionals<R>;
 
+/** Options a command was given and does not have, thrown by `parseArgs`. The execution manager reports it in the command's name. */
+export class UnknownFlagsError extends Error {
+  constructor(readonly flags: string[]) {
+    const negative = flags.find((flag) => /^-\d+(\.\d+)?$/.test(flag));
+    super(`unknown flag ${flags.join(' ')}${negative ? ` (a negative number is written --option=${negative}, or after --)` : ''}`);
+  }
+}
+
 /**
  * `@std/cli`'s parseArgs, with positionals kept strings, values attached to a short option
  * understood and every declared boolean negatable. Same signature, except that `_` is `string[]` —
  * use this everywhere instead of importing `@std/cli` directly.
+ *
+ * An option not declared in `boolean`, `string`, `collect` or `alias` throws `UnknownFlagsError`,
+ * unless the caller gives an `unknown` hook of its own. `@std/cli` would read the argument after it
+ * as its value, so `grep -Q pattern` would lose the pattern. So a command declares every option it
+ * reads, and one that takes none still parses its arguments.
  */
 export const parseArgs = typedPositionals(
   ((args: string[], options?: ArgsOptions) => {
     const names = valueTakingNames(options);
-    return stdParseArgs(
+    const unknown: string[] = [];
+    const parsed = stdParseArgs(
       splitAttachedValues(attachBareValues(args, names), valueTakingLetters(names)),
-      withNegatableBooleans(withStringPositionals(options)),
+      { unknown: collectUnknownFlags(unknown), ...withNegatableBooleans(withStringPositionals(options)) },
     );
+    // By name alone: the value of a mistyped option may be a password.
+    if (unknown.length > 0) throw new UnknownFlagsError([...new Set(unknown.map((flag) => flag.split('=')[0]))]);
+    return parsed;
   }) as typeof stdParseArgs,
 );
 
 /**
- * Collect the flags a caller passed that the command never declared, for
- * `parseArgs`'s `unknown` hook.
- *
- * Without it an undeclared flag is not merely ignored — `parseArgs` reads the
- * argument after it as its value, so `device-link -f /albums` consumes the path
- * into a flag named `f` and leaves `_` empty. The command then reports `missing
- * file path` about a path that was right there, which sends the reader looking
- * in the wrong place entirely. Naming the flag is the honest error.
+ * Collect the flags a caller passed that the command never declared, as `parseArgs`'s `unknown`
+ * hook, for a command that answers some of them in its own words. Without a hook `parseArgs`
+ * refuses them itself.
  *
  * Positionals reach the same hook with no `key`; those pass through untouched.
  * So does anything after `--`, which `parseArgs` never offers here. A short

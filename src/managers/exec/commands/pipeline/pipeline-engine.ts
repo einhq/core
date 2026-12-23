@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { PIPELINE_QUEUE_PATH, PIPELINES_PATH, POOLS_PATH } from '../../../../lib/paths.ts';
 import { deferred } from '../../../../lib/async/deferred.ts';
 import { EVENTS_ROUTING_KEY, PIPELINE_EVENTS_NODE_PATH } from '../../../../lib/events/mod.ts';
@@ -6,6 +7,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const pipelineEngine = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const pipelinesPath = cmd.env.PIPELINES_PATH || PIPELINES_PATH;
   const queuePath = cmd.env.PIPELINE_QUEUE_PATH || PIPELINE_QUEUE_PATH;
   const maxConcurrent = Number(cmd.env.CFG_PIPELINE_MAX_CONCURRENT) || 4;

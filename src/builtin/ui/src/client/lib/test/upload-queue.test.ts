@@ -1,11 +1,20 @@
 import { assertEquals, assertThrows } from '@std/assert';
+import type { TusHeld } from '../tus-upload.ts';
 import { createUploadQueue, folderOf, leafDirs, NO_UPLOADS, type UploadFile, uploadsUnder } from '../upload-queue.ts';
 
 /** A file as a drop or a picker gives it. */
 const file = (name: string, size = 10, relativePath?: string): UploadFile => ({ name, size, ...(relativePath !== undefined ? { relativePath } : {}) });
 
 /** A send the test settles by hand. */
-type Pending = { file: UploadFile; dir: string; progress: (sent: number) => void; resolve: (path?: string) => void; reject: (error: Error) => void; aborted: () => boolean };
+type Pending = {
+  file: UploadFile;
+  dir: string;
+  progress: (sent: number) => void;
+  resolve: (path?: string) => void;
+  reject: (error: Error) => void;
+  aborted: () => boolean;
+  held?: TusHeld;
+};
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -14,15 +23,17 @@ const harness = (options: { mkdirFails?: (dirs: string[]) => boolean } = {}) => 
   const sends: Pending[] = [];
   const mkdirs: string[][] = [];
   const drains: string[][] = [];
+  const givenUp: (string | undefined)[] = [];
   /** Once set, a send settles as soon as it starts. */
   let instant = false;
   const queue = createUploadQueue<UploadFile>({
-    send: (file, dir, progress, signal) =>
+    send: (file, dir, progress, signal, held) =>
       new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(new Error('aborted')));
-        sends.push({ file, dir, progress, resolve: (path) => resolve(path ?? `${dir}/${file.name}`), reject, aborted: () => signal.aborted });
+        sends.push({ file, dir, progress, resolve: (path) => resolve(path ?? `${dir}/${file.name}`), reject, aborted: () => signal.aborted, held });
         if (instant) sends.at(-1)!.resolve();
       }),
+    giveUp: (held) => givenUp.push(held.location),
     mkdir: (dirs) => {
       mkdirs.push(dirs);
       return options.mkdirFails?.(dirs) ? Promise.reject(new Error('mkdir: permission denied')) : Promise.resolve();
@@ -40,7 +51,7 @@ const harness = (options: { mkdirFails?: (dirs: string[]) => boolean } = {}) => 
     for (const send of sends) send.resolve();
     await tick();
   };
-  return { queue, sends, mkdirs, drains, finishAll, settleAll };
+  return { queue, sends, mkdirs, drains, givenUp, finishAll, settleAll };
 };
 
 Deno.test('a file keeps the folders it was dropped or picked in, below the target', () => {
@@ -104,6 +115,24 @@ Deno.test('four files are sent at once, and the next starts as one ends', async 
   await tick();
   assertEquals(sends.length, 5);
   assertEquals(queue.active().map((item) => item.name), ['f0.jpg', 'f2.jpg', 'f3.jpg', 'f4.jpg']);
+});
+
+Deno.test('the waiting files are listed in the order they go, a slice at a time', async () => {
+  const { queue, sends } = harness();
+  const names = (start: number, end: number) => queue.waiting(start, end).map((item) => item.name);
+  queue.add(Array.from({ length: 10 }, (_, i) => file(`f${i}.jpg`)), '/up');
+  await tick();
+  assertEquals(names(0, 2), ['f4.jpg', 'f5.jpg']);
+  assertEquals(names(4, 100), ['f8.jpg', 'f9.jpg']);
+  assertEquals(queue.waiting(0, 1), [{ name: 'f4.jpg', dir: '/up', size: 10 }]);
+  assertEquals(queue.waiting(0, 100).length, queue.summary().queued);
+  sends[0].reject(new Error('disk full'));
+  await tick();
+  assertEquals(names(0, 1), ['f5.jpg']);
+  queue.retry();
+  assertEquals(names(4, 100), ['f9.jpg', 'f0.jpg']);
+  queue.cancel();
+  assertEquals(queue.waiting(0, 100), []);
 });
 
 Deno.test('the counters follow every file and byte as it goes', async () => {
@@ -219,6 +248,7 @@ Deno.test('only the last failures are kept to be listed', async () => {
   const sends: Pending[] = [];
   const queue = createUploadQueue<UploadFile>({
     send: (file, dir, progress) => new Promise((resolve, reject) => sends.push({ file, dir, progress, resolve: () => resolve(dir), reject, aborted: () => false })),
+    giveUp: () => {},
     mkdir: () => Promise.resolve(),
     changed: () => {},
     drained: () => {},
@@ -231,4 +261,80 @@ Deno.test('only the last failures are kept to be listed', async () => {
   await tick();
   assertEquals(queue.failures().map((failure) => failure.error), ['no 2', 'no 3', 'no 4']);
   assertEquals(queue.summary().failed, 5);
+});
+
+Deno.test('Pause stops what is being sent and starts nothing; Resume goes on with the same files', async () => {
+  const { queue, sends, drains, givenUp, finishAll } = harness();
+  queue.add(Array.from({ length: 6 }, (_, i) => file(`f${i}.jpg`, 10)), '/up');
+  await tick();
+  sends[0].progress(5);
+  Object.assign(sends[0].held!, { location: '/upload/0', expiresAt: 2_000 });
+  sends[1].progress(5);
+  Object.assign(sends[1].held!, { location: '/upload/1', expiresAt: 1_000 });
+  Object.assign(sends[2].held!, { location: '/upload/2', expiresAt: 500 });
+  const before = queue.summary();
+  queue.pause();
+  await tick();
+  assertEquals(sends.map((send) => send.aborted()), [true, true, true, true]);
+  assertEquals(queue.summary(), before);
+  assertEquals(queue.paused(), { partial: 2, expiresAt: 1_000 });
+  queue.add([file('late.jpg', 10)], '/up');
+  await tick();
+  assertEquals(sends.length, 4);
+
+  queue.resume();
+  await tick();
+  assertEquals(queue.paused(), null);
+  assertEquals(sends.slice(4).map((send) => send.file.name), ['f0.jpg', 'f1.jpg', 'f2.jpg', 'f3.jpg']);
+  assertEquals(sends[4].held?.location, '/upload/0');
+  // The first four were aborted; settling them again changes nothing.
+  await finishAll();
+  assertEquals(queue.summary(), { ...NO_UPLOADS, done: 7, bytesTotal: 70, bytesDone: 70 });
+  assertEquals(drains, [['/up']]);
+  assertEquals(givenUp, []);
+});
+
+Deno.test('Cancel while paused gives up what the server has, and the next files are sent', async () => {
+  const { queue, sends, givenUp } = harness();
+  queue.add([file('a.jpg')], '/up');
+  await tick();
+  sends[0].held!.location = '/upload/a';
+  queue.pause();
+  await tick();
+  queue.cancel();
+  await tick();
+  assertEquals(givenUp, ['/upload/a']);
+  assertEquals(queue.paused(), null);
+  assertEquals(queue.summary(), NO_UPLOADS);
+  queue.add([file('b.jpg')], '/up');
+  await tick();
+  assertEquals(sends.at(-1)!.file.name, 'b.jpg');
+});
+
+Deno.test('a file that ends as the queue is paused leaves nothing paused', async () => {
+  const { queue, sends, drains } = harness();
+  queue.add([file('a.jpg')], '/up');
+  await tick();
+  sends[0].resolve();
+  queue.pause();
+  await tick();
+  assertEquals(queue.paused(), null);
+  assertEquals(drains, [['/up']]);
+});
+
+Deno.test('Retry sends a failed file with what the server has of it, and Clear gives that up', async () => {
+  const { queue, sends, givenUp } = harness();
+  queue.add([file('a.jpg')], '/up');
+  await tick();
+  sends[0].held!.location = '/upload/a';
+  sends[0].reject(new Error('network error'));
+  await tick();
+  queue.retry();
+  await tick();
+  assertEquals(sends[1].held?.location, '/upload/a');
+  sends[1].reject(new Error('network error'));
+  await tick();
+  assertEquals(givenUp, []);
+  queue.clear();
+  assertEquals(givenUp, ['/upload/a']);
 });

@@ -668,7 +668,32 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     await this.finishStorageDeletes();
+    await this.describeFinished();
     await this.recordUnowned();
+  }
+
+  /**
+   * Record on the nodes of files whose new content a stop kept from getting in place, and `init`
+   * put there, what that content is: a GET takes its length and its ETag from the node, and what is
+   * made of the content, such as a picture's thumbnails, is made again on the event. A failure is
+   * logged, not thrown.
+   */
+  private async describeFinished(): Promise<void> {
+    const reg = this.regs.file;
+    if (!reg || this.store.pathAddressed || !this.store.updateNode) return;
+    for (const id of reg.finished?.() ?? []) {
+      try {
+        const node = await this.store.getNode<FileAttrs>(id as NodeId);
+        const { size, sha256, mimetype } = await reg.statX(id, this.tierOpts(node));
+        if (node.attrs.sha256 === sha256 && node.attrs.size === size) continue;
+        const attrs: NodeAttrsUpdate = { size, sha256, writtenAt: new Date().toISOString() };
+        if (isUntypedMimetype(node.attrs.mimetype)) attrs.mimetype = mimetype;
+        const [path] = (await this.resolveIdPaths(ADMIN_ACCESS, [node.id])).get(node.id) ?? [];
+        if (path !== undefined) await this.update(ADMIN_ACCESS, path, { attrs });
+      } catch (error) {
+        logger.error('new content of a file not recorded on its node', { error, id });
+      }
+    }
   }
 
   /**

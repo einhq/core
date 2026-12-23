@@ -1,10 +1,11 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { cancelInstance, instancesRoot, resolveInstance } from './lib.ts';
 import { isLiveInstance } from '../../../pipeline/types.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const pipelineCancel = async (cmd: Command): CmdReturn => {
-  const instanceId = cmd.args[0];
+  const [instanceId] = parseArgs(cmd.args)._;
 
   if (!instanceId) {
     await cmd.writeError('pipeline-cancel: missing instance id\n');

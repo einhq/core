@@ -17,7 +17,7 @@
 import { join, resolve } from '@std/path';
 import type { TarAnswer, TarListEntry } from '../../../../lib/api/node.ts';
 import type { Access } from '../../../../lib/access/mod.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { gunzipStream, peekGzip } from '../../../../lib/archive/gzip.ts';
 import { readTar, type TarEntry } from '../../../../lib/archive/tar.ts';
 import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
@@ -326,14 +326,11 @@ const withDash = (args: string[]): string[] => args.length > 0 && /^[A-Za-z]*[xt
 const USAGE = 'Usage: tar -x|-t [-z] [-v] [-O] [-f ARCHIVE] [-C DIR] [--strip-components N] [--overwrite] [MEMBER...]\n';
 
 export const tar = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(withDash(cmd.args), {
     boolean: ['x', 't', 'z', 'v', 'O', 'overwrite'],
     string: ['f', 'C', 'strip-components'],
     alias: { x: 'extract', t: 'list', z: ['gzip', 'gunzip'], v: 'verbose', O: 'to-stdout', f: 'file', C: 'directory' },
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   if (flags.x === flags.t) {
     await cmd.writeError(`tar: give one of -x and -t\n${USAGE}`);

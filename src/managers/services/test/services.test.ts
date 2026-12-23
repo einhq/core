@@ -8,10 +8,12 @@ import type { ServiceEntry } from '../../../lib/api/system.ts';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness, testCommands } from '../../../testing/mod.ts';
 import { NODE_TYPE_LOG } from '../../../vfs/types/log.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
+import type { CmdFunction } from '../../exec/types.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, what: string, timeoutMs = 10000): Promise<void> {
+async function waitFor(predicate: () => boolean | Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!await predicate()) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -24,7 +26,7 @@ Deno.test({
   sanitizeResources: false,
   sanitizeOps: false,
 }, async (t) => {
-  const { vfs } = await harness.start();
+  const { vfs, cem } = await harness.start();
   const client = await harness.createShellClient();
   const cmd = testCommands(client);
 
@@ -299,6 +301,53 @@ Deno.test({
 
       await cmd.shouldSucceed('service disable loop-svc');
       await cmd.shouldSucceed('service remove loop-svc');
+    });
+
+    await t.step('stopping a service that waits for its background workers stops them, and ends once they have', async () => {
+      await client.exec('mkdir -p /opt/workers-svc');
+      await client.exec('mkfile /opt/workers-svc/start.sh && chmod 755 /opt/workers-svc/start.sh');
+      await client.exec('mkfile /opt/workers-svc/config.json');
+      await vfs.rewrite(
+        ADMIN_ACCESS,
+        '/opt/workers-svc/start.sh',
+        () => 'worker() {\n  sleep 3600\n}\nsleep 3600 &\nworker &\necho waiting >> /tmp/workers\nwait -n\nexit 1\n',
+      );
+      // A grace far longer than the bound below, so a stop that had to be forced shows
+      await vfs.rewrite(ADMIN_ACCESS, '/opt/workers-svc/config.json', () => JSON.stringify({ restartPolicy: 'on-failure', stopTimeout: 60_000 }));
+
+      await cmd.shouldSucceed('service add workers-svc /opt/workers-svc');
+      await cmd.shouldSucceed('service enable workers-svc');
+      await cmd.shouldSucceed('service start workers-svc');
+      await waitFor(async () => (await client.execString('cat /tmp/workers')).includes('waiting'), 'the workers to start');
+
+      const { shell } = harness.serviceManager!.get('workers-svc')!;
+      const running = () => cem.states().filter((state) => state.state === 'running' && state.opts?.tty === shell);
+      await waitFor(() => running().filter((state) => state.name === 'sleep').length === 2, 'both workers to sleep');
+
+      // A third job that takes longer to put its work away than a closing shell gives
+      let putAway = false;
+      const slow: CmdFunction = async (command) => {
+        await new Promise<void>((resolve) => command.onSignal(() => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        putAway = true;
+        return 0;
+      };
+      slow.spec = { name: 'slow-worker', description: 'a worker slow to stop', args: [], flags: [] };
+      const { opts } = running().find((state) => state.name === 'bg')!;
+      const ctx = opts!.ctx.subContext(true);
+      ctx.setEnv({ TTY_NAME: shell.name });
+      await cem.spawnDynamic(slow, { ...opts!, ctx, forground: false });
+
+      const started = Date.now();
+      await cmd.shouldSucceed('service stop workers-svc');
+      const elapsed = Date.now() - started;
+
+      assertEquals(putAway, true);
+      assertEquals(running(), []);
+      assertEquals(elapsed < 30_000, true, `service stop took ${elapsed}ms`);
+
+      await cmd.shouldSucceed('service disable workers-svc');
+      await cmd.shouldSucceed('service remove workers-svc');
     });
   } finally {
     client.close();

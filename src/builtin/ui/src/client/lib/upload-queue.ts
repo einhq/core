@@ -10,6 +10,8 @@
  * whole queue's sums them all, so neither ever walks the files.
  */
 
+import type { TusHeld } from './tus-upload.ts';
+
 /** Files sent at once. */
 const UPLOAD_WORKERS = 4;
 /** Directories one `mkdir -p` makes at most. */
@@ -32,7 +34,8 @@ export type UploadOptions = {
 };
 
 /**
- * Where files stand. `queued` wait, `active` are being sent (or their directory made), `done`
+ * Where files stand. `queued` wait, `active` are being sent (or their directory made), or were when
+ * the queue was paused, `done`
  * were stored, `renamed` of them under a numbered name because theirs was taken, `failed` did
  * not make it. `bytesTotal` counts the queued, active and stored files, `bytesDone` the stored
  * ones and what was sent of the active.
@@ -52,6 +55,15 @@ export type UploadTargetSummary = UploadCounts & { label: string };
 
 /** A file being sent: into which directory, how big, how much has gone. */
 export type UploadInFlight = { name: string; dir: string; size: number; sent: number };
+
+/**
+ * A paused queue: how many files the server holds the first part of, and when it removes the first
+ * of those parts (ms since the epoch), when any. A file whose part is gone starts over.
+ */
+export type UploadPause = { partial: number; expiresAt?: number };
+
+/** A file waiting to be sent: into which directory, how big. */
+export type UploadWaiting = { name: string; dir: string; size: number };
 
 /** A file that did not make it, and why. `dir` is where it was going. */
 export type UploadFailure = { name: string; dir: string; error: string };
@@ -115,9 +127,12 @@ const messageOf = (error: unknown): string => error instanceof Error ? error.mes
 type UploadQueueIo<F extends UploadFile> = {
   /**
    * Store `file` in `dir` and answer the path it was stored at, calling `progress` with the bytes
-   * sent so far. Rejects when it fails, and when `signal` aborts it.
+   * sent so far. Rejects when it fails, and when `signal` aborts it. `held` is what the server has
+   * of the file, which a later try of the same file is given again and goes on from.
    */
-  send: (file: F, dir: string, progress: (sent: number) => void, signal: AbortSignal) => Promise<string>;
+  send: (file: F, dir: string, progress: (sent: number) => void, signal: AbortSignal, held: TusHeld) => Promise<string>;
+  /** Remove what the server has of a file that will not be sent again. */
+  giveUp: (held: TusHeld) => void;
   /** Make the directories `dirs`, with their parents. */
   mkdir: (dirs: string[]) => Promise<void>;
   /** Something counted changed. Called on every change; the caller decides how often to look. */
@@ -137,11 +152,18 @@ type UploadQueue<F extends UploadFile> = {
   byTarget: () => Record<string, UploadTargetSummary>;
   /** The files being sent. */
   active: () => UploadInFlight[];
+  /** The queued files from the `start`th to before the `end`th, in the order they will be sent; costs what it answers. */
+  waiting: (start: number, end: number) => UploadWaiting[];
   /** The last failures, oldest first. */
   failures: () => UploadFailure[];
+  /** Stop what is being sent and start nothing more, until `resume` goes on from there. */
+  pause: () => void;
+  resume: () => void;
+  /** What a paused queue has under way; null when it is not paused. */
+  paused: () => UploadPause | null;
   /** Stop: the files being sent are aborted, and the queued ones dropped. */
   cancel: () => void;
-  /** Queue the failed files again, at the end. A file whose folder was refused stays failed. */
+  /** Queue the failed files again, at the end, each to go on from what the server has of it. A file whose folder was refused stays failed. */
   retry: () => void;
   /** Forget the files that are done or failed. */
   clear: () => void;
@@ -167,7 +189,7 @@ type Batch = {
 
 type ItemState = 'queued' | 'active' | 'done' | 'failed' | 'cancelled';
 
-type Item<F> = { file: F; batch: Batch; dir?: Dir; state: ItemState; sent: number; abort?: AbortController };
+type Item<F> = { file: F; batch: Batch; dir?: Dir; state: ItemState; sent: number; held: TusHeld; abort?: AbortController };
 
 const READY: Promise<void> = Promise.resolve();
 
@@ -184,6 +206,8 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
   let failedItems: Item<F>[] = [];
   let failures: UploadFailure[] = [];
   const landed = new Set<string>();
+  /** Set while the queue is paused; `open` lets the files that wait for its end go on. */
+  let gate: { opened: Promise<void>; open: () => void } | undefined;
 
   const where = (item: Item<F>): string => item.batch.root !== undefined ? joinDir(item.batch.root, item.dir?.rel ?? '') : item.batch.label ?? '';
 
@@ -270,6 +294,22 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
     io.changed();
   };
 
+  /** Send `item`, again after each pause that stopped it; undefined when it was cancelled in one. */
+  const sendThroughPauses = async (item: Item<F>, dir: string): Promise<string | undefined> => {
+    for (;;) {
+      await gate?.opened;
+      if (item.state !== 'active') return undefined;
+      if (gate) continue;
+      const abort = item.abort = new AbortController();
+      try {
+        return await io.send(item.file, dir, (sent) => progress(item, sent), abort.signal, item.held);
+      } catch (error) {
+        if (item.state !== 'active' || !abort.signal.aborted) throw error;
+        io.changed();
+      }
+    }
+  };
+
   const run = async (item: Item<F>) => {
     const { batch } = item;
     item.state = 'active';
@@ -283,26 +323,54 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
       await ensureDir(batch, root, item.dir!);
       if (item.state !== 'active') return;
       const dir = joinDir(root, item.dir!.rel);
-      item.abort = new AbortController();
-      const stored = await io.send(item.file, dir, (sent) => progress(item, sent), item.abort.signal);
-      if (item.state === 'active') finish(item, root, dir, stored);
+      const stored = await sendThroughPauses(item, dir);
+      if (item.state === 'active' && stored !== undefined) finish(item, root, dir, stored);
     } catch (error) {
       if (item.state === 'active') fail(item, messageOf(error));
     } finally {
       inFlight.delete(item);
       item.abort = undefined;
+      // Read afresh: `cancel` may have set it while the file was being sent.
+      if ((item.state as ItemState) === 'cancelled') io.giveUp(item.held);
       pump();
     }
   };
 
+  const openGate = () => {
+    gate?.open();
+    gate = undefined;
+  };
+
+  const pause = () => {
+    if (gate || items.length === 0) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    gate = { opened: promise, open: resolve };
+    for (const item of inFlight) item.abort?.abort();
+    io.changed();
+  };
+
+  const resume = () => {
+    openGate();
+    io.changed();
+    pump();
+  };
+
+  const paused = (): UploadPause | null => {
+    if (!gate) return null;
+    const partial = [...inFlight].filter((item) => item.state === 'active' && item.sent > 0 && item.held.location !== undefined);
+    const expiries = partial.flatMap((item) => item.held.expiresAt ?? []);
+    return { partial: partial.length, ...(expiries.length > 0 ? { expiresAt: Math.min(...expiries) } : {}) };
+  };
+
   const pump = () => {
-    while (inFlight.size < workers && cursor < items.length) {
+    while (!gate && inFlight.size < workers && cursor < items.length) {
       const item = items[cursor++];
       if (item.state === 'queued') void run(item);
     }
     if (inFlight.size > 0 || cursor < items.length || items.length === 0) return;
     items = [];
     cursor = 0;
+    openGate();
     const roots = [...landed];
     landed.clear();
     io.drained(roots);
@@ -321,7 +389,7 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
     };
     batches.push(batch);
     for (const file of files) {
-      const item: Item<F> = { file, batch, state: 'queued', sent: 0 };
+      const item: Item<F> = { file, batch, state: 'queued', sent: 0, held: {} };
       let rel = '';
       try {
         if (options.keepFolders) rel = folderOf(file);
@@ -365,6 +433,10 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
   const active = (): UploadInFlight[] =>
     [...inFlight].filter((item) => item.state === 'active').map((item) => ({ name: item.file.name, dir: where(item), size: item.file.size, sent: item.sent }));
 
+  // From `cursor` on every item is queued: starting one moves it, and cancelling moves it to the end.
+  const waiting = (start: number, end: number): UploadWaiting[] =>
+    items.slice(cursor + start, cursor + end).map((item) => ({ name: item.file.name, dir: where(item), size: item.file.size }));
+
   const cancel = () => {
     for (const item of inFlight) {
       if (item.state !== 'active') continue;
@@ -383,6 +455,7 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
       item.state = 'cancelled';
     }
     cursor = items.length;
+    openGate();
     io.changed();
     pump();
   };
@@ -410,6 +483,7 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
   };
 
   const clear = () => {
+    for (const item of failedItems) io.giveUp(item.held);
     failedItems = [];
     failures = [];
     for (const batch of batches) {
@@ -422,5 +496,5 @@ export function createUploadQueue<F extends UploadFile>(io: UploadQueueIo<F>, se
     io.changed();
   };
 
-  return { add, summary, byTarget, active, failures: () => [...failures], cancel, retry, clear };
+  return { add, summary, byTarget, active, waiting, failures: () => [...failures], pause, resume, paused, cancel, retry, clear };
 }

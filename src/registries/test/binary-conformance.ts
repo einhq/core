@@ -51,7 +51,7 @@ export type ConformanceOpts = {
   sanitize?: boolean;
   /** The registry's stat reports birthtime and mtime, as file registries do and blob ones do not. */
   times?: boolean;
-  /** `replace` writes the content in place, as on an SFTP server, so a reader may see it half written. */
+  /** `replace` writes the content in place, as on an SFTP server without `posix-rename`, so a reader may see it half written. */
   inPlace?: boolean;
 };
 

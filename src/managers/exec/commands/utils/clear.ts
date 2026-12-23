@@ -1,7 +1,9 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 
 export const clear = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   await cmd.clearScreen();
   return 0;
 };

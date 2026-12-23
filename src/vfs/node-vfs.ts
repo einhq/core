@@ -651,8 +651,10 @@ export interface NodeVFS extends ModuleVFS {
    * Put `content` in place of a file's in one step, once all of it has come: a reader finds the
    * content before or after, never an empty file or a part, and a stream that breaks off or a stop
    * part-way leaves what was there. It asks for write access alone and takes turns with `rewrite`,
-   * not with an `open` that writes. The file must be there. A file with other hard links on disk and
-   * one on an SFTP mount are written in place as the content comes, so give it one that is held whole.
+   * not with an `open` that writes. The file must be there. A file with other hard links on disk has
+   * it copied in, which a stop may cut short until EiN starts again and a reader who has the file open
+   * from before sees. On an SFTP server without OpenSSH's `posix-rename` it is written in place as the
+   * content comes, so give it one that is held whole.
    */
   replace(
     access: Access,

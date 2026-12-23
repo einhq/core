@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ETC_PATH, HOMES_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
 import {
@@ -56,6 +57,7 @@ const moveRenamedSettings = async (cmd: Command, etcPath: string): Promise<strin
  * the container was launched with: sourcing is last-wins.
  */
 export const configPublish = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const etcPath = cmd.env.ETC_PATH || ETC_PATH;
   const envPath = environmentPath(etcPath);
   const rcPath = join(etcPath, 'bashrc');

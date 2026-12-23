@@ -27,6 +27,13 @@ Deno.test({
       assertEquals(await run('seq 1 0.5 2'), '1\n1.5\n2\n');
     });
 
+    await t.step('seq takes a negative number as an operand', async () => {
+      assertEquals(await run('seq 5 -2 1'), '5\n3\n1\n');
+      assertEquals(await run('seq -s , -1 1'), '-1,0,1\n');
+      assertEquals(await run('seq -- -1 0'), '-1\n0\n');
+      assertEquals(await run('seq 1 -.5 0'), '1\n0.5\n0\n');
+    });
+
     await t.step('seq rejects an operand that is not a number', async () => {
       for (const operand of ["''", "' '", '5abc', 'x']) {
         const result = await client.exec(`seq ${operand}`, { json: false });

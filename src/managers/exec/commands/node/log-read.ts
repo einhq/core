@@ -1,6 +1,6 @@
 import { resolve } from '@std/path';
 import type { LogReadBuckets, LogReadEntries } from '../../../../lib/api/streams.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { SYSTEM_TIME_ZONE } from '../../../../lib/datetime/timezone.ts';
 import { LogHandle } from '../../../../registries/log/mod.ts';
 import type { LogAggregate } from '../../../../registries/log/types.ts';
@@ -30,9 +30,7 @@ export const parseMoment = (value: string | undefined, what: string): Date | und
  *   log-read <log> --since 7d --bucket 1h [--field usedBytes] [--agg max] [--tz Europe/Stockholm]
  */
 export const logRead = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['since', 'until', 'bucket', 'field', 'agg', 'tz', 'n'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['since', 'until', 'bucket', 'field', 'agg', 'tz', 'n'] });
   const target = flags._[0] as string | undefined;
   if (!target) {
     await cmd.writeError('log-read: missing log path\n');

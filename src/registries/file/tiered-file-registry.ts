@@ -72,6 +72,10 @@ export class TieredFileRegistry implements FileRegistryIf {
     }
   }
 
+  finished(): string[] {
+    return this.uniqueBackends().flatMap((backend) => backend.finished?.() ?? []);
+  }
+
   async dispose(): Promise<void> {
     for (const backend of this.uniqueBackends()) {
       await backend.dispose();

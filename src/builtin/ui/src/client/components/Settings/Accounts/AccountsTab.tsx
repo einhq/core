@@ -66,6 +66,8 @@ export function AccountsTab({ view, administrator }: { view: AccountsView; admin
   const [groupFilter, setGroupFilter] = useState('');
   // Why the password of an account just made could not be set, for its panel to say.
   const [passwordProblem, setPasswordProblem] = useState<{ username: string; message: string } | null>(null);
+  // What still has the old name of the account or group renamed last, for its panel to say until dismissed.
+  const [renamed, setRenamed] = useState<{ view: AccountsView; name: string; warnings: string[] } | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const aloneRef = useRef<HTMLDivElement>(null);
 
@@ -90,6 +92,12 @@ export function AccountsTab({ view, administrator }: { view: AccountsView; admin
   useEffect(() => {
     if (passwordProblem && !creating && namedUser !== passwordProblem.username) setPasswordProblem(null);
   }, [creating, namedUser, passwordProblem]);
+
+  const onRenamed = (name: string, warnings: string[]) => {
+    setRenamed(warnings.length > 0 ? { view, name, warnings } : null);
+    go(view === 'users' ? { tab: view, user: name } : { tab: view, group: name });
+  };
+  const warningsOf = (name: string) => renamed?.view === view && renamed.name === name ? renamed.warnings : undefined;
 
   const showPersonal = personal === 'true' || !administrator;
   const isPersonal = (group: GroupEntry) => isPersonalGroup(group, users);
@@ -161,7 +169,9 @@ export function AccountsTab({ view, administrator }: { view: AccountsView; admin
         run={run}
         passwordError={passwordProblem?.username === selectedUser.username ? passwordProblem.message : undefined}
         onDeleted={backToList}
-        onRenamed={(username) => go({ tab: 'users', user: username })}
+        renameWarnings={warningsOf(selectedUser.username)}
+        onDismissWarnings={() => setRenamed(null)}
+        onRenamed={onRenamed}
         onOpenPermissions={() => go({ tab: 'permissions' })}
       />
     )
@@ -187,7 +197,9 @@ export function AccountsTab({ view, administrator }: { view: AccountsView; admin
         run={run}
         administrator={administrator}
         onDeleted={backToList}
-        onRenamed={(groupname) => go({ tab: 'groups', group: groupname })}
+        renameWarnings={warningsOf(selectedGroup.groupname)}
+        onDismissWarnings={() => setRenamed(null)}
+        onRenamed={onRenamed}
         onOpenUser={administrator ? (username) => go({ tab: 'users', user: username }) : undefined}
       />
     )

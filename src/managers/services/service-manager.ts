@@ -216,10 +216,10 @@ export class ServiceManager implements ManagerIf {
    * Run `start.sh` in the background and handle its exit.
    *
    * The script runs under the instance's own abort signal, and `stopLocked`
-   * aborts it alongside the SIGTERM. SIGTERM reaches only the command running
-   * at that moment; the abort is checked between commands, so a
-   * `while true; do ...; sleep 3600; done` service ends at the interrupted step
-   * instead of starting its next pass.
+   * aborts it alongside the SIGTERM. SIGTERM reaches only the commands running
+   * at that moment, background jobs included; the abort is checked between
+   * commands and ends a `wait`, so a `while true; do ...; sleep 3600; done`
+   * service ends at the interrupted step instead of starting its next pass.
    *
    * A `background` service runs its whole script — and therefore the daemon it
    * starts, and every command that daemon invokes — inside the background
@@ -248,13 +248,18 @@ export class ServiceManager implements ManagerIf {
 
     instance.lastExitCode = exitCode;
     logger.info(`Service '${name}' exited with code ${exitCode}`);
-    instance.exited.resolve();
 
     // stopLocked keeps the instance in the map while it waits for this
     // transition. An interrupted command commonly reports a non-zero code;
     // that is an intentional stop, not an on-failure restart.
     if (instance.status === 'stopping') {
+      // The jobs the script left behind got the SIGTERM too, and put their work away before the shell goes
+      await this.cem.waitForTty(shell.name, instance.config.stopTimeout ?? DEFAULT_STOP_TIMEOUT, { skipDetached: true });
+      // The grace ran out meanwhile, and stopLocked closed the shell by force
+      if (instance.status !== 'stopping') return;
+
       instance.status = 'stopped';
+      instance.exited.resolve();
       try {
         await instance.shell.close();
       } catch {
@@ -422,12 +427,12 @@ export class ServiceManager implements ManagerIf {
     // interrupts — see `runServiceScript`.
     instance.hangup.abort(new Error('service stopping'));
     try {
-      await this.cem.signal(instance.shell.name, 'SIGTERM');
+      await this.cem.signal(instance.shell.name, 'SIGTERM', { includeBackground: true, skipDetached: true });
     } catch {
       // Signalling might fail if the shell is already closed
     }
 
-    // Wait for the exit, up to the grace; `handleServiceExit` resolves `exited`.
+    // Wait for the script and its jobs to end, up to the grace; `handleServiceExit` resolves `exited`.
     let grace: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([

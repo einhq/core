@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { PIPELINES_PATH, POOLS_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
 import { resolveInstance } from './lib.ts';
@@ -11,8 +12,7 @@ import type { CmdReturn } from '../../types.ts';
  * attempts at zero, and a finished instance is opened again.
  */
 export const pipelineStepRestart = async (cmd: Command): CmdReturn => {
-  const instanceId = cmd.args[0];
-  const stepName = cmd.args[1];
+  const [instanceId, stepName] = parseArgs(cmd.args)._;
 
   if (!instanceId) {
     await cmd.writeError('pipeline-step-restart: missing instance id\n');

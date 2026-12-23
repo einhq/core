@@ -1,13 +1,14 @@
 {
   "version": "5",
   "specifiers": {
-    "jsr:@ein/bash-executor@^3.2.0": "3.2.0",
+    "jsr:@ein/bash-executor@^3.2.1": "3.2.1",
     "jsr:@ein/bash-parser@^3.0.3": "3.0.3",
-    "jsr:@ein/ssh2-ts@1.5.0": "1.5.0",
-    "jsr:@ein/ssh2-ts@^1.1.8": "1.5.0",
+    "jsr:@ein/ssh2-ts@1.10.1": "1.10.1",
+    "jsr:@ein/ssh2-ts@^1.1.8": "1.10.1",
     "jsr:@std/assert@^1.0.16": "1.0.19",
     "jsr:@std/assert@^1.0.19": "1.0.19",
     "jsr:@std/bytes@^1.0.6": "1.0.6",
+    "jsr:@std/cli@*": "1.0.32",
     "jsr:@std/cli@^1.0.24": "1.0.32",
     "jsr:@std/cli@^1.0.32": "1.0.32",
     "jsr:@std/encoding@^1.0.10": "1.0.11",
@@ -81,8 +82,8 @@
     "npm:remark-gfm@^4.0.1": "4.0.1"
   },
   "jsr": {
-    "@ein/bash-executor@3.2.0": {
-      "integrity": "395e0676896d86ad1271f5411fe9b91304bd956c028b9ff2b7dffdcab863abcd",
+    "@ein/bash-executor@3.2.1": {
+      "integrity": "255579473a5326538b5164a957e280795ea5dcd375accb04294dc51771cb3e66",
       "dependencies": [
         "jsr:@ein/bash-parser",
         "jsr:@std/path@^1.1.6"
@@ -94,8 +95,8 @@
         "jsr:@std/assert@^1.0.19"
       ]
     },
-    "@ein/ssh2-ts@1.5.0": {
-      "integrity": "ed9f8f7d88a72b9548ab5f54edcb8af2b795c6dbddaf393b4647756758853bd6"
+    "@ein/ssh2-ts@1.10.1": {
+      "integrity": "ce69e5a7176c7de8777aade12369eace68a9b10c23a26fc2d3627dc764f8e668"
     },
     "@std/assert@1.0.19": {
       "integrity": "eaada96ee120cb980bc47e040f82814d786fe8162ecc53c91d8df60b8755991e",
@@ -1605,8 +1606,8 @@
   },
   "workspace": {
     "dependencies": [
-      "jsr:@ein/bash-executor@^3.2.0",
-      "jsr:@ein/ssh2-ts@1.5.0",
+      "jsr:@ein/bash-executor@^3.2.1",
+      "jsr:@ein/ssh2-ts@1.10.1",
       "jsr:@std/assert@^1.0.19",
       "jsr:@std/cli@^1.0.32",
       "jsr:@std/encoding@^1.0.11",

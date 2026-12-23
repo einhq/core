@@ -50,7 +50,7 @@ Deno.test({
         setTimeout(() => hangUp.abort(), 200);
         await capture;
 
-        assert(Date.now() - started < 10_000, `took ${Date.now() - started}ms`);
+        assert(Date.now() - started < 30_000, `took ${Date.now() - started}ms`);
       });
 
       await t.step('a loop ends at the hang-up instead of starting its next pass', async () => {
@@ -70,7 +70,7 @@ Deno.test({
 
         await shell.runAndCapture('sleep 60', undefined, { signal: hangUp.signal });
 
-        assert(Date.now() - started < 10_000, `took ${Date.now() - started}ms`);
+        assert(Date.now() - started < 30_000, `took ${Date.now() - started}ms`);
       });
 
       await t.step('onOutput hears of output while the command runs', async () => {

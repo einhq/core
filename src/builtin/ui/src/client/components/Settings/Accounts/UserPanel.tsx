@@ -30,8 +30,11 @@ type UserPanelProps = {
   passwordError?: string;
   /** After the account is deleted. */
   onDeleted: () => void;
+  /** What still has the old name after the rename that gave it this one. */
+  renameWarnings?: string[];
+  onDismissWarnings: () => void;
   /** After the account has a new username. */
-  onRenamed: (username: string) => void;
+  onRenamed: (username: string, warnings: string[]) => void;
   /** Opens the Permissions tab, where visitors are let in. */
   onOpenPermissions: () => void;
 };
@@ -51,7 +54,7 @@ const SessionDot = () => <Box component='span' w={6} h={6} bg='var(--mantine-col
  * link to choose one with, the phones and apps it let in, where it is signed in now, and disabling or deleting it. The administrator is never disabled, renamed or
  * deleted; the guest is shown only, since it has no password and its groups give it nothing.
  */
-export function UserPanel({ user, users, groups, sessions, run, passwordError, onDeleted, onRenamed, onOpenPermissions }: UserPanelProps) {
+export function UserPanel({ user, users, groups, sessions, run, passwordError, renameWarnings, onDismissWarnings, onDeleted, onRenamed, onOpenPermissions }: UserPanelProps) {
   const status = accountStatus(user);
   const open = signedIn(user, sessions);
 
@@ -100,6 +103,8 @@ export function UserPanel({ user, users, groups, sessions, run, passwordError, o
             users={users}
             groups={groups}
             run={run}
+            warnings={renameWarnings}
+            onDismissWarnings={onDismissWarnings}
             onRenamed={onRenamed}
           />
           <Divider />

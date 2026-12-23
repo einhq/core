@@ -1,12 +1,13 @@
 /**
- * Ctrl-C at a line that runs no command, a loop of builtins and arithmetic, ends the line, as
- * bash's does; the shell keeps what the lines before it set, and the server goes on meanwhile.
+ * Ctrl-C at a line that runs no command, a loop of builtins and arithmetic or a `wait`, ends the
+ * line, as bash's does; the shell keeps what the lines before it set, and the server goes on meanwhile.
  * Closing the shell ends such a line as well.
  */
 
 import { assert, assertStringIncludes } from '@std/assert';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { InteractiveShell } from '../interactive-shell.ts';
+import { threadCpuMs } from '../../../testing/patience.ts';
 
 const CTRL_C = '\x03';
 const encoder = new TextEncoder();
@@ -57,15 +58,24 @@ Deno.test({
       await type('while ((1)); do :; done; echo "<after $((1 + 1))>"\r');
 
       // The timer fires while the loop runs
-      const started = performance.now();
+      const before = threadCpuMs();
       await new Promise((resolve) => setTimeout(resolve, 50));
-      assert(performance.now() - started < 1000, 'the event loop was held');
+      assert(threadCpuMs() - before < 1000, 'the event loop was held');
 
       await type(CTRL_C);
       await type('echo "<$? $kept $PWD>"\r');
       const output = await read();
       assertStringIncludes(output, '<130 yes /tmp>');
       assert(!output.includes('<after 2>'), output);
+    });
+
+    await t.step('a wait ends, and the job it waited for goes on', async () => {
+      await type('sleep 3600 & wait; echo "<after $((3 + 3))>"\r');
+      await type(CTRL_C);
+      await type('echo "<$? $(jobs -r | wc -l)>"\r');
+      const output = await read();
+      assertStringIncludes(output, '<130 1>');
+      assert(!output.includes('<after 6>'), output);
     });
 
     await t.step('a command running takes the Ctrl-C itself, and the line goes on', async () => {

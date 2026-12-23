@@ -7,6 +7,7 @@ import { assertEquals, assertRejects } from '@std/assert';
 import { RouterManager } from '../../../managers/router/mod.ts';
 import { MemoryQueueRegistry } from '../../queue/mod.ts';
 import { RouterRegistry } from '../mod.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -24,7 +25,7 @@ const setup = async () => {
     published.push({ routingKey, payload });
   });
 
-  const waitFor = async (predicate: () => boolean, timeoutMs = 2000) => {
+  const waitFor = async (predicate: () => boolean, timeoutMs = PATIENCE_MS) => {
     const start = Date.now();
     while (!predicate()) {
       if (Date.now() - start > timeoutMs) throw new Error('timed out waiting for publish');
@@ -202,7 +203,7 @@ Deno.test('router node write lands on a bound queue', async () => {
     await events.close();
 
     // Relay delivery is deferred to a macrotask, so the read must block on a signal
-    const entry = decoder.decode(await queue.read(1, AbortSignal.timeout(2000))).trim();
+    const entry = decoder.decode(await queue.read(1, AbortSignal.timeout(PATIENCE_MS))).trim();
 
     assertEquals(JSON.parse(entry), { type: 'media.metadata.extracted', subject: '/a.jpg' });
 

@@ -37,6 +37,8 @@ export interface SshTestServerOptions {
   root: string;
   /** Accept this password for any user */
   password?: string;
+  /** Offer `posix-rename@openssh.com` over SFTP, as OpenSSH does (default true) */
+  posixRename?: boolean;
   /** Answer an exec request; default: echo the command back, exit 0 */
   exec?: (command: string, stdin: string) => ExecResult | Promise<ExecResult>;
 }
@@ -110,6 +112,7 @@ function serveSftp(sftp: SFTP, root: string) {
   };
 
   const files = new Map<number, Deno.FsFile>();
+  const filePaths = new Map<number, string>();
   const dirs = new Map<number, { entries?: Deno.DirEntry[]; path: string }>();
   let nextHandle = 1;
   const handleBuf = (n: number) => new TextEncoder().encode(String(n));
@@ -145,6 +148,7 @@ function serveSftp(sftp: SFTP, root: string) {
       });
       const n = nextHandle++;
       files.set(n, file);
+      filePaths.set(n, resolvePath(filename));
       sftp.handle(reqid, handleBuf(n));
     }));
 
@@ -176,6 +180,7 @@ function serveSftp(sftp: SFTP, root: string) {
       const n = handleNum(handle);
       files.get(n)?.close();
       files.delete(n);
+      filePaths.delete(n);
       dirs.delete(n);
       queues.delete(n);
       sftp.status(reqid, STATUS_CODE.OK);
@@ -243,6 +248,13 @@ function serveSftp(sftp: SFTP, root: string) {
       if (name !== 'posix-rename@openssh.com') return sftp.status(reqid, STATUS_CODE.OP_UNSUPPORTED);
       const [from, to] = sshStrings(data, 2);
       await Deno.rename(resolvePath(from), resolvePath(to));
+      sftp.status(reqid, STATUS_CODE.OK);
+    }));
+  sftp.on('FSETSTAT', (reqid: number, handle: Uint8Array, attrs: { mode?: number }) =>
+    reply(reqid, async () => {
+      const path = filePaths.get(handleNum(handle));
+      if (!path) return sftp.status(reqid, STATUS_CODE.FAILURE, 'invalid handle');
+      if (attrs.mode !== undefined) await Deno.chmod(path, attrs.mode & 0o7777);
       sftp.status(reqid, STATUS_CODE.OK);
     }));
   sftp.on('SETSTAT', (reqid: number, path: string, attrs: { mode?: number; atime?: number; mtime?: number }) =>
@@ -329,7 +341,7 @@ export async function startSshTestServer(opts: SshTestServerOptions): Promise<Ss
           const sftp = new SFTP(
             { protocol: conn.protocol },
             { type: 'session', incoming: channel.incoming, outgoing: channel.outgoing },
-            { server: true, extensions: { 'posix-rename@openssh.com': '1' } },
+            { server: true, extensions: opts.posixRename === false ? {} : { 'posix-rename@openssh.com': '1' } },
           );
           (async () => {
             try {

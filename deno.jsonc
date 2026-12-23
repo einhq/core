@@ -32,7 +32,7 @@
   },
   "imports": {
     /* EiN packages */
-    "@ein/bash-executor": "jsr:@ein/bash-executor@^3.2.0",
+    "@ein/bash-executor": "jsr:@ein/bash-executor@^3.2.1",
 
     /* JSR */
     "@std/yaml": "jsr:@std/yaml@^1.3.0",
@@ -119,7 +119,7 @@
     "remark-gfm": "npm:remark-gfm@^4.0.1",
     "rehype-sanitize": "npm:rehype-sanitize@^6.0.0",
 
-    "ssh2": "jsr:@ein/ssh2-ts@1.5.0",
+    "ssh2": "jsr:@ein/ssh2-ts@1.10.1",
 
     /* Local */
     // The published module contract. Modules import this and nothing else from core;

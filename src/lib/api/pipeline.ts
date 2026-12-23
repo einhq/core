@@ -237,7 +237,7 @@ export type PipelineInstanceStatus = {
 
 export type InstancePage = { items: PipelineInstance[]; nextCursor: string | null };
 
-/** `pipeline heal --json`: what one run did, or would do without `--apply`. Instances as `<pipeline>/<id>`. */
+/** `pipeline heal`: what one run did, or would do without `--apply`. Instances as `<pipeline>/<id>`. */
 export type HealReport = {
   rerun: string[];
   /** Failed, and not yet due their next run. */

@@ -8,6 +8,7 @@
  * video transcodes tracks the mix rather than the backlog.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { basename, join } from '@std/path';
 import { eta, type PoolCountsEntry, type PoolsEntry, rate, type Sample, within } from '../../../../lib/metrics/mod.ts';
 import { POOLS_PATH } from '../../../../lib/paths.ts';
@@ -218,7 +219,7 @@ const writePools = async (cmd: Command, pools: PoolStatAnswer[]): Promise<void> 
 };
 
 export const poolStat = async (cmd: Command): CmdReturn => {
-  const path = cmd.args[0];
+  const [path] = parseArgs(cmd.args)._;
 
   if (!path) {
     const pools = await statAllPools(cmd);

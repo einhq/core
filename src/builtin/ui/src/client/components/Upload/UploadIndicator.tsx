@@ -1,6 +1,8 @@
 import { ActionIcon, Button, Group, Popover, Progress, RingProgress, ScrollArea, Stack, Text, Tooltip } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
-import { IconLoader2, IconUpload } from '@tabler/icons-react';
+import { IconLoader2, IconPlayerPause, IconUpload } from '@tabler/icons-react';
+import { PausedNote } from './PausedNote.tsx';
+import { UploadList } from './UploadList.tsx';
 import { countOf } from '../../lib/count-of.ts';
 import { formatBytes } from '../../lib/format.ts';
 import { type UploadCounts, uploadFiles } from '../../lib/upload-queue.ts';
@@ -8,9 +10,11 @@ import {
   cancelUploads,
   clearFinished,
   isUploading,
+  pauseUploads,
+  resumeUploads,
   retryFailed,
-  uploadActive,
   uploadFailures,
+  uploadPaused,
   uploadReading,
   uploadSummary,
   uploadSummaryByTarget,
@@ -31,7 +35,7 @@ const progressText = (counts: UploadCounts): string => {
 /**
  * The top bar's upload button: a ring of how far the uploads are while they run, and a panel of
  * them: the files in all, each target's progress (a staging category, an album), the files being
- * sent, the last failures, and Cancel, Retry and Clear. While a drop's files are read it spins and
+ * sent and those waiting, the last failures, and Pause, Cancel, Retry and Clear. While a drop's files are read it spins and
  * says so, before the first of them is queued. Nothing while no file was queued since the last
  * Clear and none is being read.
  */
@@ -39,24 +43,27 @@ export function UploadIndicator() {
   useSignals();
   const summary = uploadSummary.value;
   const uploading = isUploading.value;
+  const paused = uploadPaused.value;
+  const doing = paused ? 'Paused at' : 'Uploading';
   const reading = uploadReading.value > 0;
   const queued = uploadFiles(summary) > 0;
   if (!queued && !reading) return null;
   const targets = Object.entries(uploadSummaryByTarget.value);
-  const active = uploadActive.value;
   const failures = uploadFailures.value;
   const percent = percentOf(summary);
 
   return (
     <Popover position='bottom-end' withArrow shadow='md'>
       <Popover.Target>
-        <Tooltip label={uploading ? `Uploading ${progressText(summary)}` : reading ? READING : 'Uploads'}>
+        <Tooltip label={uploading ? `${doing} ${progressText(summary)}` : reading ? READING : 'Uploads'}>
           <ActionIcon variant='subtle' size='lg' style={{ position: 'relative' }} aria-label='Uploads'>
             {uploading || reading
               ? (
                 <>
                   <RingProgress size={32} thickness={3} sections={[{ value: percent, color: 'blue' }]} rootColor='transparent' />
-                  <IconLoader2 size={16} style={{ position: 'absolute', animation: 'spin 1s linear infinite' }} />
+                  {paused && !reading
+                    ? <IconPlayerPause size={14} style={{ position: 'absolute' }} />
+                    : <IconLoader2 size={16} style={{ position: 'absolute', animation: 'spin 1s linear infinite' }} />}
                 </>
               )
               : <IconUpload size={20} />}
@@ -69,7 +76,7 @@ export function UploadIndicator() {
           {reading && <Text size='sm' fw={500}>{READING}</Text>}
           {queued && (
             <Stack gap={2}>
-              <Text size='sm' fw={500}>{uploading ? `Uploading ${progressText(summary)}` : progressText(summary)}</Text>
+              <Text size='sm' fw={500}>{uploading ? `${doing} ${progressText(summary)}` : progressText(summary)}</Text>
               <Text size='xs' c='dimmed'>
                 {formatBytes(summary.bytesDone)} of {formatBytes(summary.bytesTotal)}
                 {summary.failed > 0 ? ` · ${summary.failed.toLocaleString()} failed` : ''}
@@ -91,17 +98,8 @@ export function UploadIndicator() {
             </Stack>
           ))}
 
-          {active.length > 0 && (
-            <Stack gap={4}>
-              {active.map((item) => (
-                <Group key={`${item.dir}/${item.name}`} gap='xs' wrap='nowrap'>
-                  <IconLoader2 size={14} style={{ flexShrink: 0, animation: 'spin 1s linear infinite' }} />
-                  <Text size='xs' truncate title={`${item.dir}/${item.name}`} style={{ flex: 1, minWidth: 0 }}>{item.name}</Text>
-                  <Progress value={item.size > 0 ? (item.sent / item.size) * 100 : 0} size='xs' w={64} />
-                </Group>
-              ))}
-            </Stack>
-          )}
+          {paused && <PausedNote pause={paused} />}
+          {uploading && <UploadList />}
 
           {failures.length > 0 && (
             <ScrollArea.Autosize mah={160} type='auto'>
@@ -116,6 +114,9 @@ export function UploadIndicator() {
           )}
 
           <Group justify='flex-end' gap='xs'>
+            {uploading && (paused
+              ? <Button size='compact-xs' variant='filled' onClick={resumeUploads}>Resume</Button>
+              : <Button size='compact-xs' variant='default' onClick={pauseUploads}>Pause</Button>)}
             {uploading && <Button size='compact-xs' variant='default' onClick={cancelUploads}>Cancel</Button>}
             {summary.failed > 0 && <Button size='compact-xs' variant='light' onClick={retryFailed}>Retry failed</Button>}
             {!uploading && queued && <Button size='compact-xs' variant='subtle' onClick={clearFinished}>Clear</Button>}

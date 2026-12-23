@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { listCommands } from '../../../../lib/commands/catalogue.ts';
@@ -9,6 +10,7 @@ import type { ListedCommand } from '../../../../lib/api/docs.ts';
  * one removed is not.
  */
 export const docsCommands = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const commands = (await listCommands(cmd)) satisfies ListedCommand[];
   if (cmd.json) {
     await cmd.writeJSON(commands);

@@ -6,6 +6,7 @@
 
 import { assertEquals, assertMatch } from '@std/assert';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const testCtx = createTestContext();
 let client: ShellClient;
@@ -142,7 +143,7 @@ Deno.test({
         assertEquals((await stateOf()).state, 'running', filter);
 
         await client.exec(`kill ${detached.pid}`);
-        const deadline = Date.now() + 3000;
+        const deadline = Date.now() + PATIENCE_MS;
         while ((await stateOf()).state !== 'exited' && Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 25));
         }

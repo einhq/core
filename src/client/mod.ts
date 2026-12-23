@@ -195,6 +195,8 @@ export { isSocketConnection, isSocketListener, type SocketConnection, type Socke
 
 /* Shell helpers */
 export { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../lib/args/mod.ts';
+/** The body of a command whose spec says `group: true`: `camera info <path>` runs `camera-info <path>`. */
+export { dispatchSubcommand } from '../managers/exec/dispatch.ts';
 export { shq } from '../lib/shell-quote/mod.ts';
 export { type StepPhase, stepPhase } from '../lib/step-phase.ts';
 export { STEP_EXIT_INPUT, STEP_EXIT_TEMPORARY } from '../lib/step-exit.ts';

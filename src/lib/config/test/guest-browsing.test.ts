@@ -3,10 +3,11 @@
  * setting or the deployment's, never the default.
  */
 
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertLess } from '@std/assert';
 import type { Whoami } from '../../api/mod.ts';
 import { createTestContext, testCommands } from '../../../testing/mod.ts';
 import { guestMayBrowse } from '../read-settings.ts';
+import { threadCpuMs } from '../../../testing/patience.ts';
 
 const testCtx = createTestContext({ boot: true });
 
@@ -121,10 +122,10 @@ Deno.test({
         assertEquals((await guest.exec("config list --scope 'user'")).success, true);
 
         // A brace range is expanded as the line is read, before anything refuses it: the parser bounds it
-        const started = Date.now();
+        const before = threadCpuMs();
         const range = await guest.exec('user-whoami {1..999999999}', { json: false });
         assert(range.error?.includes('brace expansion'), range.error);
-        assert(Date.now() - started < 2000, `${Date.now() - started} ms`);
+        assertLess(threadCpuMs() - before, 1000);
       } finally {
         guest.close();
       }

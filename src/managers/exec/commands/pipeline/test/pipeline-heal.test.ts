@@ -12,10 +12,11 @@ import { SystemTestHarness } from '../../../../../testing/mod.ts';
 import { HEAL_AFTER_MS, healVerdict } from '../pipeline-heal.ts';
 import type { HealReport } from '../../../../../lib/api/pipeline.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../../../../pipeline/types.ts';
+import { PATIENCE_MS } from '../../../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

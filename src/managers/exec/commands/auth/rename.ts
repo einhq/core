@@ -19,6 +19,21 @@ type Move = { from: string; to: string };
 
 const exists = (cmd: Command, path: string): Promise<boolean> => cmd.sys.vfs.exists(ADMIN_ACCESS, path, { follow: false });
 
+/** Says a line on stderr, and keeps it for the answer. */
+type Warn = (line: string) => Promise<void>;
+
+/** A `Warn` for one rename, and the lines it was given. */
+export const warnings = (cmd: Command): { lines: string[]; warn: Warn } => {
+  const lines: string[] = [];
+  return {
+    lines,
+    warn: async (line) => {
+      lines.push(line);
+      await cmd.writeError(`${line}\n`);
+    },
+  };
+};
+
 /** Why `name` cannot be given to an account or a group, or undefined when it can: it is no name, or something has it. */
 export const newNameProblem = async (cmd: Command, name: string): Promise<string | undefined> => {
   const problem = accountNameProblem(name);
@@ -60,9 +75,9 @@ const renameInList = (value: string, from: string, to: string): string => value.
 /**
  * Write the new name in the system settings whose value is the old one: those that hold a user or a
  * group, by `kind`, and for a group the list of groups a new account joins. Answers their keys; one
- * that could not be written is reported on stderr.
+ * that could not be written is a warning.
  */
-export const renameInSettings = async (cmd: Command, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
+export const renameInSettings = async (cmd: Command, warn: Warn, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
   const renamed: string[] = [];
   for (const entry of await resolveEntries(cmd)) {
     if (entry.scope !== 'system') continue;
@@ -74,7 +89,7 @@ export const renameInSettings = async (cmd: Command, kind: 'user' | 'group', fro
     if (value === undefined) continue;
     const set = await cmd.execute(`config-set ${entry.key} ${shq(value)}`);
     if (set.code === 0) renamed.push(entry.key);
-    else await cmd.writeError(`warning: the setting ${entry.key} still names '${from}': ${set.stderr.trim()}\n`);
+    else await warn(`warning: the setting ${entry.key} still names '${from}': ${set.stderr.trim()}`);
   }
   return renamed;
 };
@@ -100,16 +115,19 @@ const RENAMED_PREFIX = 'renamed-';
 /**
  * Have each `renamed-*` command on `PATH` write the new name in what its module keeps by the old one,
  * one after the other, once everything that goes by the name is moved: `renamed-<x> user|group <from> <to>`.
- * Answers what follows the dash of those that did. One that fails is reported on stderr with the line
- * that runs it again, since the rename itself is made.
+ * Answers what follows the dash of those that did, and passes each line they say on stderr on as a
+ * warning: what a person has to change. One that fails is a warning with the line that runs it again,
+ * since the rename itself is made.
  */
-export const renameInModules = async (cmd: Command, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
+export const renameInModules = async (cmd: Command, warn: Warn, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
   const renamed: string[] = [];
   for (const command of await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', RENAMED_PREFIX)) {
     const line = `${command} ${kind} ${shq(from)} ${shq(to)}`;
     const run = await cmd.execute(line);
-    if (run.code === 0) renamed.push(command.slice(RENAMED_PREFIX.length));
-    else await cmd.writeError(`warning: what ${command} keeps still names '${from}': ${run.stderr.trim() || `exit ${run.code}`}; run it again with: ${line}\n`);
+    if (run.code === 0) {
+      renamed.push(command.slice(RENAMED_PREFIX.length));
+      for (const said of run.stderr.split('\n')) if (said.trim()) await warn(said.trim());
+    } else await warn(`warning: what ${command} keeps still names '${from}': ${run.stderr.trim() || `exit ${run.code}`}; run it again with: ${line}`);
   }
   return renamed;
 };

@@ -1,6 +1,6 @@
 /**
  * The supervisor's answers, as `supervisor status` passes them on: the services beside EiN, which
- * the supervisor installs and updates when EiN asks (`CFG_SUPERVISOR_URL`).
+ * the supervisor installs, updates and removes when EiN asks (`CFG_SUPERVISOR_URL`).
  */
 
 /** What the installed modules ask of a service: the newest line any asks for, and each one's range. */
@@ -28,6 +28,14 @@ export type ServiceRegion = {
   note: string;
   /** The region it has, or had when it was last installed. */
   name?: string;
+  /** Whether installing it again with another region gives it that one's map; a supervisor that refuses it says nothing. */
+  changeable?: boolean;
+};
+
+/** What removing a service means for the machine. */
+export type ServiceRemoval = {
+  /** What stays there, as a sentence goes on: `its image of about 30 GB`. */
+  keeps: string;
 };
 
 /** One service beside EiN. */
@@ -45,6 +53,8 @@ export type SupervisedService = {
   size?: string;
   /** The region it is installed with, for a service that needs one. */
   region?: ServiceRegion;
+  /** What removing it leaves on the machine, for an installed one the supervisor can remove. */
+  removal?: ServiceRemoval;
   /** What it is busy with while it runs but does not answer yet, as the import of its map. */
   note?: string;
   /** The line of its image it runs at, which a supervisor from before releases says. */
@@ -68,10 +78,10 @@ export type SupervisedService = {
   unknown?: boolean;
 };
 
-/** An install or update the supervisor runs, or the last one it ran. */
+/** An install, update or removal the supervisor runs, or the last one it ran. */
 export type SupervisorJob = {
   id: string;
-  /** The options of the setup.sh it runs: `--ems`, `--nominatim europe/sweden`, `--only core,db`. */
+  /** The options of the setup.sh it runs: `--ems`, `--no-ems`, `--nominatim europe/sweden`, `--only core,db`. */
   args: string[];
   /** Who asked: a user's name, or the supervisor itself for a nightly or a module's update. */
   by: string;
@@ -80,6 +90,14 @@ export type SupervisorJob = {
   endedAt?: string;
   /** The last lines of its output. */
   lines: string[];
+};
+
+/** What only setup.sh run on the machine itself can do, as writing the files that start EiN at boot. */
+export type RunByHand = {
+  /** The command to run there: `/home/anna/ein/setup.sh`. */
+  command: string;
+  /** Why, in whole sentences. */
+  why: string;
 };
 
 /** `supervisor status`. */
@@ -99,4 +117,6 @@ export type SupervisorStatus = {
   checkError?: string | null;
   services: SupervisedService[];
   job: SupervisorJob | null;
+  /** A run of setup.sh this installation needs by hand; none, or null, when it needs none. */
+  byHand?: RunByHand | null;
 };

@@ -156,7 +156,7 @@ the line whose newest release the installation runs (`^0.4.4` the line `0.4`, `^
 running service reports against the same range, and says so in its status when they disagree.
 `mod list` gives the field as `serviceRanges`, which Settings → Modules shows on the module's
 Overview. Where the installation has a supervisor (`CFG_SUPERVISOR_URL`), the `supervisor` commands
-ask it for each service's state and the newer release it has, to install one, or to update them: it holds the container engine's
+ask it for each service's state and the newer release it has, to install or remove one, or to update them: it holds the container engine's
 socket, which core never gets, and core asks it for named services alone, never for an image, a
 mount or a capability.
 
@@ -430,9 +430,10 @@ The prefix is therefore reserved: a command named
 Nor does what follows a rename. `user-rename` and `group-rename` run every `renamed-*` command on
 `PATH` as the administrator, one after the other, once the account or group, its home and the
 settings have the new name: `renamed-<x> user <from> <to>` or `renamed-<x> group <from> <to>`, both for an account with a
-group of its own, the group first. A module that keeps usernames, group names or paths under a group's
-home in its files writes the new one there. Uids and gids stay, so what goes by those needs none. Its
-exit code says whether it did; it finds nothing left to do when run again.
+group of its own, the group first. A module that keeps usernames, group names or paths under
+`/home/<user>` or `/groups/<group>` in its files writes the new one there. Uids and gids stay, so what goes by those needs none. Its
+exit code says whether it did, and what it writes on stderr is passed on to whoever renames, a line
+for each thing that is theirs to change by hand (`warnings` in the rename's answer); it finds nothing left to do when run again.
 
 Nor do the home page's sections. `news`, `events` and `onthisday` each ask every command on `PATH`
 named after them with a dash, under `JSON_OUTPUT=1`: `news-<x> --limit <n>`,

@@ -1,11 +1,10 @@
 import { assertEquals, assertLess } from '@std/assert';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { InteractiveShell } from '../interactive-shell.ts';
-
-const TIMEOUT_MS = 5000;
+import { PATIENCE_MS, threadCpuMs } from '../../../testing/patience.ts';
 
 const withTimeout = async (promise: Promise<number>, label: string): Promise<number> => {
-  const timer = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label} did not finish within ${TIMEOUT_MS}ms`)), TIMEOUT_MS));
+  const timer = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label} did not finish within ${PATIENCE_MS}ms`)), PATIENCE_MS));
   return await Promise.race([promise, timer]);
 };
 
@@ -42,9 +41,9 @@ Deno.test({
       // retrying on a stdin that is gone.
       await shell.pipeRemove('0');
 
-      const started = Date.now();
+      const before = threadCpuMs();
       assertEquals(await withTimeout(shell.runInteractive(), 'runInteractive'), 0);
-      assertLess(Date.now() - started, 1000);
+      assertLess(threadCpuMs() - before, 1000);
 
       await shell.close();
     });

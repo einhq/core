@@ -85,6 +85,7 @@ export class SSHServer {
           // No MODP Diffie-Hellman: it runs on the event loop, and a client that
           // has not signed in could choose the 8192-bit group over and over
           kex: [
+            'mlkem768x25519-sha256',
             'curve25519-sha256',
             'curve25519-sha256@libssh.org',
             'ecdh-sha2-nistp256',

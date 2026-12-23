@@ -1,5 +1,5 @@
 import type { CmdReturn, Command } from '@ein/client';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { parseArgs } from '@ein/client';
 import { LIB_PATH } from '@ein/paths';
 import { toText } from '@std/streams/to-text';
 
@@ -17,9 +17,7 @@ const iconPath = (libPath: string, name: string): string => {
  * one of the browser's six connections behind whatever the page is downloading.
  */
 export const uiIcons = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['help'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['help'] });
   const names = [...new Set(flags._.map(String))];
   if (flags.help || names.length === 0) {
     await cmd.writeLn('usage: ui-icons <name>...\nTabler icons by name (map-pin, heart-filled) as SVG; null for a name there is none of.');

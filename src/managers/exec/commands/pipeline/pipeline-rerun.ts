@@ -1,9 +1,10 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { createInstanceFromDef, instancesRoot, resolveInstance } from './lib.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const pipelineRerun = async (cmd: Command): CmdReturn => {
-  const ids = cmd.args.filter((a) => !a.startsWith('-'));
+  const ids = parseArgs(cmd.args)._;
 
   if (ids.length === 0) {
     await cmd.writeError('pipeline-rerun: missing instance id\n');

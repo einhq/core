@@ -30,16 +30,14 @@ export const runInSession = async (cmd: Command, access: Access, line: string, o
     origin: 'system',
     env: opts.env,
   });
-  const interrupt = () => cmd.sys.cem.interrupt(shell.name).catch(() => {});
-  cmd.interruptSignal.addEventListener('abort', interrupt, { once: true });
   try {
     await shell.open();
-    const result = await shell.runAndCapture(line);
+    // The signal, not the shell's running command: an interrupt while the shell opens finds none.
+    const result = await shell.runAndCapture(line, undefined, { signal: cmd.interruptSignal });
     if (result.stdout) await cmd.write(result.stdout);
     if (result.stderr) await cmd.writeError(result.stderr);
     return result.code;
   } finally {
-    cmd.interruptSignal.removeEventListener('abort', interrupt);
     await shell.close().catch(() => {});
     await cmd.sys.vfs.unlink(ADMIN_ACCESS, sessionPath, dirname(sessionPath), { recursive: true }).catch(() => {});
   }

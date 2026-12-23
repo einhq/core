@@ -393,8 +393,7 @@ can read it empty, a stop part-way leaves it so, and of two that read first the 
 `vfs.rewrite(access, path, change)` reads the text, hands it to `change` and puts the answer in
 place, holding a lock of the node's own (not the one node writes take, so `change` may write nodes)
 from the read to the write. The content goes in with the registry's `replace`: one transaction on
-the db tier, a temporary file and a rename on disk, in place on an SFTP mount and for a file with
-other hard links. It records `size`,
+the db tier, a temporary file and a rename on disk and on an SFTP mount. It records `size`,
 `sha256` and `writtenAt` as a handle does, and writes nothing when the text is unchanged. Rewrites
 wait for each other, not for an `open` that writes: a file that several change is changed with
 `rewrite` everywhere. Settings, `/etc/fstab`, the PATH lines and `known_hosts` are. A small file
@@ -405,8 +404,29 @@ for the one step.
 takes bytes or a stream and puts them in place once the last has come, hashing on the way; it needs
 write access alone and takes turns with `rewrite`. A PUT over a file that has content ends in it
 (`storeBody`), from the upload spool, so neither a stop nor a reader meets a part of the body. The disk
-registry collects a bucketed file's new content in `<root>/.ein-replacing` and clears what a stop left
-there when it starts; a file addressed by path, on a filesystem mount, gets its temporary file beside it.
+registry collects a bucketed file's new content in `<root>/.ein-replacing` (`ReplacingFolder`); a file
+addressed by path, on a filesystem mount, gets its temporary file beside it.
+
+A file with other hard links, such as an album folder's, keeps its inode: a rename would leave the
+others the old content. Its new content is collected whole in `.ein-replacing`, a note there names the
+file, and the content is copied in; whoever opens the file meanwhile, by any of its names, waits for the
+copy. Before the file is emptied it is lengthened with zeros to its new size, so a full disk refuses the
+content with the old still whole: the file is cut back, and a second note, of the size it had, lets the
+next start do that after a stop. When the copy fails all the same, as when something else takes the room
+meanwhile, the caller gets the error, the file holds a part, and the content and its note stay for the next
+start; whatever gives the file other content before that, or deletes it, drops them (`superseded`).
+
+When the store's registry starts it finishes each copy a note names whose file holds a beginning of
+the content, and removes what else a stop left, the temporary files beside a mount's files included; the
+VFS then records the finished files' size and hash on their nodes (`FileRegistryIf.finished`). A file is
+left alone when it holds anything else: the copy had not begun, or it has been written since. A
+filesystem mount's registry uses the store's folder (`storePath`), never one in the mounted folder, where
+whoever may write in the mount could make a note that EiN would act on with its own rights.
+
+On an SFTP mount the temporary file is made beside the file on the server and put in place with OpenSSH's
+`posix-rename`; one a stop left is removed when a file in the same folder is next replaced, a day later or
+more. Other hard links the file has on the server, which the protocol does not tell of, keep the old
+content. Without `posix-rename`, or where the user may not make such a file, it is written in place.
 
 **`writtenAt` rides along too**: the ISO time of that report, i.e. when the content last changed. `modtime` answers "did the node change", which every attr update also does — a pipeline step writing `facesAt` moves it — so it cannot say when the _bytes_ changed. SFTP reports `writtenAt` (falling back to `birthtime`) as a file's mtime, which is what keeps rsync and backup tools from re-sending a photo every time the pipeline learns something about it, and a client's SETSTAT (`rsync -t`, `put -p`) sets it. Content that never passed through the VFS (the legacy import's symlinked originals) has none until it is next written.
 
@@ -583,7 +603,8 @@ renditions run the same code: a role's file is named after its box (`imageFileNa
 picture gets every `cover` role of its kind and the `contain` roles up to the first box it fits
 inside (`imageRolesOf`). `src/lib/media/renditions.ts` reads the file as the administrator, leaving
 out an entry it gets wrong with a warning; no file is no renditions. Core ships no table: the module
-that makes renditions ships one in its `etc/`, which `mod setup` copies once and never overwrites.
+that makes renditions ships one in its `etc/`, which `mod setup` copies and keeps at the module's
+version until someone changes it.
 `renditions` answers it, and the shell reads it with the auth check, before any page is drawn, into
 the kit's `renditionTable` signal; the kit's helpers (`thumbnailUrl`, `gridSrcSet`,
 `imageSrcSet`, `displayUrl`, `posterUrl`, `renditionName`) ask by role, and fall back to the
@@ -973,6 +994,19 @@ reasons; anything it cannot vouch for, a command without `effect` included, is a
 assistant runs a read at once and shows a write to the user first.
 `src/modules/test/command-effects.test.ts` requires an `effect` on every command on PATH.
 
+**Groups.** A command with `group: true` and a first argument of type `subcommand` runs
+`<name>-<sub>` through [`dispatchSubcommand`](../src/managers/exec/dispatch.ts), which a
+module's `#!ts` bin takes from `@ein/client`. Its `--help` lists the subcommands on `PATH` the
+reader may run, each with its spec's description, and `<name> <sub> --help` is the subcommand's own. A bash bin that says `arg --group` is judged and
+completed as a group, but its `--help` is what its `arg` lines say.
+
+**Options.** A command reads its options with [`parseArgs`](../src/lib/args/mod.ts), which refuses
+one it does not declare: `ExecManager` reports it as `<command>: unknown flag --x`, exit code 1. So a
+command declares every option it reads, and one that takes none still parses its arguments, before it
+does anything. A command that reads its own arguments, such as `sed`, refuses them itself, and one
+that is handed words of someone else's line takes them after `--` (`completion-arg`).
+`src/managers/exec/commands/test/unknown-options.test.ts` runs every command with an option none has.
+
 A spec marked **`admin: true`** is an administrator's command: managing services, pipelines, pools,
 modules, accounts and mounts, reading the audit trail, and every daemon (the same test requires it
 of a spec marked `daemon`). `ExecManager` refuses it to anyone else, exit code 126, before it
@@ -1063,7 +1097,7 @@ stdin to stdout. `tail -c` and `head -c` write bytes, not decoded text, so
 | system     | `top`, `ps`, `who`, `host-metrics`, `df`, `system-info`, `dmesg`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | completion | `completion-path`, `completion-arg`, `completion-commands`, `completion-subcommand`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-**Group commands.** `pipeline`, `pool`, `service`, `mod`, `user`, `group` and `completion` are thin routers marked `group: true`, sharing [dispatchSubcommand](../src/managers/exec/commands/dispatch.ts): `pipeline status x` becomes `pipeline-status "x"`, with each argument escaped before re-quoting so a JSON payload or a literal `$` survives the second parse. Prefixing reaches _every_ command sharing the prefix, so a spec marked `daemon: true` (`pipeline-engine`, `pipeline-worker`, `metrics-sampler`, `relations-guard`, `http-server`, `ssh-server`) is refused there and named as `service start <name>` instead — `pipeline engine` otherwise started a second engine in the caller's session against the same queue and the same `/var/pipelines` tree, doubling every dispatch with nothing but doubled log lines to show for it. Service start scripts invoke their daemon by its own name for the same reason. As an independent guard, `PipelineEngine.start()` refuses when another engine in this process already holds the same queue.
+**Group commands.** `pipeline`, `pool`, `service`, `mod`, `user`, `group` and `completion` are thin routers marked `group: true`, sharing [dispatchSubcommand](../src/managers/exec/dispatch.ts): `pipeline status x` becomes `pipeline-status "x"`, with each argument escaped before re-quoting so a JSON payload or a literal `$` survives the second parse. Prefixing reaches _every_ command sharing the prefix, so a spec marked `daemon: true` (`pipeline-engine`, `pipeline-worker`, `metrics-sampler`, `relations-guard`, `http-server`, `ssh-server`) is refused there and named as `service start <name>` instead — `pipeline engine` otherwise started a second engine in the caller's session against the same queue and the same `/var/pipelines` tree, doubling every dispatch with nothing but doubled log lines to show for it. Service start scripts invoke their daemon by its own name for the same reason. As an independent guard, `PipelineEngine.start()` refuses when another engine in this process already holds the same queue.
 
 ### Signals & job control
 

@@ -8,16 +8,14 @@
  * five minutes after the last time.
  */
 import type { StreamedFile } from '../../../../lib/api/devices.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { readSettings } from '../../../../lib/config/read-settings.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const streamFile = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['renew', 'stop'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['renew', 'stop'] });
   const path = flags._.length === 1 ? String(flags._[0]) : undefined;
   const id = flags.renew ?? flags.stop;
   const asked = [path, flags.renew, flags.stop].filter((each) => each !== undefined).length;

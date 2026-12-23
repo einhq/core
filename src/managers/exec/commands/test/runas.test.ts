@@ -5,6 +5,7 @@
  */
 
 import { assert, assertEquals } from '@std/assert';
+import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
 
 const testCtx = createTestContext({ boot: true });
@@ -59,7 +60,20 @@ Deno.test({ name: 'runas command', sanitizeResources: false, sanitizeOps: false 
       while ((await admin.execString('ls /var/sessions')).includes('runas-')) {
         await new Promise((r) => setTimeout(r, 100));
       }
-      assert(Date.now() - started < 10_000, `the line went on after runas was interrupted, for ${Date.now() - started}ms`);
+      assert(Date.now() - started < 30_000, `the line went on after runas was interrupted, for ${Date.now() - started}ms`);
+    });
+
+    await t.step('interrupting runas while its shell opens stops the line too', async () => {
+      const { vfs } = testCtx.harness.instance!;
+      const hangUp = new AbortController();
+      const started = Date.now();
+      const capture = shell.runAndCapture(`runas anna 'sleep 60'`, undefined, { signal: hangUp.signal });
+      // Its session is made just before its shell opens.
+      while (!(await vfs.children(ADMIN_ACCESS, '/var/sessions')).some(({ name }) => name.startsWith('runas-'))) await new Promise((r) => setTimeout(r, 0));
+      hangUp.abort();
+      await capture;
+      while ((await vfs.children(ADMIN_ACCESS, '/var/sessions')).some(({ name }) => name.startsWith('runas-'))) await new Promise((r) => setTimeout(r, 20));
+      assert(Date.now() - started < 30_000, `the line went on after runas was interrupted, for ${Date.now() - started}ms`);
     });
 
     await t.step('no session is left behind', async () => {

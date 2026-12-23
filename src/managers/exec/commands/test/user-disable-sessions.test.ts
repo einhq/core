@@ -9,11 +9,12 @@ import { ADMIN_ACCESS, GUEST_UID } from '../../../../lib/access/mod.ts';
 import { SESSION_ENDED_CLOSE_CODE } from '../../../../servers/http/ws/api-shell-handler.ts';
 import { type ShellClient, SystemTestHarness, testCommands } from '../../../../testing/mod.ts';
 import type { SessionAttrs } from '../../../../vfs/types/session.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: true, boot: true });
 
 /** `promise`, or `undefined` once `ms` pass without it settling. */
-function within<T>(promise: Promise<T>, ms = 5000): Promise<T | undefined> {
+function within<T>(promise: Promise<T>, ms = PATIENCE_MS): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<undefined>((resolve) => timer = setTimeout(() => resolve(undefined), ms));
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));

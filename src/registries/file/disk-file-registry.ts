@@ -1,54 +1,55 @@
 /** File content on the local filesystem, bucketed under one root directory. */
 
 import { createSha256 } from '../../lib/hash/mod.ts';
-import { dirname, join, normalize } from '@std/path';
+import { basename, dirname, join, normalize, resolve } from '@std/path';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
-import { type Content, contentChunks } from '../content.ts';
+import type { Content } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { DiskFileHandle } from './disk-file-handle.ts';
+import { copied, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
 import { FileRegistryIf, FileStat, FileStatX } from './types.ts';
 
 type DiskFileRegistryConfig = {
   rootPath: string;
+  /**
+   * For a mounted folder of the host: the root of the store EiN runs on, null without one. New content
+   * for the folder's files is kept there on the way, out of reach of whoever may write in the mount. A
+   * store of EiN's own leaves this out: it keeps the content under its own root, and `init` finishes and
+   * clears what a stop left there, for the mounts too.
+   */
+  storePath?: string | null;
 };
 
-/** The folder under the root where the new content of a bucketed file collects before it takes the file's place. */
+/** The folder under a store's root where the new content of files collects before it takes their place. */
 const REPLACING_DIR = '.ein-replacing';
-const TEMPORARY_NAME = /^\.[0-9a-f-]{36}\.tmp$/;
-
-/** Writes all of `content` at the position of `file`. */
-async function writeContent(file: Deno.FsFile, content: Content): Promise<void> {
-  for await (const chunk of contentChunks(content)) {
-    for (let at = 0; at < chunk.length;) at += await file.write(chunk.subarray(at));
-  }
-}
 
 export class DiskFileRegistry implements FileRegistryIf {
   private initialized = false;
-  constructor(private config: DiskFileRegistryConfig) {}
+  private replacing: ReplacingFolder;
+  private finishedIds: string[] = [];
 
-  /** Makes the root directory when it is missing, and removes what a stop left of content being replaced. */
+  constructor(private config: DiskFileRegistryConfig) {
+    const store = config.storePath === undefined ? config.rootPath : config.storePath;
+    this.replacing = new ReplacingFolder(store === null ? undefined : join(store, REPLACING_DIR));
+  }
+
+  /** Makes the root directory when it is missing, and finishes or removes what a stop left of files being replaced. */
   async init(): Promise<void> {
     if (this.initialized) {
       return;
     }
 
     await Deno.mkdir(this.config.rootPath, { recursive: true });
-    await this.sweepReplacing();
+    if (this.config.storePath === undefined) {
+      const paths = await this.replacing.recover();
+      this.finishedIds = paths.filter((path) => path === resolve(this.getAbspath(basename(path)))).map((path) => basename(path));
+    }
 
     this.initialized = true;
   }
 
-  /** Best effort: the root may be one EiN only reads. */
-  private async sweepReplacing(): Promise<void> {
-    const folder = join(this.config.rootPath, REPLACING_DIR);
-    try {
-      for await (const { name } of Deno.readDir(folder)) {
-        if (TEMPORARY_NAME.test(name)) await Deno.remove(join(folder, name));
-      }
-    } catch {
-      // None there, or not EiN's to remove.
-    }
+  finished(): string[] {
+    return this.finishedIds;
   }
 
   /** Releases any held resources. */
@@ -107,14 +108,16 @@ export class DiskFileRegistry implements FileRegistryIf {
     }
   }
 
-  /** Opens a file by id and returns a DiskFileHandle for reading/writing. */
+  /** Opens a file by id and returns a DiskFileHandle for reading/writing, once no content is being copied into it. */
   async open(id: string, opts: ResourceOptions, mode?: ResourceMode): Promise<DiskFileHandle> {
     await ensureResource(this, id, opts, mode);
 
     const abspath = this.getAbspath(id);
+    await copied(abspath);
 
     const rh = new DiskFileHandle(id, opts, mode || 'r', this, abspath);
     await rh.init();
+    if (mode?.startsWith('w')) await superseded(abspath);
 
     return rh;
   }
@@ -122,9 +125,11 @@ export class DiskFileRegistry implements FileRegistryIf {
   /**
    * Writes `content` to a temporary file and renames it over the file, keeping the file's mode and
    * owner. The temporary file of a bucketed file is in `REPLACING_DIR`, any other's beside the file.
-   * The target of a symlink is what is replaced. A file with other hard links is written in place, as
-   * the content comes, since a rename would leave them the old content; so is one in a folder EiN may
-   * not write in, or whose owner EiN may not give a file to. One removed meanwhile stays removed.
+   * The target of a symlink is what is replaced. A file with other hard links has the content copied
+   * into it, since a rename would leave them the old content; so has one in a folder EiN may not
+   * write in, or whose owner EiN may not give a file to. The copy is made from content held whole, once the
+   * file has room for it, and one that a stop or an error cuts short is finished by `init`; without a store to
+   * hold it in, it is written as it comes. A file removed meanwhile stays removed.
    */
   async replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
     await this.touch(id, opts);
@@ -135,59 +140,56 @@ export class DiskFileRegistry implements FileRegistryIf {
     const info = await Deno.stat(path);
     if ((info.nlink ?? 1) === 1) {
       const bucketed = !id.startsWith('/') && !(await Deno.lstat(abspath)).isSymlink;
-      const temporary = await this.makeTemporary(bucketed ? join(this.config.rootPath, REPLACING_DIR) : dirname(path), info);
-      if (temporary) return await this.swap(path, temporary, content);
+      const folder = bucketed && this.replacing.path !== undefined ? this.replacing.path : dirname(path);
+      if (await this.replacing.withTemporary(folder, (temporary) => this.swap(abspath, path, temporary, info, content))) return await superseded(abspath);
     }
-    await this.writeInPlace(path, content);
+    await this.copyInto(abspath, content);
   }
 
-  /** An empty file in `folder` with the mode and owner `info` tells; undefined when that is not permitted. */
-  private async makeTemporary(folder: string, info: Deno.FileInfo): Promise<{ path: string; file: Deno.FsFile } | undefined> {
-    const path = join(folder, `.${crypto.randomUUID()}.tmp`);
+  /** An empty file at `path` with the mode and owner `info` tells; undefined when that is not permitted. */
+  private async makeTemporary(path: string, info: Deno.FileInfo): Promise<Deno.FsFile | undefined> {
     let file: Deno.FsFile | undefined;
     try {
-      await Deno.mkdir(folder, { recursive: true });
+      await Deno.mkdir(dirname(path), { recursive: true });
       file = await Deno.open(path, { write: true, createNew: true, mode: 0o600 });
       const made = await file.stat();
       if (info.uid !== null && info.gid !== null && (made.uid !== info.uid || made.gid !== info.gid)) await Deno.chown(path, info.uid, info.gid);
       if (info.mode !== null) await Deno.chmod(path, info.mode & 0o7777);
-      return { path, file };
+      return file;
     } catch (error) {
-      if (file) {
-        file.close();
-        await Deno.remove(path).catch(() => {});
-      }
+      file?.close();
       if (error instanceof Deno.errors.PermissionDenied) return undefined;
       throw error;
     }
   }
 
-  /** Fills `temporary` with `content` and renames it over the file at `path`, or copies it there when a rename is not permitted. */
-  private async swap(path: string, temporary: { path: string; file: Deno.FsFile }, content: Content): Promise<void> {
+  /**
+   * Fills a file at `temporary` with `content` and renames it over the one at `path`, which is `abspath`
+   * with its symlinks followed, or copies it there when a rename is not permitted.
+   * @returns false, with `content` not read, when the temporary file may not be made as it has to be
+   */
+  private async swap(abspath: string, path: string, temporary: string, info: Deno.FileInfo, content: Content): Promise<boolean> {
+    const file = await this.makeTemporary(temporary, info);
+    if (!file) return false;
     try {
-      try {
-        await writeContent(temporary.file, content);
-        await temporary.file.syncData();
-      } finally {
-        temporary.file.close();
-      }
-      await Deno.lstat(path);
-      try {
-        await Deno.rename(temporary.path, path);
-      } catch (error) {
-        if (!(error instanceof Deno.errors.PermissionDenied)) throw error;
-        await Deno.chmod(temporary.path, 0o600);
-        await this.writeInPlace(path, (await Deno.open(temporary.path, { read: true })).readable);
-        await Deno.remove(temporary.path);
-      }
-    } catch (error) {
-      await Deno.remove(temporary.path).catch(() => {});
-      throw error;
+      await writeContent(file, content);
+    } finally {
+      file.close();
     }
+    await Deno.lstat(path);
+    try {
+      await Deno.rename(temporary, path);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.PermissionDenied)) throw error;
+      await Deno.chmod(temporary, 0o600);
+      await this.copyInto(abspath, (await Deno.open(temporary, { read: true })).readable);
+    }
+    return true;
   }
 
-  private async writeInPlace(path: string, content: Content): Promise<void> {
-    const file = await Deno.open(path, { write: true, truncate: true });
+  private async copyInto(abspath: string, content: Content): Promise<void> {
+    if (await this.replacing.copyInto(abspath, content)) return;
+    const file = await Deno.open(abspath, { write: true, truncate: true });
     try {
       await writeContent(file, content);
     } finally {
@@ -212,9 +214,10 @@ export class DiskFileRegistry implements FileRegistryIf {
     return true;
   }
 
-  /** Returns basic file stats (size, timestamps, permissions). */
+  /** Returns basic file stats (size, timestamps, permissions), once no content is being copied into the file. */
   async stat(id: string): Promise<FileStat> {
     const abspath = this.getAbspath(id);
+    await copied(abspath);
     const stat = await Deno.stat(abspath);
 
     return {
@@ -284,6 +287,7 @@ export class DiskFileRegistry implements FileRegistryIf {
 
       return false;
     }
+    await superseded(abspath);
 
     // Clean up empty bucket directory
     if (!id.startsWith('/')) {

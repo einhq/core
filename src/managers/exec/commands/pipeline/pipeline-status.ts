@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { colorer, Table } from '../../../shell/terminal/mod.ts';
 import { instancesRoot, resolveInstance } from './lib.ts';
@@ -10,7 +11,7 @@ import type { CmdReturn } from '../../types.ts';
 import type { PipelineInstanceStatus, PipelineStepStatus } from '../../../../lib/api/pipeline.ts';
 
 export const pipelineStatus = async (cmd: Command): CmdReturn => {
-  const instanceId = cmd.args[0];
+  const [instanceId] = parseArgs(cmd.args)._;
 
   if (!instanceId) {
     await cmd.writeError('pipeline-status: missing instance id\n');

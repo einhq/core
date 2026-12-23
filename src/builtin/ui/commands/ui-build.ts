@@ -1,5 +1,5 @@
 import type { CmdReturn, Command } from '@ein/client';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { parseArgs } from '@ein/client';
 import { MOD_PATH, WWW_PATH } from '@ein/paths';
 import { encodeHex } from '@std/encoding/hex';
 import { toText } from '@std/streams/to-text';
@@ -52,9 +52,7 @@ const storeLicences = async (cmd: Command, modules: ModulePackages[]): Promise<{
 };
 
 export const uiBuild = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['all', 'help'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['all', 'help'] });
   if (flags.help || (!flags.all && flags._.length === 0)) {
     await cmd.writeLn(
       "usage: ui-build <module>... | --all\nBundle modules' routes (mod.json ui.routes) into /var/cache/ui, unless unchanged since the last build,\n" +

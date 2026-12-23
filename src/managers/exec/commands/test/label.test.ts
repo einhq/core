@@ -6,10 +6,11 @@ import { TAGS_ROOT } from '../../../../lib/paths.ts';
 import { assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { createTestContext, testCommands } from '../../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const testCtx = createTestContext({ boot: true });
 
-const waitFor = async (check: () => Promise<boolean>, timeoutMs = 3000): Promise<boolean> => {
+const waitFor = async (check: () => Promise<boolean>, timeoutMs = PATIENCE_MS): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await check()) return true;

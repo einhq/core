@@ -2,24 +2,37 @@
  * File content on an SFTP server, for an `sftp` mount. Resources are named by
  * their path within the mount (the store is path-addressed).
  *
+ * New content for a file is written to a temporary file beside it and renamed over it, where the
+ * server offers OpenSSH's `posix-rename`. The protocol tells nothing of a file's other hard links on
+ * the server: they keep the old content.
+ *
  * A handle reads ahead and keeps several writes in flight, so streaming a file
  * is not one network round trip per chunk. `stat` gives no local `path`, so an
  * external tool is handed a staged copy.
  */
 
+import * as posix from '@std/path/posix';
+import { OPEN_MODE, type SFTP, STATUS_CODE } from 'ssh2';
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
-import { type SftpConnection, sftpReadable, sftpTimeMs } from '../../lib/ssh/mod.ts';
+import { canPosixRename, type SftpConnection, sftpKind, sftpReadable, sftpTimeMs, sftpWritable } from '../../lib/ssh/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 import { AbstractResourceHandle, ensureResource, RegistryIf, ResourceHandleIf, ResourceMode, ResourceOptions, ResourceSeekMode } from '../types.ts';
+import { isTemporaryName, temporaryName } from './replacing-folder.ts';
 import { FileRegistryIf, FileStat, FileStatX } from './types.ts';
 
-const NO_SUCH_FILE = 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const WRITES_IN_FLIGHT = 16;
 const READ_AHEAD_CHUNK = 64 * 1024;
 
 function isNotFound(error: unknown): boolean {
-  return (error as { code?: number })?.code === NO_SUCH_FILE;
+  return statusOf(error) === STATUS_CODE.NO_SUCH_FILE;
+}
+
+/** The status the server answered a request with; undefined for an error that is not its answer, such as a lost connection. */
+function statusOf(error: unknown): number | undefined {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === 'number' ? code : undefined;
 }
 
 class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, FileStatX> implements ResourceHandleIf<ResourceOptions, FileStat, FileStatX> {
@@ -161,6 +174,9 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
 }
 
 export class SftpFileRegistry implements FileRegistryIf {
+  /** Remote folders looked through for what a stop left. */
+  private cleared = new Set<string>();
+
   constructor(private conn: SftpConnection) {}
 
   async init(): Promise<void> {}
@@ -183,14 +199,98 @@ export class SftpFileRegistry implements FileRegistryIf {
     return handle;
   }
 
-  /** Empties the file and writes it: a server need not offer a rename that replaces a file. */
+  /**
+   * Writes `content` to a temporary file beside the file, with its mode and owner, and renames it over
+   * the file. A symlink, a file in a folder the user may not write in or whose owner the user may not
+   * give a file to, and any on a server without `posix-rename`, is emptied and written as the content
+   * comes. A file removed meanwhile stays removed.
+   */
   async replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
+    await this.touch(id, opts);
+    const sftp = await this.conn.get();
+    const temporary = canPosixRename(sftp) ? await this.makeTemporary(sftp, id) : undefined;
+    if (!temporary) return await this.writeInPlace(id, content, opts);
+
+    const { path, handle } = temporary;
+    try {
+      const writer = sftpWritable(sftp, handle).getWriter();
+      try {
+        for await (const chunk of contentChunks(content)) await writer.write(chunk);
+        await writer.close();
+      } catch (error) {
+        await writer.abort().catch(() => {});
+        throw error;
+      } finally {
+        await sftp.close(handle).catch(() => {});
+      }
+      await sftp.lstat(this.conn.remote(id));
+      await sftp.posixRename(path, this.conn.remote(id));
+    } catch (error) {
+      await this.remove(path);
+      throw error;
+    } finally {
+      this.conn.invalidate(id);
+    }
+  }
+
+  private async writeInPlace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
     const handle = await this.open(id, opts, 'w');
     try {
       for await (const chunk of contentChunks(content)) await handle.write(chunk);
     } finally {
       await handle.close();
     }
+  }
+
+  /**
+   * An empty file beside the one `id` names, with its mode and owner, and its handle; undefined when it
+   * cannot take that one's place.
+   * @throws when the user may not write the file, which a rename does not ask for
+   */
+  private async makeTemporary(sftp: SFTP, id: string): Promise<{ path: string; handle: Uint8Array } | undefined> {
+    const remote = this.conn.remote(id);
+    const attrs = await sftp.lstat(remote);
+    if (sftpKind(attrs) !== 'file') return undefined;
+    await sftp.close(await sftp.open(remote, OPEN_MODE.WRITE));
+
+    const path = posix.join(posix.dirname(remote), temporaryName());
+    let handle: Uint8Array;
+    try {
+      handle = await sftp.open(path, 'wx', { mode: 0o600 });
+    } catch (error) {
+      if (statusOf(error) === STATUS_CODE.PERMISSION_DENIED) return undefined;
+      throw error;
+    }
+    try {
+      const made = await sftp.fstat(handle);
+      if (made.uid !== attrs.uid || made.gid !== attrs.gid) await sftp.fsetstat(handle, { uid: attrs.uid, gid: attrs.gid });
+      if (attrs.mode !== undefined) await sftp.fsetstat(handle, { mode: attrs.mode & 0o7777 });
+      await this.clearLeftovers(sftp, posix.dirname(path), sftpTimeMs(made.mtime));
+      return { path, handle };
+    } catch (error) {
+      await sftp.close(handle).catch(() => {});
+      await this.remove(path);
+      if (statusOf(error) !== undefined) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Removes the temporary files a stop left in a remote folder, the first time a file in it is
+   * replaced: those a day old by `now`, the server's own clock, as another EiN may be writing one.
+   */
+  private async clearLeftovers(sftp: SFTP, folder: string, now: number | undefined): Promise<void> {
+    if (now === undefined || this.cleared.has(folder)) return;
+    this.cleared.add(folder);
+    const entries = await sftp.readdir(folder).catch(() => []);
+    for (const { filename, attrs } of entries) {
+      if (isTemporaryName(filename) && now - (sftpTimeMs(attrs.mtime) ?? now) > DAY_MS) await this.remove(posix.join(folder, filename));
+    }
+  }
+
+  /** Removes a remote file, by a new connection when the last is lost; a failure leaves it. */
+  private async remove(remote: string): Promise<void> {
+    await this.conn.get().then((sftp) => sftp.unlink(remote)).catch(() => {});
   }
 
   async exists(id: string): Promise<boolean> {

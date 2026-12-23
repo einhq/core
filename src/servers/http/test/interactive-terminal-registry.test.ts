@@ -14,6 +14,7 @@ import {
   terminalReconnectGraceMs,
   type TerminalRestoreMessage,
 } from '../ws/interactive-terminal-registry.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 class ProbePeer implements InteractiveTerminalPeer {
   readyState: number = WebSocket.OPEN;
@@ -42,7 +43,7 @@ class ProbePeer implements InteractiveTerminalPeer {
   }
 }
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, message: string, timeoutMs = 3000): Promise<void> {
+async function waitFor(predicate: () => boolean | Promise<boolean>, message: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!await predicate()) {
     if (Date.now() >= deadline) throw new Error(message);

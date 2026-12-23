@@ -1,10 +1,11 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { operands } from '../../input.ts';
 import { signalExitCode } from '../../signal.ts';
 import { CmdReturn } from '../../types.ts';
 
 export const rev = async (cmd: Command): CmdReturn => {
-  const inputs = operands(cmd, cmd.args);
+  const inputs = operands(cmd, parseArgs(cmd.args)._);
   for await (const input of inputs) {
     for await (const line of input.lines()) await cmd.write(`${[...line].reverse().join('')}\n`);
   }

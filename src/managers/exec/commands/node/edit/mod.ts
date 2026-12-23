@@ -4,6 +4,7 @@
  * editor itself is `editor.ts`.
  */
 
+import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { basename, dirname, resolve } from '@std/path';
 import { toArrayBuffer } from '@std/streams/to-array-buffer';
 import { getMimeFromExt, getMimeFromShebang, getMimeFromTextHeuristic, isTextMimetype, isUntypedMimetype } from '../../../../../lib/media/mime.ts';
@@ -83,7 +84,7 @@ async function save(cmd: Command, path: string, file: Loaded, text: string): Pro
 }
 
 export const edit = async (cmd: Command): CmdReturn => {
-  const pathArg = cmd.args[0];
+  const [pathArg] = parseArgs(cmd.args)._;
   if (!pathArg) {
     await cmd.writeError('edit: missing file operand\n');
     return 1;

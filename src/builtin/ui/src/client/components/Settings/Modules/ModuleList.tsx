@@ -55,7 +55,7 @@ type ModuleListProps = {
   activeOnly: boolean;
   onActiveOnly: (next: boolean) => void;
   /** The row above the modules that opens the overview, with how many updates it lists; absent where there is none. */
-  overview?: { selected: boolean; updates: number; checking: boolean; onSelect: () => void };
+  overview?: { selected: boolean; updates: number; byHand: boolean; checking: boolean; onSelect: () => void };
 };
 
 /**
@@ -78,7 +78,13 @@ export function ModuleList({ modules, selected, onSelect, hasUpdate, filter, onF
         </ThemeIcon>
       }
       title='Overview'
-      subtitle={overview.checking ? 'Checking for updates…' : overview.updates > 0 ? 'What can be updated' : 'Everything is up to date'}
+      subtitle={overview.checking
+        ? 'Checking for updates…'
+        : overview.updates > 0
+        ? 'What can be updated'
+        : overview.byHand
+        ? 'Run setup.sh once on the machine'
+        : 'Everything is up to date'}
       aside={overview.updates > 0 ? <Badge size='sm' circle style={{ flex: 'none' }} aria-label={`${overview.updates} updates`}>{overview.updates}</Badge> : undefined}
     />
   );

@@ -2,7 +2,7 @@
  * onthisday — what the archive has from one calendar day in earlier years, from every
  * `onthisday-*` command on PATH, newest year first and cut to `--limit` as one list.
  */
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { OnThisDayEntry } from '../../../../lib/api/feeds.ts';
 import { count, entryBase, gather, gatheredFailure } from '../../../../lib/feeds/mod.ts';
 import type { Command } from '../../command.ts';
@@ -14,9 +14,7 @@ const readOnThisDay = (raw: Record<string, unknown>, source: string): OnThisDayE
   typeof raw.year === 'number' && Number.isInteger(raw.year) ? { ...entryBase(raw, source), year: raw.year } : undefined;
 
 export const onthisday = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['limit'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['limit'] });
 
   const monthDay = (flags._[0] as string | undefined) ?? new Date().toISOString().slice(5, 10);
   // 2000 was a leap year, so 02-29 is a day to ask about and 02-30 is not.

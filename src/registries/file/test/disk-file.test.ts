@@ -175,3 +175,271 @@ Deno.test('DiskFileRegistry: the content replacing a bucketed file collects in a
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test('DiskFileRegistry: a file with other hard links takes new content whole, for whoever opens it by any of its names', async () => {
+  const [root, folder] = [await Deno.makeTempDir({ prefix: 'mrx-disk-linked-' }), await Deno.makeTempDir({ prefix: 'mrx-disk-album-' })];
+  const registry = new DiskFileRegistry({ rootPath: root });
+  const mounted = new DiskFileRegistry({ rootPath: folder, storePath: root });
+  await registry.init();
+  await mounted.init();
+  const versions = ['a', 'b'].map((letter) => letter.repeat(8_000_000));
+  const enc = new TextEncoder();
+
+  try {
+    await registry.replace('photo01', enc.encode(versions[0]), {});
+    await Deno.link(`${root}/01/photo01`, `${folder}/sea.jpg`);
+
+    const breaking = async function* () {
+      yield enc.encode('a new vers');
+      await Promise.resolve();
+      throw new Error('gone');
+    };
+    for (const [through, id] of [[registry, 'photo01'], [mounted, '/sea.jpg']] as const) {
+      await assertRejects(() => through.replace(id, ReadableStream.from(breaking()), {}), Error, 'gone');
+      assertEquals(await Deno.readTextFile(`${root}/01/photo01`) === versions[0], true);
+    }
+
+    // Opened once the copy into it has begun, which the note of it says
+    const copying = async () => {
+      for (;;) {
+        for await (const { name } of Deno.readDir(`${root}/.ein-replacing`)) if (name.endsWith('.to')) return;
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    for (const [n, [through, id]] of ([[registry, 'photo01'], [mounted, '/sea.jpg']] as const).entries()) {
+      const version = versions[(n + 1) % 2];
+      const replaced = registry.replace('photo01', enc.encode(version), {});
+      await copying();
+      const { size } = await through.stat(id);
+      const handle = await through.open(id, {}, 'r');
+      const text = await new Response(handle.readable).text();
+      await handle.close();
+      assertEquals([size, text === version], [version.length, true]);
+      await replaced;
+    }
+
+    // Two at the same moment, by two of its names, leave the one or the other
+    await Promise.all([registry.replace('photo01', enc.encode(versions[0]), {}), mounted.replace('/sea.jpg', enc.encode(versions[1]), {})]);
+    assertEquals(versions.includes(await Deno.readTextFile(`${folder}/sea.jpg`)), true);
+    assertEquals((await Deno.stat(`${root}/01/photo01`)).nlink, 2);
+
+    assertEquals(await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`)), []);
+    assertEquals((await Array.fromAsync(Deno.readDir(folder))).map((entry) => entry.name), ['sea.jpg']);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+/** Runs `work` on a disk that takes `room` bytes more in the file at `path`, and is full after them. */
+async function withRoom(path: string, room: number, work: () => Promise<void>): Promise<void> {
+  const { ino } = await Deno.stat(path);
+  const { write } = Deno.FsFile.prototype;
+  Deno.FsFile.prototype.write = async function (bytes: Uint8Array) {
+    if ((await this.stat()).ino === ino && (room -= bytes.length) < 0) throw new Error('no space left on device');
+    return await write.call(this, bytes);
+  };
+  try {
+    await work();
+  } finally {
+    Deno.FsFile.prototype.write = write;
+  }
+}
+
+Deno.test('DiskFileRegistry: a file with other hard links keeps its content when the disk has no room for the new', async () => {
+  const root = await Deno.makeTempDir({ prefix: 'mrx-disk-full-' });
+  const registry = new DiskFileRegistry({ rootPath: root });
+  await registry.init();
+  const path = `${root}/01/photo01`;
+  try {
+    await registry.replace('photo01', new TextEncoder().encode('the old content'), {});
+    await Deno.link(path, `${root}/sea.jpg`);
+    await Deno.utime(path, 1000, 1000);
+
+    await withRoom(path, 600_000, async () => {
+      await assertRejects(() => registry.replace('photo01', new Uint8Array(1_000_000).fill(1), {}), Error, 'no space left');
+    });
+    assertEquals([await Deno.readTextFile(path), (await Deno.stat(path)).mtime], ['the old content', new Date(1_000_000)]);
+    assertEquals(await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`)), []);
+
+    // Content that is no longer than the old needs no room of its own
+    await withRoom(path, 10, () => registry.replace('photo01', new TextEncoder().encode('the new'), {}));
+    assertEquals([await Deno.readTextFile(`${root}/sea.jpg`), await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`))], ['the new', []]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test('DiskFileRegistry: a copy that fails once the file is emptied is finished by the next init, unless the file has other content by then', async () => {
+  const [root, folder] = [await Deno.makeTempDir({ prefix: 'mrx-disk-failing-' }), await Deno.makeTempDir({ prefix: 'mrx-disk-album-' })];
+  const registry = new DiskFileRegistry({ rootPath: root });
+  const mounted = new DiskFileRegistry({ rootPath: folder, storePath: root });
+  await registry.init();
+  await mounted.init();
+  const path = `${root}/01/photo01`;
+  const [old, whole] = [new Uint8Array(100_000).fill(1), new Uint8Array(1_000_000).fill(2)];
+  const kept = async () => (await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`))).map((entry) => entry.name.replace(/^\.[0-9a-f-]{36}/, '')).sort();
+  /** Leaves a part of `whole` in the file: there is room for it, which something else has taken when it is written. */
+  const fail = async () => {
+    await registry.replace('photo01', old, {});
+    await withRoom(path, 1_500_000, async () => {
+      await assertRejects(() => registry.replace('photo01', whole, {}), Error, 'no space left');
+    });
+    assertEquals([(await Deno.stat(path)).size < whole.length, await kept()], [true, ['.tmp', '.to']]);
+  };
+
+  try {
+    await registry.replace('photo01', old, {});
+    await Deno.link(path, `${folder}/sea.jpg`);
+
+    await fail();
+    // One that has no room for the rest either leaves it for the init after it
+    await withRoom(path, 300_000, () => new DiskFileRegistry({ rootPath: root }).init());
+    assertEquals([(await Deno.stat(path)).size < whole.length, await kept()], [true, ['.tmp', '.to']]);
+    const next = new DiskFileRegistry({ rootPath: root });
+    await next.init();
+    assertEquals([next.finished(), await Deno.readFile(`${folder}/sea.jpg`), await kept()], [['photo01'], whole, []]);
+
+    // Each of these leaves a beginning of `whole`, which is what the file is to hold
+    const beginning = whole.slice(0, 1000);
+    const written: [string, () => Promise<unknown>, Uint8Array][] = [
+      ['replaced', () => registry.replace('photo01', beginning, {}), beginning],
+      ['replaced by its other name', () => mounted.replace('/sea.jpg', beginning, {}), beginning],
+      ['emptied', async () => await (await mounted.open('/sea.jpg', {}, 'w')).close(), new Uint8Array()],
+    ];
+    for (const [how, write, expected] of written) {
+      await fail();
+      await write();
+      assertEquals([how, await kept()], [how, []]);
+      await new DiskFileRegistry({ rootPath: root }).init();
+      assertEquals([how, await Deno.readFile(path)], [how, expected]);
+    }
+
+    await fail();
+    await Deno.remove(`${folder}/sea.jpg`);
+    await registry.replace('photo01', beginning, {});
+    assertEquals([await Deno.readFile(path), await kept()], [beginning, []]);
+
+    await Deno.link(path, `${folder}/sea.jpg`);
+    await fail();
+    await registry.delete('photo01');
+    assertEquals(await kept(), []);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+Deno.test('DiskFileRegistry: init finishes a copy a stop cut short, and leaves a file that is whole', async () => {
+  const [root, folder] = [await Deno.makeTempDir({ prefix: 'mrx-disk-stopped-' }), await Deno.makeTempDir({ prefix: 'mrx-disk-album-' })];
+  const kept = `${root}/.ein-replacing`;
+  await Deno.mkdir(kept);
+  await Deno.mkdir(`${root}/01`);
+  const whole = 'the new content, all of it';
+
+  /** The state a stop leaves: the new content and the note of the file, relative to the folder it is in. */
+  const stopped = async (note: string, content = whole) => {
+    const uuid = crypto.randomUUID();
+    await Deno.writeTextFile(`${kept}/.${uuid}.tmp`, content);
+    await Deno.writeTextFile(`${kept}/.${uuid}.to`, note);
+    return uuid;
+  };
+  /** The state a stop leaves while there is being made room in a file of `size` bytes. */
+  const makingRoom = async (path: string, size: number, content = whole) => {
+    const uuid = await stopped(JSON.stringify(path), content);
+    await Deno.writeTextFile(`${kept}/.${uuid}.size`, JSON.stringify({ path, size }));
+  };
+
+  try {
+    const files = {
+      '01/begun01': ['the new con', whole],
+      '01/emptied01': ['', whole],
+      '01/done01': [whole, whole],
+      '01/before01': ['the old content', 'the old content'],
+      '01/later01': ['the new content, all of it, and what was written since', 'the new content, all of it, and what was written since'],
+    };
+    for (const [path, [found]] of Object.entries(files)) {
+      await Deno.writeTextFile(`${root}/${path}`, found);
+      await stopped(JSON.stringify(`../${path}`));
+    }
+    await Deno.writeTextFile(`${folder}/sea.jpg`, 'the new');
+    await stopped(JSON.stringify(`${folder}/sea.jpg`));
+    await stopped(JSON.stringify('../01/removed01'));
+
+    await Deno.writeTextFile(`${root}/01/roomed01`, 'the old\0\0\0\0');
+    await makingRoom('../01/roomed01', 7);
+    await Deno.writeTextFile(`${root}/01/noroom01`, 'the old');
+    await makingRoom('../01/noroom01', 7);
+    // Emptied, and copied into, before its note of the size was gone
+    await Deno.writeTextFile(`${root}/01/copied01`, 'the new con');
+    await makingRoom('../01/copied01', 7);
+    // Room made for other content in a file that holds a part
+    await Deno.writeTextFile(`${root}/01/again01`, 'the new con\0\0\0\0');
+    await stopped(JSON.stringify('../01/again01'));
+    await makingRoom('../01/again01', 11, 'something else that is new');
+
+    // A note cut short was made before anything was copied
+    await Deno.writeTextFile(`${root}/01/unnoted01`, '');
+    await stopped('"../01/unno');
+
+    // Temporary files beside the files of a mount are removed, and nothing else a note names
+    const beside = `${folder}/.${crypto.randomUUID()}.tmp`;
+    await Deno.writeTextFile(beside, 'cut sho');
+    await Deno.writeTextFile(`${folder}/mine.tmp`, 'mine');
+    for (const path of [beside, `${folder}/mine.tmp`]) await Deno.writeTextFile(`${kept}/.${crypto.randomUUID()}.at`, JSON.stringify(path));
+
+    const registry = new DiskFileRegistry({ rootPath: root });
+    await registry.init();
+
+    for (const [path, [, expected]] of Object.entries(files)) assertEquals([path, await Deno.readTextFile(`${root}/${path}`)], [path, expected]);
+    assertEquals([await Deno.readTextFile(`${folder}/sea.jpg`), await Deno.readTextFile(`${root}/01/unnoted01`)], [whole, '']);
+    const roomed = ['roomed01', 'noroom01', 'copied01', 'again01'].map((name) => Deno.readTextFile(`${root}/01/${name}`));
+    assertEquals(await Promise.all(roomed), ['the old', 'the old', whole, whole]);
+    assertEquals(registry.finished().sort(), ['again01', 'begun01', 'copied01', 'done01', 'emptied01']);
+    assertEquals((await Array.fromAsync(Deno.readDir(folder))).map((entry) => entry.name).sort(), ['mine.tmp', 'sea.jpg']);
+    assertEquals(await Array.fromAsync(Deno.readDir(kept)), []);
+    await assertRejects(() => Deno.lstat(`${root}/01/removed01`), Deno.errors.NotFound);
+
+    // One that may not be written now is kept for the next time. Root writes whatever the mode
+    if (Deno.uid() !== 0) {
+      await Deno.writeTextFile(`${root}/01/closed01`, 'the new');
+      await Deno.chmod(`${root}/01/closed01`, 0o444);
+      const uuid = await stopped(JSON.stringify('../01/closed01'));
+      await new DiskFileRegistry({ rootPath: root }).init();
+      assertEquals((await Array.fromAsync(Deno.readDir(kept))).map((entry) => entry.name).sort(), [`.${uuid}.tmp`, `.${uuid}.to`]);
+      await Deno.chmod(`${root}/01/closed01`, 0o644);
+      await new DiskFileRegistry({ rootPath: root }).init();
+      assertEquals([await Deno.readTextFile(`${root}/01/closed01`), await Array.fromAsync(Deno.readDir(kept))], [whole, []]);
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+    await Deno.remove(folder, { recursive: true });
+  }
+});
+
+Deno.test('DiskFileRegistry: a mounted folder is never read for notes, which whoever may write in it could make', async () => {
+  const [root, folder] = [await Deno.makeTempDir({ prefix: 'mrx-disk-store-' }), await Deno.makeTempDir({ prefix: 'mrx-disk-mounted-' })];
+  const uuid = crypto.randomUUID();
+  try {
+    await Deno.writeTextFile(`${root}/secret`, '');
+    await Deno.mkdir(`${folder}/.ein-replacing`);
+    await Deno.writeTextFile(`${folder}/.ein-replacing/.${uuid}.tmp`, 'planted');
+    await Deno.writeTextFile(`${folder}/.ein-replacing/.${uuid}.to`, JSON.stringify(`${root}/secret`));
+    for (const storePath of [root, null]) {
+      const mounted = new DiskFileRegistry({ rootPath: folder, storePath });
+      await mounted.init();
+      assertEquals(await Deno.readTextFile(`${root}/secret`), '');
+
+      // Without a store to keep the content in, it is copied in all the same
+      await mounted.replace('/notes', new TextEncoder().encode('old'), {});
+      await Deno.link(`${folder}/notes`, `${folder}/twin`);
+      await mounted.replace('/notes', new TextEncoder().encode('new'), {});
+      assertEquals(await Deno.readTextFile(`${folder}/twin`), 'new');
+      await Deno.remove(`${folder}/twin`);
+    }
+    assertEquals((await Array.fromAsync(Deno.readDir(`${folder}/.ein-replacing`))).length, 2);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+    await Deno.remove(folder, { recursive: true });
+  }
+});

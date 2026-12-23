@@ -41,7 +41,7 @@ const wasOpened = (state: unknown): boolean => (state as { modulesOpened?: unkno
  * and an install or a removal here asks it again, and loads the shell's navigation and module pages
  * again.
  *
- * A module install EiN runs, whoever started it, and the supervisor's install or update, are toasts
+ * A module install EiN runs, whoever started it, and the supervisor's job, are toasts
  * while this page is open, saying what they came to when one this page saw running ends; nothing is
  * put above the list, so list and panel keep the window's height. For the administrator `mod
  * outdated` is asked as the tab opens and after each install, so the list marks a module with
@@ -167,6 +167,7 @@ export function ModulesTab() {
           selected: overview,
           updates: (moduleUpdates.answer?.modules.filter((each) => each.behind).length ?? 0) +
             (supervisor.status?.services.filter((service) => service.installed && service.available).length ?? 0),
+          byHand: !!supervisor.status?.byHand,
           checking: moduleUpdates.loading,
           onSelect: () => go(null, narrow, section, 'overview'),
         }

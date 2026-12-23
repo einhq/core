@@ -1,5 +1,5 @@
-import { Alert, Anchor, Badge, Box, Button, Code, Group, List, Loader, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
-import { IconAlertTriangle, IconDownload, IconRefresh, IconServer2 } from '@tabler/icons-react';
+import { ActionIcon, Alert, Anchor, Badge, Box, Button, Code, Group, List, Loader, Menu, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
+import { IconAlertTriangle, IconDotsVertical, IconDownload, IconMap2, IconRefresh, IconServer2, IconTrash } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreOutdated, ModuleEntry, SupervisedService, SupervisorJob, SupervisorStatus } from '@ein/api';
 import { formatDateTime, formatTime } from '../../../lib/datetime.ts';
@@ -25,7 +25,7 @@ export type Supervisor = {
 
 /**
  * The services beside EiN as the supervisor reports them (`supervisor status`), for the
- * administrator: asked every 3 s while an install or update runs and every 30 s otherwise, and not
+ * administrator: asked every 3 s while a job runs and every 30 s otherwise, and not
  * while the tab is hidden. A job restarts EiN, and the answers that fail meanwhile keep the last one.
  */
 export function useSupervisor(enabled: boolean): Supervisor {
@@ -73,7 +73,11 @@ export function useSupervisor(enabled: boolean): Supervisor {
 /** `the media service` → `The media service`. */
 export const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
 
-/** What a job does, from its setup.sh options: `Installing the media service`, `Updating EiN and the database`. */
+/**
+ * What a job does, from its setup.sh options: `Installing the media service`, `Removing the media
+ * service`, `Updating EiN and the database`. A region's map says the same for a server that is new
+ * and for one that had another.
+ */
 export const jobTitle = (job: SupervisorJob, services: SupervisedService[]): string => {
   const title = (name: string) => services.find((service) => service.name === name)?.title ?? name;
   const install = job.args.find((arg) => arg.startsWith('--') && arg !== '--only');
@@ -82,7 +86,11 @@ export const jobTitle = (job: SupervisorJob, services: SupervisedService[]): str
     const names = only.split(',').map(title);
     return `Updating ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}`;
   }
-  return install ? `Installing ${title(install.slice(2))}` : 'Updating every service';
+  if (!install) return 'Updating every service';
+  if (install.startsWith('--no-')) return `Removing ${title(install.slice(5))}`;
+  const region = job.args[job.args.indexOf(install) + 1];
+  if (region && !region.startsWith('--')) return `Giving ${title(install.slice(2))} the map of ${region}`;
+  return `Installing ${title(install.slice(2))}`;
 };
 
 /**
@@ -125,7 +133,7 @@ export function useSupervisorToast(supervisor: Supervisor, onDetails: () => void
   }, []);
 }
 
-type InstallDialogProps = {
+type ServiceDialogProps = {
   service: SupervisedService | null;
   onClose: () => void;
   /** After the supervisor took it on. */
@@ -136,9 +144,10 @@ type InstallDialogProps = {
  * What installing a service asks first: what it fetches and what it is given beyond an ordinary
  * container — the graphics card, a capability, this machine's network — as an add-on store rates
  * its add-ons. For a service that holds a region's map it asks which region, and says what its
- * import costs. EiN restarts while it is installed.
+ * import costs. Opened for one that is installed, it asks for the other region it is to have. EiN
+ * restarts while it is installed.
  */
-export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDialogProps) {
+export function ServiceInstallDialog({ service, onClose, onStarted }: ServiceDialogProps) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // The region typed, or null while the field shows the one the service had before.
@@ -147,6 +156,8 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
   if (service) shown.current = service;
   const what = shown.current;
   const region = (typed ?? what?.region?.name ?? '').trim();
+  const change = what?.installed ? what.region : undefined;
+  const ready = !what?.region || (region !== '' && region !== change?.name);
 
   const close = () => {
     setProblem(null);
@@ -175,17 +186,26 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
       onClose={() => {
         if (!busy) close();
       }}
-      title={what ? `Install ${what.title}?` : 'Install'}
-      icon='download'
+      title={!what ? 'Install' : change ? `Change the region of ${what.title}?` : `Install ${what.title}?`}
+      icon={change ? 'map-2' : 'download'}
       size='md'
       floating
     >
       {what && (
         <Stack gap='sm'>
-          <Text size='sm'>
-            The supervisor fetches {what.size ?? 'its image'} and starts it beside EiN.
-            {what.wanted && ` ${what.wanted.modules.map((each) => each.module).join(', ')} ${what.wanted.modules.length > 1 ? 'talk' : 'talks'} to it.`}
-          </Text>
+          {change
+            ? (
+              <Text size='sm'>
+                It has the map of {change.name ?? 'no region'}{' '}
+                now, and answers from the new region's instead. The old map stays in its folder on the machine, for when you change back.
+              </Text>
+            )
+            : (
+              <Text size='sm'>
+                The supervisor fetches {what.size ?? 'its image'} and starts it beside EiN.
+                {what.wanted && ` ${what.wanted.modules.map((each) => each.module).join(', ')} ${what.wanted.modules.length > 1 ? 'talk' : 'talks'} to it.`}
+              </Text>
+            )}
           {what.region && (
             <>
               <TextInput
@@ -201,7 +221,7 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
                 value={typed ?? what.region.name ?? ''}
                 onChange={(event) => setTyped(event.currentTarget.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && region && !busy) void install();
+                  if (event.key === 'Enter' && ready && !busy) void install();
                 }}
                 disabled={busy}
                 autoCapitalize='none'
@@ -212,7 +232,7 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
               <Text size='sm'>{what.region.note}</Text>
             </>
           )}
-          {what.gives.length > 0 && (
+          {!change && what.gives.length > 0 && (
             <Box>
               <Text size='sm' fw={500}>It is given:</Text>
               <List size='sm' spacing={4} mt={4}>
@@ -220,7 +240,7 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
               </List>
             </Box>
           )}
-          <Text size='sm' c='dimmed'>EiN restarts while it is installed, and is away for a minute or two.</Text>
+          <Text size='sm' c='dimmed'>EiN restarts {change ? 'during the change' : 'while it is installed'}, and is away for a minute or two.</Text>
           {problem && (
             <Alert color='red' p='xs' icon={<IconAlertTriangle size={16} />}>
               <Text size='sm' style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{problem}</Text>
@@ -230,7 +250,77 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
       )}
       <DialogActions>
         <Button variant='default' disabled={busy} onClick={close}>Cancel</Button>
-        <Button leftSection={<IconDownload size={16} />} loading={busy} disabled={what?.region !== undefined && !region} onClick={install}>Install {what?.title}</Button>
+        <Button leftSection={change ? <IconMap2 size={16} /> : <IconDownload size={16} />} loading={busy} disabled={!ready} onClick={install}>
+          {change ? 'Change region' : `Install ${what?.title}`}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/**
+ * Removing a service spelled out before it is done: what stops working without it, and what stays
+ * on the machine; why the supervisor refused, when it did. EiN restarts while it is removed.
+ */
+function ServiceRemoveDialog({ service, onClose, onStarted }: ServiceDialogProps) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const shown = useRef(service);
+  if (service) shown.current = service;
+  const what = shown.current;
+  const asking = what?.wanted?.modules.map((each) => each.module) ?? [];
+
+  const close = () => {
+    setProblem(null);
+    onClose();
+  };
+
+  const remove = async () => {
+    if (!what) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await execCommand(`supervisor remove ${shq(what.name)}`);
+      close();
+      onStarted();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      opened={service !== null}
+      onClose={() => {
+        if (!busy) close();
+      }}
+      title={what ? `Remove ${what.title}?` : 'Remove'}
+      icon='trash'
+      pattern='danger'
+      size='sm'
+      floating
+    >
+      {what && (
+        <Stack gap='sm'>
+          <Text size='sm'>
+            The supervisor stops it and takes its container away.
+            {asking.length > 0 &&
+              ` The ${asking.length > 1 ? 'modules' : 'module'} ${asking.join(', ')} ${asking.length > 1 ? 'need' : 'needs'} it, and will not fully work without it.`}
+          </Text>
+          {what.removal && <Text size='sm'>What stays on the machine: {what.removal.keeps}.</Text>}
+          <Text size='sm' c='dimmed'>EiN restarts while it is removed, and is away for a minute or two.</Text>
+          {problem && (
+            <Alert color='red' p='xs' icon={<IconAlertTriangle size={16} />}>
+              <Text size='sm' style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{problem}</Text>
+            </Alert>
+          )}
+        </Stack>
+      )}
+      <DialogActions>
+        <Button variant='default' disabled={busy} onClick={close}>Cancel</Button>
+        <Button color='red' leftSection={<IconTrash size={16} />} loading={busy} onClick={remove}>Remove {what?.title}</Button>
       </DialogActions>
     </Dialog>
   );
@@ -252,6 +342,17 @@ const askedFor = (service: SupervisedService): string | null => {
   return `Asked for by ${asking}`;
 };
 
+/** What setup.sh is to be run on the machine itself for, which an update from EiN cannot do; nothing otherwise. */
+export function RunByHandNotice({ status }: { status: SupervisorStatus | null }) {
+  if (!status?.byHand) return null;
+  return (
+    <Alert color='yellow' variant='light' icon={<IconAlertTriangle size={16} />} title='Run setup.sh once on the machine'>
+      <Text size='sm'>{status.byHand.why}</Text>
+      <Code block mt='xs' style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{status.byHand.command}</Code>
+    </Alert>
+  );
+}
+
 type ServicesPanelProps = {
   supervisor: Supervisor;
   admin: boolean;
@@ -263,12 +364,13 @@ type ServicesPanelProps = {
  * The services beside EiN, as the panel the Modules tab opens beside its list: each with its state,
  * the release it runs, and what the modules ask of it; Install for one not installed, and, as for a
  * module, Update to the newer release for one that has one, and Update all when any has, with what
- * EiN's update does to the modules. Without a
- * supervisor, how the services are installed and updated on the machine instead.
+ * EiN's update does to the modules. An installed one the supervisor can change has a menu, with
+ * Change region for the one that holds a region's map, and Remove. Without a supervisor, how the services are installed and updated on the machine instead.
  */
 export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
   const { status, refresh } = supervisor;
   const [installing, setInstalling] = useState<SupervisedService | null>(null);
+  const [removing, setRemoving] = useState<SupervisedService | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const running = status?.job?.state === 'running';
@@ -325,6 +427,7 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
           <Text size='sm' style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{problem}</Text>
         </Alert>
       )}
+      <RunByHandNotice status={status} />
       <CoreUpdateNotice core={core} />
       {status?.configured && status.services.length > 0 && (
         <Paper withBorder radius='md' className='mrx-module-installed'>
@@ -350,7 +453,22 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
                   {service.unknown && <Text size='xs' c='dimmed'>A service the supervisor does not know, which it cannot install.</Text>}
                 </Box>
                 <Stack gap={6} align='flex-end' style={{ flex: 'none' }}>
-                  <StateBadge service={service} />
+                  <Group gap={4} wrap='nowrap'>
+                    <StateBadge service={service} />
+                    {admin && service.installed && service.removal && (
+                      <Menu position='bottom-end' shadow='md' withinPortal>
+                        <Menu.Target>
+                          <ActionIcon variant='subtle' color='gray' size='sm' disabled={running || busy !== null} aria-label={`Change ${service.title}`}>
+                            <IconDotsVertical size={16} />
+                          </ActionIcon>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                          {service.region?.changeable && <Menu.Item leftSection={<IconMap2 size={16} />} onClick={() => setInstalling(service)}>Change region…</Menu.Item>}
+                          <Menu.Item color='red' leftSection={<IconTrash size={16} />} onClick={() => setRemoving(service)}>Remove…</Menu.Item>
+                        </Menu.Dropdown>
+                      </Menu>
+                    )}
+                  </Group>
                   {admin && !service.installed && service.optional && (
                     <Button
                       size='compact-sm'
@@ -390,6 +508,7 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
         </Text>
       )}
       <ServiceInstallDialog service={installing} onClose={() => setInstalling(null)} onStarted={refresh} />
+      <ServiceRemoveDialog service={removing} onClose={() => setRemoving(null)} onStarted={refresh} />
     </Stack>
   );
 }

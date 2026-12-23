@@ -1,4 +1,4 @@
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { highlighter } from '../../../shell/terminal/mod.ts';
 import type { Command } from '../../command.ts';
 import { operands } from '../../input.ts';
@@ -7,11 +7,6 @@ import type { CmdReturn } from '../../types.ts';
 
 /** A subset of jq: field access, iteration, pipes, alternatives and a few builtins (see applyFilter). */
 export const jq = async (cmd: Command): CmdReturn => {
-  // An undeclared flag is refused rather than ignored. Real-jq spellings this subset does not
-  // implement (`-n`, `--arg`, `--argjson`, `--slurp`) are the expected mistake, and `parseArgs`
-  // reads the argument after an unknown flag as its value: `jq -n --arg path <path> '<filter>'`
-  // would take the path as the filter and block on a stdin that, in the API shell, never ends.
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     alias: {
       r: 'raw-output',
@@ -19,12 +14,7 @@ export const jq = async (cmd: Command): CmdReturn => {
       S: 'sort-keys',
     },
     boolean: ['r', 'e', 'c', 'C', 'M', 'S'],
-    unknown: collectUnknownFlags(unknown),
   });
-
-  if (await reportUnknownFlags(cmd, unknown)) {
-    return 1;
-  }
 
   // Without a filter, like jq 1.7, the identity: `jq` alone pretty-prints its input.
   const filter = (flags._[0] as string | undefined) || '.';

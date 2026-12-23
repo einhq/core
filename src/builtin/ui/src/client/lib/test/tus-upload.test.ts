@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { PIECE_BYTES, sendInPieces, type TusAnswer, type TusIo, tusMetadata } from '../tus-upload.ts';
+import { giveUp, PIECE_BYTES, sendInPieces, type TusAnswer, type TusHeld, type TusIo, tusMetadata } from '../tus-upload.ts';
 
 const answer = (status: number, headers: Record<string, string> = {}, text = ''): TusAnswer => ({
   status,
@@ -76,4 +76,71 @@ Deno.test('a connection that never comes back fails the file after its retries',
 
 Deno.test('the metadata is base64 of UTF-8', () => {
   assertEquals(tusMetadata({ filename: 'Åsa.jpg', dir: '/tmp' }), `filename ${btoa('Ã\u0085sa.jpg')},dir ${btoa('/tmp')}`);
+});
+
+Deno.test('an aborted upload goes on from what the server holds', async () => {
+  const size = PIECE_BYTES * 2;
+  const server = fakeServer(size);
+  const held: TusHeld = {};
+  const abort = new AbortController();
+  const request = server.io.request;
+  server.io.request = (method, ...rest) => {
+    if (method === 'PATCH' && server.offset() > 0) {
+      abort.abort();
+      return Promise.reject(new DOMException('upload cancelled', 'AbortError'));
+    }
+    return request(method, ...rest);
+  };
+  await assertRejects(() => sendInPieces(server.io, file(size), '/tmp', () => {}, abort.signal, held), DOMException);
+  assertEquals(held.location, '/upload/01ABC');
+  server.io.request = request;
+  server.calls.length = 0;
+  const seen: number[] = [];
+  assertEquals(await sendInPieces(server.io, file(size), '/tmp', (sent) => seen.push(sent), new AbortController().signal, held), '/tmp/clip (2).mp4');
+  assertEquals(server.calls, ['HEAD', `PATCH ${PIECE_BYTES}`]);
+  assertEquals(seen[0], PIECE_BYTES);
+  giveUp(server.io, held);
+  assertEquals(server.calls.at(-1), 'DELETE');
+});
+
+Deno.test('an upload the server no longer has starts over', async () => {
+  const server = fakeServer(10);
+  const request = server.io.request;
+  server.io.request = (method, url, ...rest) => {
+    if (url !== '/upload/gone') return request(method, url, ...rest);
+    server.calls.push(`${method} gone`);
+    return Promise.resolve(answer(404));
+  };
+  const held: TusHeld = { location: '/upload/gone', expiresAt: 1 };
+  await sendInPieces(server.io, file(10), '/tmp', () => {}, new AbortController().signal, held);
+  assertEquals(server.calls, ['HEAD gone', 'POST', 'PATCH 0']);
+  assertEquals(held.location, '/upload/01ABC');
+});
+
+Deno.test('an abort while the upload is begun still learns where it is', async () => {
+  const abort = new AbortController();
+  const held: TusHeld = {};
+  const io: TusIo = {
+    request: (_method, _url, _headers, _body, _progress, signal) => {
+      abort.abort();
+      return signal.aborted ? Promise.reject(new Error('aborted on its way')) : Promise.resolve(answer(201, { location: '/upload/01ABC' }));
+    },
+    sleep: () => Promise.resolve(),
+  };
+  await assertRejects(() => sendInPieces(io, file(10), '/tmp', () => {}, abort.signal, held), DOMException);
+  assertEquals(held.location, '/upload/01ABC');
+});
+
+Deno.test("when the upload expires is told by the server's own clock", async () => {
+  const server = fakeServer(PIECE_BYTES * 2);
+  const held: TusHeld = {};
+  const request = server.io.request;
+  server.io.request = async (...args) => {
+    const got = await request(...args);
+    const clock: Record<string, string> = { date: 'Thu, 01 Jan 2026 00:00:00 GMT', 'upload-expires': 'Thu, 01 Jan 2026 01:00:00 GMT' };
+    return { ...got, header: (name) => clock[name.toLowerCase()] ?? got.header(name) };
+  };
+  await sendInPieces(server.io, file(PIECE_BYTES * 2), '/tmp', () => {}, new AbortController().signal, held);
+  const left = held.expiresAt! - Date.now();
+  assertEquals(left > 3_590_000 && left <= 3_600_000, true);
 });

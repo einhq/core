@@ -15,6 +15,9 @@ export { createTestContext, type TestContext } from '../testing/test-context.ts'
 export { createTestVfs, type TestVfs } from '../testing/test-vfs.ts';
 export { type CommandResult, type ExecOptions, ShellClient } from '../testing/shell-client.ts';
 
+/* How long to wait for what must come, and what work costs, on a loaded machine */
+export { PATIENCE_MS, threadCpuMs } from '../testing/patience.ts';
+
 /* Assertions */
 export {
   assertErrorContains,

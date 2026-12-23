@@ -7,8 +7,9 @@ import { assert } from '@std/assert';
 import HeadlessXterm from '@xterm/headless';
 import { InteractiveTerminalRegistry } from '../../../../../../servers/http/ws/interactive-terminal-registry.ts';
 import { SystemTestHarness } from '../../../../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../../../../testing/patience.ts';
 
-async function waitFor(predicate: () => boolean, message: () => string, timeoutMs = 5000): Promise<void> {
+async function waitFor(predicate: () => boolean, message: () => string, timeoutMs = PATIENCE_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error(message());

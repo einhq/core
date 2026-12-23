@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { CORE_ENVIRONMENT, PATH_DESCRIPTIONS } from '../../../../lib/reference/environment.ts';
 import { listConfigOptions } from '../../../../lib/config/mod.ts';
 import { pathEnv } from '../../../../lib/paths.ts';
@@ -15,6 +16,7 @@ const SECRET = /SECRET|PASSWORD|PASSWD|TOKEN|(^|_)KEY$/;
  * shell has set that nothing describes. Registered settings are left to `config list`.
  */
 export const docsEnv = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   try {
     const paths: EnvVarDoc[] = Object.keys(pathEnv())
       .filter((key) => key !== 'PATH' && key !== 'TMPDIR')

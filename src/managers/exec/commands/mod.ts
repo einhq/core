@@ -148,6 +148,7 @@ import { modSetup } from './mod/mod-setup.ts';
 import { mod } from './mod/mod.ts';
 import { supervisor } from './supervisor/supervisor.ts';
 import { supervisorInstall } from './supervisor/supervisor-install.ts';
+import { supervisorRemove } from './supervisor/supervisor-remove.ts';
 import { supervisorStatus } from './supervisor/supervisor-status.ts';
 import { supervisorUpdate } from './supervisor/supervisor-update.ts';
 import { fileStat } from './node/file-stat.ts';
@@ -411,6 +412,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   modStatus,
   supervisor,
   supervisorInstall,
+  supervisorRemove,
   supervisorStatus,
   supervisorUpdate,
 

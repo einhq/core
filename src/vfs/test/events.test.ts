@@ -8,6 +8,7 @@ import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
 import type { NodeEvent } from '../mod.ts';
 import { mkdir, mkfile } from './helpers.ts';
+import { PATIENCE_MS } from '../../testing/patience.ts';
 
 Deno.test('VFS events', async (t) => {
   const ctx = await createTestVfs();
@@ -24,7 +25,7 @@ Deno.test('VFS events', async (t) => {
     routed.push({ routingKey, payload });
   });
 
-  const waitFor = async (predicate: () => boolean, timeoutMs = 2000) => {
+  const waitFor = async (predicate: () => boolean, timeoutMs = PATIENCE_MS) => {
     const start = Date.now();
     while (!predicate()) {
       if (Date.now() - start > timeoutMs) throw new Error('timed out waiting for event');
@@ -155,7 +156,7 @@ Deno.test('VFS events', async (t) => {
         // `system.vfs.router.created` the pattern covers, and it is already in flight.
         const collect = (async () => {
           while (!seen.some((line) => line.path === '/tailed')) {
-            const data = await handle.read(1, AbortSignal.timeout(2000));
+            const data = await handle.read(1, AbortSignal.timeout(PATIENCE_MS));
 
             if (data.length === 0) {
               break; // aborted — the assertions below report what did arrive

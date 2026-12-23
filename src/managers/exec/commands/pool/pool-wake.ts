@@ -7,16 +7,14 @@
  * were refused wait out their own pauses; the kind's other jobs run at once.
  */
 
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { PoolWakeAnswer } from '../../../../lib/api/system.ts';
 import { endRests } from '../../../pipeline/pool-worker.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const poolWake = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const kinds = flags._.filter(Boolean);
 
   const woken = endRests({ kinds: kinds.length > 0 ? kinds : undefined });

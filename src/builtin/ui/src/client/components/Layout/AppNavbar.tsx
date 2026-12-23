@@ -199,7 +199,7 @@ export function AppNavbar({ rail, onNavigate, onToggleRail }: AppNavbarProps) {
       <Box className='mrx-sidebar-foot'>
         <HatField pattern='neutral' kind='foot' />
       </Box>
-      <AppShell.Section grow component={ScrollArea} scrollbarSize={6} type='scroll'>
+      <AppShell.Section grow component={ScrollArea} type='scroll'>
         <Stack gap={rail ? 6 : 4} p={rail ? 'xs' : 'md'} align={rail ? 'center' : 'stretch'}>
           {shown.map((section, index) => {
             const open = !section.label || !folded.has(section.id);

@@ -10,8 +10,8 @@ import type { CmdReturn } from '../../types.ts';
  *   find-containing <lat> <lng> [--limit 10]
  *
  * The flag form is the one that works everywhere. A western or southern
- * coordinate cannot be a positional — parseArgs reads the leading `-` of
- * `-122.3493` as the next flag, so the point never arrives.
+ * coordinate cannot be a positional — `-122.3493` reads as an option,
+ * which the command refuses.
  */
 export const findContaining = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {

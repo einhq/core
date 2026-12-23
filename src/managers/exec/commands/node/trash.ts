@@ -13,7 +13,7 @@
 
 import { basename, dirname, join, resolve } from '@std/path';
 import { monotonicUlid } from '@std/ulid';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { isAdmin } from '../../../../lib/access/mod.ts';
 import type { TrashEntry, TrashPutResult, TrashRestoreResult } from '../../../../lib/api/mod.ts';
 import { HOMES_PATH, USER_TRASH_DIR } from '../../../../lib/paths.ts';
@@ -156,9 +156,7 @@ async function restoreEntries(cmd: Command, entries: Restorable[]): Promise<{ re
 }
 
 export const trash = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['older-than', 'batch', 'label', 'limit'], boolean: ['all'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['older-than', 'batch', 'label', 'limit'], boolean: ['all'] });
   const [sub, ...rest] = flags._.map(String);
   const home = cmd.env.HOME;
   const { vfs } = cmd.sys;

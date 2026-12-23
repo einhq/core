@@ -7,6 +7,7 @@
  * own session (`seesRunsOf`).
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { seesRunsOf } from '../../../../lib/access/mod.ts';
 import type { SessionEntry, ShellOrigin } from '../../../../lib/api/system.ts';
 import { openShellList } from '../../../shell/shell.ts';
@@ -61,6 +62,7 @@ const fmtLogin = (at: number, now: number): string => {
 };
 
 export const who = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const sessions = await listSessions(cmd);
 
   if (cmd.json) {

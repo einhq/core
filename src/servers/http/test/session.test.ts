@@ -12,6 +12,7 @@ import { type FileAttrs, NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { NODE_TYPE_SESSION, type SessionAttrs } from '../../../vfs/types/session.ts';
 import { SESSION_ACTIVITY_FLOOR_MS } from '../session.ts';
 import { VISITOR_SOCKETS_PER_ADDRESS } from '../ws/open-sockets.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false });
 
@@ -146,7 +147,7 @@ Deno.test({
 
       second.close();
       await second.closed;
-      for (let i = 0; i < 40 && await vfs.exists(ADMIN_ACCESS, guestPath); i++) await new Promise((r) => setTimeout(r, 50));
+      for (const end = Date.now() + PATIENCE_MS; Date.now() < end && await vfs.exists(ADMIN_ACCESS, guestPath);) await new Promise((r) => setTimeout(r, 50));
       assertEquals(await vfs.exists(ADMIN_ACCESS, guestPath), false);
 
       // The browser still holds the cookie: its next socket writes the session again, and a
@@ -191,7 +192,9 @@ Deno.test({
       assertEquals(await vfs.exists(ADMIN_ACCESS, `${SESSIONS_PATH}/session-chosen`), false);
       client.close();
       await client.closed;
-      for (let i = 0; i < 40 && (await vfs.children(ADMIN_ACCESS, SESSIONS_PATH)).length > before; i++) await new Promise((r) => setTimeout(r, 50));
+      for (const end = Date.now() + PATIENCE_MS; Date.now() < end && (await vfs.children(ADMIN_ACCESS, SESSIONS_PATH)).length > before;) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
       assertEquals((await vfs.children(ADMIN_ACCESS, SESSIONS_PATH)).length, before);
     });
 
@@ -373,7 +376,7 @@ Deno.test({
       assertEquals(await countSessions() > before, true);
       client.close();
 
-      for (let i = 0; i < 40 && await countSessions() > before; i++) {
+      for (const end = Date.now() + PATIENCE_MS; Date.now() < end && await countSessions() > before;) {
         await new Promise((r) => setTimeout(r, 50));
       }
       assertEquals(await countSessions(), before);

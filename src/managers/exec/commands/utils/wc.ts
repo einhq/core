@@ -8,7 +8,7 @@
  * of a single input is not padded at all.
  */
 
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { operands } from '../../input.ts';
 import { signalExitCode } from '../../signal.ts';
@@ -45,7 +45,6 @@ export class Counter {
 }
 
 export const wc = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     alias: {
       c: 'bytes',
@@ -54,9 +53,7 @@ export const wc = async (cmd: Command): CmdReturn => {
       w: 'words',
     },
     boolean: ['c', 'm', 'l', 'w'],
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const picked = (['lines', 'words', 'chars', 'bytes'] as const).filter((key) => flags[key]);
   const shown = picked.length > 0 ? picked : (['lines', 'words', 'bytes'] as const);

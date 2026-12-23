@@ -5,7 +5,7 @@
  * The limit keeps milestones first, then the nearest, across all providers. Cutting on nearness
  * alone would drop a golden wedding three weeks out for a dozen ordinary birthdays tomorrow.
  */
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { EventEntry } from '../../../../lib/api/feeds.ts';
 import { count, entryBase, gather, gatheredFailure } from '../../../../lib/feeds/mod.ts';
 import type { Command } from '../../command.ts';
@@ -32,9 +32,7 @@ const readEvent = (raw: Record<string, unknown>, source: string): EventEntry | u
   typeof raw.date === 'string' && isDay(raw.date) ? { ...entryBase(raw, source), date: raw.date, ...(raw.milestone === true ? { milestone: true } : {}) } : undefined;
 
 export const events = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['today', 'days-ahead', 'days-past', 'limit', 'source'], collect: ['source'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['today', 'days-ahead', 'days-past', 'limit', 'source'], collect: ['source'] });
 
   const numbers: Record<string, number> = {};
   for (const [name, fallback] of [['days-ahead', DEFAULT_DAYS_AHEAD], ['days-past', DEFAULT_DAYS_PAST], ['limit', DEFAULT_LIMIT]] as const) {

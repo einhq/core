@@ -14,7 +14,7 @@
 import * as posix from '@std/path/posix';
 import { getMimeFromExt } from '../../lib/media/mod.ts';
 import { Ownership, UserId } from '../../lib/mode/mod.ts';
-import { type SftpAttrs, type SftpConnection, sftpKind, sftpTimeMs } from '../../lib/ssh/mod.ts';
+import { canPosixRename, type SftpAttrs, type SftpConnection, sftpKind, sftpTimeMs } from '../../lib/ssh/mod.ts';
 import { NodeAlreadyExistsError, NodeNotFoundError } from '../../vfs/errors.ts';
 import {
   type ChildLinkFilter,
@@ -405,7 +405,7 @@ export class SftpStore implements NodeStore {
     // The VFS has already decided a file in the way may be replaced. OpenSSH's
     // posix-rename does that atomically; plain SFTP v3 RENAME refuses an
     // existing target, so without the extension the file goes first.
-    const atomic = sftp.extensions['posix-rename@openssh.com'] === '1';
+    const atomic = canPosixRename(sftp);
 
     if (!atomic) {
       try {

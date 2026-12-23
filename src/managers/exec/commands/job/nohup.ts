@@ -1,3 +1,4 @@
+import { UnknownFlagsError } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
@@ -17,6 +18,9 @@ export const nohup = async (cmd: Command): CmdReturn => {
     await cmd.writeError('nohup: missing command\n');
     return 1;
   }
+
+  // The command's own options follow its name; one before it is nohup's, which has none.
+  if (cmd.args[0].startsWith('-')) throw new UnknownFlagsError([cmd.args[0]]);
 
   const line = cmd.args.map(shellQuote).join(' ');
   await cmd.executeInline(`${line} &`);

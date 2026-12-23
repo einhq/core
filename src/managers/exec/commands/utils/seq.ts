@@ -2,8 +2,14 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 
+/** `args` with a `--` before the first negative number, which is an operand (`seq 5 -1 1`), not an option. */
+const endOptionsAtNegative = (args: string[]): string[] => {
+  const at = args.findIndex((arg) => arg === '--' || /^-\.?\d/.test(arg));
+  return at === -1 || args[at] === '--' ? args : [...args.slice(0, at), '--', ...args.slice(at)];
+};
+
 export const seq = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, {
+  const flags = parseArgs(endOptionsAtNegative(cmd.args), {
     alias: {
       s: 'separator',
       w: 'equal-width',

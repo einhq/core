@@ -91,7 +91,7 @@ function GroupMembers({ grant, editors }: { grant: AccessGrant; editors?: string
         {members === null && <Text size='xs' c='dimmed' mt='xs'>The members could not be read.</Text>}
         {members && (
           <>
-            <ScrollArea.Autosize mah={320} type='auto' offsetScrollbars scrollbarSize={6} mt='xs'>
+            <ScrollArea.Autosize mah={320} type='auto' offsetScrollbars mt='xs'>
               <Stack gap='xs'>
                 {members.members.map((member) => (
                   <Group key={member.uid ?? member.username} gap='xs' wrap='nowrap'>

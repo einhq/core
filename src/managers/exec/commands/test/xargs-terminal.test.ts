@@ -8,6 +8,7 @@ import { assertEquals, assertStringIncludes } from '@std/assert';
 import { SystemTestHarness } from '../../../../testing/mod.ts';
 import { InteractiveShell } from '../../../shell/interactive-shell.ts';
 import type { ResourceHandleIf } from '../../../../registries/types.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -16,7 +17,7 @@ const decoder = new TextDecoder();
 const readUntil = async (handle: ResourceHandleIf, text: string): Promise<string> => {
   let read = '';
   while (!read.includes(text)) {
-    const chunk = await handle.read(64 * 1024, AbortSignal.timeout(5000));
+    const chunk = await handle.read(64 * 1024, AbortSignal.timeout(PATIENCE_MS));
     if (chunk.length === 0) break;
     read += decoder.decode(chunk);
   }

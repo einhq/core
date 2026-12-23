@@ -1,12 +1,10 @@
 import type { CmdReturn, Command } from '@ein/client';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '@ein/client';
+import { parseArgs } from '@ein/client';
 import type { UiNav } from '@ui/nav';
 import { readUiNav } from '../lib/read-nav.ts';
 
 export const uiNav = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['help'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['help'] });
   if (flags.help) {
     await cmd.writeLn(
       "usage: ui-nav\nThe sidebar and top bar for the caller: every module's /etc/ui/nav.d fragment and those of the modules kept to the caller's groups in /groups/<group>/.ui/nav.d (an administrator's: every group's), then /etc/ui/nav.json, then /groups/<group>/.ui/nav.json for each of the caller's groups, then ~/.ui/nav.json.",

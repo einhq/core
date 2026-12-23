@@ -8,7 +8,7 @@ import { ModuleAvatar } from '../../Identity/ModuleAvatar.tsx';
 import { Note } from '../Accounts/PanelParts.tsx';
 import { CoreUpdateNotice, moduleNotes } from './CoreFitNotes.tsx';
 import { moduleState, STATE_COLOR, STATE_LABEL } from './ModuleList.tsx';
-import { capital, jobTitle, ServiceInstallDialog, StateBadge, type Supervisor } from './SupervisedServices.tsx';
+import { capital, jobTitle, RunByHandNotice, ServiceInstallDialog, StateBadge, type Supervisor } from './SupervisedServices.tsx';
 import { namesList, type PlannedUpdate, startUpdate, UpdateDialog } from './UpdateDialog.tsx';
 import { updateTo, type useModuleUpdates } from './useModuleUpdates.ts';
 
@@ -71,7 +71,7 @@ type ModulesOverviewProps = {
  * The modules with a newer release, each from its version to the new one, the others an update takes
  * with it and what holds it, with Update and What's new (its Changes tab), and Update all for every
  * one nothing holds, and those with a newer build this EiN cannot run or that is not released; EiN and the services beside it with a newer release, with Update and Update all,
- * the modules EiN's update leaves out of its range, and those services modules need that are not installed, with Install; then what needs a look: modules whose
+ * the run of setup.sh the machine needs by hand, the modules EiN's update leaves out of its range, and those services modules need that are not installed, with Install; then what needs a look: modules whose
  * setup failed, repositories that did not answer, how the last install went, with its lines when
  * it failed, and the supervisor's last job when it failed. EiN and its services are listed first, and say so: a module's newer release may need the
  * newer EiN, and is offered once EiN is updated.
@@ -183,6 +183,7 @@ export function ModulesOverview({ modules, updates, supervisor, install, onOpenM
             <Text size='sm' style={{ overflowWrap: 'anywhere' }}>{status.error}</Text>
           </Alert>
         )}
+        <RunByHandNotice status={status} />
         {(newer.length > 0 || missing.length > 0 || down.length > 0) && (
           <Paper withBorder radius='md' className='mrx-module-installed'>
             {[...newer, ...missing, ...down.filter((service) => !newer.includes(service))].map((service) => (

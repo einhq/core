@@ -90,6 +90,13 @@ export type ModuleManifest = {
   dropIns?: Record<string, { restarts?: string[] }>;
 
   /**
+   * SHA-256 checksums of the versions of an `etc/` file that `mod setup` may find in `/etc` without
+   * a record of having put them there, by the file's name: those shipped to a core that kept none,
+   * contract 0.16.33 and before. A copy that is one of them is replaced by this version's, as a recorded one is.
+   */
+  etcVersions?: Record<string, string[]>;
+
+  /**
    * The node types this module defines, described for a reader: what `docs node-types` and the
    * documentation's node-type page say about them. A type in use but described nowhere is still
    * listed, with its count and no description. A type with a `root` is what an `@` completes to,
@@ -163,7 +170,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
  * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.27';
+export const MODULE_API_VERSION = '0.16.34';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

@@ -7,6 +7,7 @@ import { commandSpec } from '../../lib/commands/catalogue.ts';
 import { type Node } from '../../vfs/mod.ts';
 import { type CommandAttrs, NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
 import { commandVariables } from '../shell/variables.ts';
+import { UnknownFlagsError } from '../../lib/args/mod.ts';
 import { Cmd, NoTerminalError } from './cmd.ts';
 import { Command } from './command.ts';
 import { callWrites } from './effect.ts';
@@ -195,8 +196,9 @@ export class ExecManager implements ExecutionManager {
       })
       .catch(async (e) => {
         if (command.signal === 'SIGPIPE') return finish(signalExitCode('SIGPIPE'));
-        // A prompt with no terminal is the command refusing, in its own name, as any usage error.
-        if (e instanceof NoTerminalError) {
+        // A prompt with no terminal and an option the command does not have are the command
+        // refusing, in its own name, as any usage error.
+        if (e instanceof NoTerminalError || e instanceof UnknownFlagsError) {
           await command.writeError(`${name}: ${e.message}\n`).catch(() => {});
           return finish(1);
         }
@@ -251,10 +253,10 @@ export class ExecManager implements ExecutionManager {
     return await this.signal(tty, 'SIGINT');
   }
 
-  public async waitForTty(tty: string, timeoutMs: number): Promise<void> {
+  public async waitForTty(tty: string, timeoutMs: number, opts: { skipDetached?: boolean } = {}): Promise<void> {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const active = Object.values(this.running).some((cmd) => cmd.env.TTY_NAME === tty);
+      const active = Object.values(this.running).some((cmd) => cmd.env.TTY_NAME === tty && !(opts.skipDetached && cmd.detached));
       if (!active) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }

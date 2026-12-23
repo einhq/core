@@ -13,12 +13,13 @@ import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import type { ServiceEntry } from '../../lib/api/system.ts';
 import { ADMIN_UID, USERS_GID } from '../../lib/access/constants.ts';
 import { SystemTestHarness, testCommands } from '../../testing/mod.ts';
+import { PATIENCE_MS } from '../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
 const FIXTURES_PATH = join(import.meta.dirname!, '..', '..', 'testing', 'fixtures', 'modules');
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

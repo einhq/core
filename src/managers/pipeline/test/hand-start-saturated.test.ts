@@ -19,6 +19,7 @@ import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../types.ts';
 import { toText } from '@std/streams/to-text';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const TEST_MIME = 'application/x-hand-start-saturated';
 const MAX_CONCURRENT = 1;
@@ -37,7 +38,7 @@ const harness = new SystemTestHarness({
   },
 });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 30000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

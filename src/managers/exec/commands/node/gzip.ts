@@ -7,7 +7,7 @@
  */
 
 import { basename, dirname, resolve } from '@std/path';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { gunzipStream, gzipStream } from '../../../../lib/archive/gzip.ts';
 import { NodeNotFoundError } from '../../../../vfs/mod.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
@@ -56,13 +56,10 @@ const toStdout = async (cmd: Command, stream: ReadableStream<Uint8Array>): Promi
 
 const run = async (cmd: Command, decompress: boolean): CmdReturn => {
   const name = cmd.name;
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['d', 'c', 'k', 'f', ...LEVELS],
     alias: { d: 'decompress', c: 'stdout', k: 'keep', f: 'force' },
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   decompress ||= !!flags.d;
   const level = LEVELS.findLast((digit) => flags[digit]);

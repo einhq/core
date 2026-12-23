@@ -5,6 +5,8 @@
  * Provides programmatic command execution for testing.
  */
 
+import { PATIENCE_MS } from './patience.ts';
+
 export type CommandResult = {
   id: string;
   success: boolean;
@@ -15,8 +17,8 @@ export type CommandResult = {
 
 export type ExecOptions = {
   /**
-   * Milliseconds before the request fails, 60 s by default: a bound on a hung command, not on a
-   * slow one, since the pg tier runs every test file at once and a fast command can take seconds.
+   * Milliseconds before the request fails, `PATIENCE_MS` by default: a bound on a hung command, not
+   * on a slow one, since the tiers run many test files at once and a fast command can take seconds.
    */
   timeout?: number;
   /** `false` runs without JSON_OUTPUT, as the chat's approval card does: stdout comes back as text. */
@@ -29,9 +31,6 @@ export type ExecOptions = {
 
 /** Deno's `WebSocket`, which takes the handshake's headers; the DOM's declaration hides the option. */
 const WebSocketWithHeaders = WebSocket as unknown as new (url: string, options: { headers: HeadersInit }) => WebSocket;
-
-/** Milliseconds to connect: a bound on a server that never answers, not on one slowed by a loaded machine. */
-const CONNECT_TIMEOUT_MS = 30_000;
 
 export class ShellClient {
   private ws: WebSocket;
@@ -65,7 +64,7 @@ export class ShellClient {
       const timeout = setTimeout(() => {
         ws.close();
         reject(new Error('WebSocket connection timeout'));
-      }, CONNECT_TIMEOUT_MS);
+      }, PATIENCE_MS);
 
       ws.onopen = () => {
         clearTimeout(timeout);
@@ -87,7 +86,7 @@ export class ShellClient {
    * Send a raw request message and wait for its result
    */
   private request(payload: Record<string, unknown>, options: ExecOptions = {}): Promise<CommandResult> {
-    const timeout = options.timeout ?? 60_000;
+    const timeout = options.timeout ?? PATIENCE_MS;
     const id = `req-${++this.requestId}`;
 
     return new Promise((resolve, reject) => {

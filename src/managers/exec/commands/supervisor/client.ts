@@ -1,6 +1,6 @@
 /**
  * Requests to the supervisor beside EiN (`CFG_SUPERVISOR_URL`), which holds the container engine's
- * socket that EiN never gets, and installs and updates a fixed set of services when asked. It is
+ * socket that EiN never gets, and installs, updates and removes a fixed set of services when asked. It is
  * asked with `CFG_SUPERVISOR_KEY`, sent only to the system's own address (`serviceKey`).
  */
 

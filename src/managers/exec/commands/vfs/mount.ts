@@ -245,6 +245,8 @@ async function buildVfs(
 
     regs.file = new DiskFileRegistry({
       rootPath: options.filesPath,
+      // Boot's own shell has the root as it was given it; every other one, from /etc/layout.
+      storePath: cmd.env.EIN_FILE_ROOT_PATH || cmd.env.EXTERNAL_FILE_ROOT_PATH || null,
     });
 
     store = new FilesystemStore({

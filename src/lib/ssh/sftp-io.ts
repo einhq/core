@@ -114,6 +114,11 @@ export function sftpWritable(sftp: SFTP, handle: SftpHandle, opts: StreamOptions
   });
 }
 
+/** Whether the server can rename a file over another in one step; plain SFTP refuses a name that is taken. */
+export function canPosixRename(sftp: SFTP): boolean {
+  return sftp.extensions['posix-rename@openssh.com'] === '1';
+}
+
 /** SFTP attribute times are seconds; ssh2 may hand back a Date */
 export function sftpTimeMs(t: number | Date | undefined): number | undefined {
   if (t === undefined) return undefined;

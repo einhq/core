@@ -20,12 +20,13 @@ import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const POOL = `${POOLS_PATH}/racepool`;
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 20000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   for (;;) {
     try {

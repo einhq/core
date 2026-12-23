@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { instancesRoot, resolveInstance } from './lib.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../../../pipeline/types.ts';
@@ -5,7 +6,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const pipelineRestart = async (cmd: Command): CmdReturn => {
-  const instanceId = cmd.args[0];
+  const [instanceId] = parseArgs(cmd.args)._;
 
   if (!instanceId) {
     await cmd.writeError('pipeline-restart: missing instance id\n');

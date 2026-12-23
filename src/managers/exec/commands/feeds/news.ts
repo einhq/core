@@ -2,7 +2,7 @@
  * news — what has been added lately, from every `news-*` command on PATH, newest first and cut to
  * `--limit` as one list.
  */
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { FeedActor, NewsEntry } from '../../../../lib/api/feeds.ts';
 import { count, entryBase, gather, gatheredFailure } from '../../../../lib/feeds/mod.ts';
 import type { Command } from '../../command.ts';
@@ -30,9 +30,7 @@ const readNews = (raw: Record<string, unknown>, source: string): NewsEntry | und
 };
 
 export const news = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { string: ['limit'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { string: ['limit'] });
 
   const limit = count(flags.limit, DEFAULT_LIMIT);
   if (limit === undefined) {

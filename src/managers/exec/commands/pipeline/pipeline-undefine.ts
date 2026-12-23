@@ -7,6 +7,7 @@
  * are left for the pruner.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { dirname, join } from '@std/path';
 import { PIPELINES_PATH } from '../../../../lib/paths.ts';
 import { cancelInstance, instancesRoot } from './lib.ts';
@@ -33,7 +34,7 @@ const cancelLiveInstances = async (cmd: Command, name: string): Promise<number> 
 };
 
 export const pipelineUndefine = async (cmd: Command): CmdReturn => {
-  const name = cmd.args[0];
+  const [name] = parseArgs(cmd.args)._;
 
   if (!name) {
     await cmd.writeError('pipeline-undefine: missing pipeline name\n');

@@ -5,6 +5,7 @@
 
 import { assertEquals } from '@std/assert';
 import { SystemTestHarness } from '../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false });
 
@@ -21,7 +22,7 @@ function collector() {
       received.push(...entries);
       notify?.();
     },
-    async waitFor(count: number, timeoutMs = 5000): Promise<void> {
+    async waitFor(count: number, timeoutMs = PATIENCE_MS): Promise<void> {
       const deadline = Date.now() + timeoutMs;
       while (received.length < count) {
         if (Date.now() > deadline) {

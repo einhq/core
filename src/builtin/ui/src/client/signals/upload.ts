@@ -1,7 +1,7 @@
 import { computed, type ReadonlySignal, signal } from '@preact/signals-react';
 import { fromEvent } from 'file-selector';
 import { shq } from '../lib/shquote.ts';
-import { sendInPieces, type TusAnswer, type TusIo } from '../lib/tus-upload.ts';
+import { giveUp, sendInPieces, type TusAnswer, type TusHeld, type TusIo } from '../lib/tus-upload.ts';
 import {
   createUploadQueue,
   NO_UPLOADS,
@@ -9,8 +9,10 @@ import {
   type UploadFailure,
   type UploadInFlight,
   type UploadOptions,
+  type UploadPause,
   type UploadTarget,
   type UploadTargetSummary,
+  type UploadWaiting,
 } from '../lib/upload-queue.ts';
 import { execCommand } from './shell-client.ts';
 
@@ -23,6 +25,7 @@ const inFlight = signal<readonly UploadInFlight[]>([]);
 const failures = signal<readonly UploadFailure[]>([]);
 const batchDone = signal<{ dirs: string[]; at: number } | null>(null);
 const reading = signal(0);
+const paused = signal<UploadPause | null>(null);
 
 /** Every file queued since the last `clearFinished`, counted by where it stands. */
 export const uploadSummary: ReadonlySignal<UploadCounts> = summary;
@@ -37,10 +40,20 @@ export const uploadSummaryByTarget: ReadonlySignal<Readonly<Record<string, Uploa
 /** The files being sent, at most four. */
 export const uploadActive: ReadonlySignal<readonly UploadInFlight[]> = inFlight;
 
+/**
+ * The files waiting to be sent, from the `start`th to before the `end`th in the order they go;
+ * `uploadSummary`'s `queued` says how many there are. Not a signal: read it again when
+ * `uploadSummary` changes.
+ */
+export const uploadWaiting = (start: number, end: number): UploadWaiting[] => queue.waiting(start, end);
+
 /** The last 200 files that did not make it, oldest first. */
 export const uploadFailures: ReadonlySignal<readonly UploadFailure[]> = failures;
 
-/** Files are queued or being sent. */
+/** Set while the uploads are paused. */
+export const uploadPaused: ReadonlySignal<UploadPause | null> = paused;
+
+/** Files are queued or being sent, or were when the uploads were paused. */
 export const isUploading = computed(() => summary.value.queued + summary.value.active > 0);
 
 /**
@@ -116,7 +129,8 @@ const sleep: TusIo['sleep'] = (ms, signal) =>
  * Send `file` into `dir` in pieces that resume across a dropped connection, never replacing a
  * file; answers the path it was stored at.
  */
-const send = (file: File, dir: string, progress: (sent: number) => void, abort: AbortSignal): Promise<string> => sendInPieces({ request, sleep }, file, dir, progress, abort);
+const send = (file: File, dir: string, progress: (sent: number) => void, abort: AbortSignal, held: TusHeld): Promise<string> =>
+  sendInPieces({ request, sleep }, file, dir, progress, abort, held);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let shownAt = 0;
@@ -129,10 +143,12 @@ const publish = () => {
   summaryByTarget.value = queue.byTarget();
   inFlight.value = queue.active();
   failures.value = queue.failures();
+  paused.value = queue.paused();
 };
 
 const queue = createUploadQueue<File>({
   send,
+  giveUp: (held) => giveUp({ request, sleep }, held),
   mkdir: (dirs) => execCommand(`mkdir -p ${dirs.map(shq).join(' ')}`).then(() => {}),
   changed: () => {
     if (timer === undefined) timer = setTimeout(publish, Math.max(0, shownAt + PUBLISH_MS - Date.now()));
@@ -154,10 +170,22 @@ export function addToQueue(files: File[], target: UploadTarget, options?: Upload
   publish();
 }
 
+/** Stop sending, keeping what the server has of each file, until `resumeUploads`. */
+export const pauseUploads = (): void => {
+  queue.pause();
+  publish();
+};
+
+/** Go on where `pauseUploads` stopped. */
+export const resumeUploads = (): void => {
+  queue.resume();
+  publish();
+};
+
 /** Stop uploading: the files being sent are aborted and the queued ones dropped. */
 export const cancelUploads = (): void => queue.cancel();
 
-/** Queue every failed file again. */
+/** Queue every failed file again, to go on from what the server has of it. */
 export const retryFailed = (): void => queue.retry();
 
 /** Forget the files that are done or failed. */

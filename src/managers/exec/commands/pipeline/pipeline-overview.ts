@@ -18,6 +18,7 @@
  * sizes a dashboard; it is not a data listing.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { QUEUES_PATH } from '../../../../lib/paths.ts';
 import { basename, join } from '@std/path';
 import { instancesRoot } from './lib.ts';
@@ -373,6 +374,7 @@ export const readPipelineOverview = async (cmd: Command): Promise<PipelineOvervi
 };
 
 export const pipelineOverview = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const payload = await readPipelineOverview(cmd);
   const { instances: { total, byStatus, byPipeline }, steps: { byStatus: stepsByStatus }, queues, quiet, held, completions, coverage } = payload;
 

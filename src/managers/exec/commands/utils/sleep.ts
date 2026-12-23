@@ -1,17 +1,19 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { isTerminatingSignal } from '../../signal.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const sleep = async (cmd: Command): CmdReturn => {
-  if (cmd.args.length < 1) {
+  const [seconds] = parseArgs(cmd.args)._;
+  if (seconds === undefined) {
     await cmd.writeError('sleep: missing operand\n');
     return 1;
   }
 
-  const duration = Number.parseFloat(cmd.args[0]);
+  const duration = Number.parseFloat(seconds);
 
   if (Number.isNaN(duration) || duration < 0) {
-    await cmd.writeError(`sleep: invalid time interval '${cmd.args[0]}'\n`);
+    await cmd.writeError(`sleep: invalid time interval '${seconds}'\n`);
     return 1;
   }
 

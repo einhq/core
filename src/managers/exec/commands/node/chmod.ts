@@ -1,5 +1,5 @@
 import { resolve } from '@std/path';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { chmodToMode } from '../../../../lib/mode/mod.ts';
 import { NodePropsUpdate } from '../../../../vfs/mod.ts';
 import type { Command } from '../../command.ts';
@@ -7,13 +7,10 @@ import type { CmdReturn } from '../../types.ts';
 import { applySubtree } from './access/walk.ts';
 
 export const chmod = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['L', 'r', 'R'],
     alias: { r: 'R' },
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const recursive = flags.r;
   const [flagsMode, ...pathArgs] = flags._;

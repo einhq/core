@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { GROUPS_PATH } from '../../../../lib/paths.ts';
@@ -10,6 +11,7 @@ import type { Whoami } from '../../../../lib/api/mod.ts';
 import { heldShareLinks } from '../node/access/links.ts';
 
 export const userWhoami = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const uid = cmd.access.uid;
 
   try {

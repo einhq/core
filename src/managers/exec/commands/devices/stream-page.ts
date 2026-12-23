@@ -14,6 +14,7 @@
  * <id> <json>` hands it a message (`ScreenMessage`, for a slideshow). That is how a screen's controls step through a slideshow,
  * say what it shows and move in its video.
  */
+import { UnknownFlagsError } from '../../../../lib/args/mod.ts';
 import type { ScreenState, StreamedPage } from '../../../../lib/api/devices.ts';
 import { readSettings } from '../../../../lib/config/read-settings.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
@@ -65,7 +66,8 @@ const control = async (cmd: Command, flag: string, id: string | undefined, rest:
 export const streamPage = async (cmd: Command): CmdReturn => {
   const flag = cmd.args[0];
   if (flag === '--press' || flag === '--state' || flag === '--message') return await control(cmd, flag, cmd.args[1], cmd.args.slice(2));
-  const route = cmd.args[0];
+  if (flag?.startsWith('-')) throw new UnknownFlagsError([flag]);
+  const route = flag;
   if (!route?.startsWith('/') || cmd.args.length > 1) {
     await cmd.writeError('usage: stream-page <route>\n');
     return 2;

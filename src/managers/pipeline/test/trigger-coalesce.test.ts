@@ -14,12 +14,13 @@ import { assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import type { PoolJob } from '../../../registries/pool/mod.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
 const EVENT = 'test.aggregate.changed';
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 20000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -119,16 +120,16 @@ Deno.test({
       assertEquals(await runs(), 2, 'still the second run while it is live');
 
       // One further run — the folded arrivals, not one run each.
-      await waitFor(async () => (await runs()) === 3, 'the rerun', 30000);
-      await waitFor(async () => (await instanceStatus(nodeId)) === 'completed', 'rerun completion', 30000);
+      await waitFor(async () => (await runs()) === 3, 'the rerun');
+      await waitFor(async () => (await instanceStatus(nodeId)) === 'completed', 'rerun completion');
       await new Promise((r) => setTimeout(r, 2500));
       assertEquals(await runs(), 3, 'three folded arrivals are one rerun');
     });
 
     await t.step('a trigger right after completion starts a fresh run — there is no grace window', async () => {
       await announce('/work/album', 'D0');
-      await waitFor(async () => (await runs()) === 4, 'a run after completion', 30000);
-      await waitFor(async () => (await instanceStatus(nodeId)) === 'completed', 'fourth instance completion', 30000);
+      await waitFor(async () => (await runs()) === 4, 'a run after completion');
+      await waitFor(async () => (await instanceStatus(nodeId)) === 'completed', 'fourth instance completion');
     });
   } finally {
     await harness.stop();

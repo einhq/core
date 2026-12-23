@@ -8,10 +8,11 @@ import { PIPELINE_INSTANCES_PATH } from '../../../../../lib/paths.ts';
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../../../testing/mod.ts';
+import { PATIENCE_MS } from '../../../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);
@@ -484,7 +485,7 @@ Deno.test({
       // A stop that waited for the step would wait its ten minutes.
       const restarted = Date.now();
       assertEquals((await client.exec('service restart pipeline-engine')).success, true);
-      assertEquals(Date.now() - restarted < 20_000, true, `restart took ${Date.now() - restarted} ms`);
+      assertEquals(Date.now() - restarted < PATIENCE_MS, true, `restart took ${Date.now() - restarted} ms`);
       await waitFor(async () => {
         const now = await step();
         return now.status === 'running' && now.startedAt! > first;

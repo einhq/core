@@ -9,7 +9,7 @@
  */
 
 import { encodeBase64 } from '@std/encoding/base64';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import { operands } from '../../input.ts';
 import { signalExitCode } from '../../signal.ts';
@@ -129,14 +129,11 @@ const concat = (a: Uint8Array, b: Uint8Array): Uint8Array => {
 };
 
 export const base64 = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     alias: { d: 'decode', i: 'ignore-garbage', w: 'wrap' },
     boolean: ['decode', 'ignore-garbage'],
     string: ['wrap'],
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const files = flags._.map(String);
   if (files.length > 1) {

@@ -33,9 +33,15 @@ export type FileTier = 'disk' | 'volatile' | 'db';
 export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {
   /**
    * Put `content` in place of what `id` holds, creating it when it is not there. The change is one
-   * step, once all of it has come: whoever reads meanwhile gets the content before or after, and a
-   * stream that breaks off or a stop part-way leaves the one or the other. An SFTP server's file is
-   * written in place instead, as it comes.
+   * step, once all of it has come: whoever opens it meanwhile gets the content before or after, and a
+   * stream that breaks off or a stop part-way leaves the one or the other. On an SFTP server that
+   * cannot rename over a file it is written in place instead, as it comes.
    */
   replace(id: string, content: Content, opts: ResourceOptions): Promise<void>;
+
+  /**
+   * The ids whose new content `init` finished putting in place, where a stop had cut {@link replace}
+   * short: what is known of their content elsewhere is of the old.
+   */
+  finished?(): string[];
 }

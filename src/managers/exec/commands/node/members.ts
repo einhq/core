@@ -5,16 +5,14 @@
  */
 
 import { resolve } from '@std/path';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { ContainerListing } from '../../../../lib/containers/types.ts';
 import { containerListing } from '../../../../lib/search/containers.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const members = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const [arg] = flags._.map(String);
   if (!arg) {
     await cmd.writeError('members: expected a path\n');

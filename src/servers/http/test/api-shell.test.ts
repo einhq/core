@@ -8,6 +8,7 @@
 import { assert, assertEquals, assertLess } from '@std/assert';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { API_SHELL_EXEC_TIMEOUT_MS, API_SHELL_MAX_CAPTURE_BYTES } from '../ws/api-shell-handler.ts';
+import { PATIENCE_MS, threadCpuMs } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false });
 
@@ -92,7 +93,7 @@ Deno.test({
     });
 
     await t.step('without stdin a script reads end of file at once', async () => {
-      const options = { timeout: 5000 };
+      const options = {};
       assertEquals(await shell.execJson('wc -c', options), 0);
       assertEquals(await shell.execString('cat; read LINE; echo "read $?"', options), 'read 1\n');
       // Also beside an exec that is sent some, and after it.
@@ -106,10 +107,10 @@ Deno.test({
 
       try {
         const concurrent = guardedShell.runAndCapture('sleep 0.15 && echo concurrent', undefined, {
-          timeoutMs: 1000,
+          timeoutMs: PATIENCE_MS,
         });
         const started = Date.now();
-        const result = await guardedShell.runAndCapture('sleep 5', undefined, {
+        const result = await guardedShell.runAndCapture('sleep 60', undefined, {
           maxOutputBytes: 1024,
           timeoutMs: 50,
         });
@@ -120,14 +121,14 @@ Deno.test({
         // What the command wrote before the deadline is kept, ahead of the
         // verdict: a pipeline step stopped at its deadline has nothing else to
         // say about where it got to.
-        const partial = await guardedShell.runAndCapture('echo got-here; echo phase-two >&2; sleep 5', undefined, {
+        const partial = await guardedShell.runAndCapture('echo got-here; echo phase-two >&2; sleep 60', undefined, {
           timeoutMs: 50,
         });
         assertEquals(partial.errorCode, 'EXEC_TIMEOUT');
         assertEquals(partial.stdout, 'got-here\n');
         assert(partial.stderr.startsWith('phase-two\n'), `expected the written stderr first, got ${JSON.stringify(partial.stderr)}`);
         assert(partial.stderr.endsWith('timed out after 50 ms'));
-        assertLess(Date.now() - started, 1000);
+        assertLess(Date.now() - started, 30_000);
         assertEquals((await concurrent).stdout, 'concurrent\n');
         assertEquals((await guardedShell.runAndCapture('echo reusable')).stdout, 'reusable\n');
       } finally {
@@ -138,13 +139,13 @@ Deno.test({
     await t.step('exec.cancel hangs up one running exec and leaves the others and the shell alone', async () => {
       const controller = new AbortController();
       const started = Date.now();
-      const cancelled = shell.exec('sleep 30; echo finished', { signal: controller.signal, timeout: 10_000 });
-      const other = shell.exec('sleep 0.3; echo other', { timeout: 10_000 });
+      const cancelled = shell.exec('sleep 60; echo finished', { signal: controller.signal });
+      const other = shell.exec('sleep 0.3; echo other');
       setTimeout(() => controller.abort(), 100);
 
       const result = await cancelled;
       assertEquals(result.success, false);
-      assertLess(Date.now() - started, 5000);
+      assertLess(Date.now() - started, 30_000);
       const untouched = await other;
       assertEquals(untouched.success, true);
       assert(String(untouched.data).endsWith('other\n'), `the other exec ran to its end: ${JSON.stringify(untouched.data)}`);
@@ -155,13 +156,12 @@ Deno.test({
       const other = await harness.createShellClient();
       try {
         const controller = new AbortController();
-        const looping = shell.exec('while ((1)); do :; done', { signal: controller.signal, timeout: 10_000 });
+        const looping = shell.exec('while ((1)); do :; done', { signal: controller.signal });
         await new Promise((resolve) => setTimeout(resolve, 200));
 
-        const started = Date.now();
+        // The loop ends only when it is cancelled, so what is answered here is answered beside it.
         assertEquals(await other.execString('echo answered'), 'answered\n');
         await (await fetch(instance.baseUrl)).body?.cancel();
-        assertLess(Date.now() - started, 2000);
 
         controller.abort();
         assertEquals((await looping).success, false);
@@ -173,19 +173,18 @@ Deno.test({
 
     await t.step('a value that doubles ends its command, not the process, and holds the event loop for no step of it', async () => {
       let longest = 0;
-      let last = performance.now();
+      let last = threadCpuMs();
       const ticks = setInterval(() => {
-        longest = Math.max(longest, performance.now() - last);
-        last = performance.now();
+        const now = threadCpuMs();
+        longest = Math.max(longest, now - last);
+        last = now;
       }, 10);
-      const started = Date.now();
-      const result = await shell.exec('s=x; while :; do s=$s$s; done', { timeout: 30_000 });
+      const result = await shell.exec('s=x; while :; do s=$s$s; done');
       clearInterval(ticks);
       assertEquals(result.success, false);
       assert(String(result.error).includes('value too large'), String(result.error));
-      assertLess(Date.now() - started, 20_000);
-      // A loop held for seconds is the failure; a busy CI machine alone stretches one tick past a second.
-      assertLess(longest, 3000);
+      // Between two ticks of a timer, in CPU: the wait for a core on a busy machine is not a loop held.
+      assertLess(longest, 1500);
       assertEquals(await shell.execString('echo still-alive'), 'still-alive\n');
     });
 

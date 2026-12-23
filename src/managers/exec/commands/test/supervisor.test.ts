@@ -13,7 +13,7 @@ let client: ShellClient;
 
 type Request = { method: string; path: string; authorization: string | null; body: unknown };
 
-/** A stand-in supervisor: what it was asked, and its answers, a refusal for an install of llm. */
+/** A stand-in supervisor: what it was asked, and its answers, a refusal for an install and a removal of llm. */
 const standIn = () => {
   const requests: Request[] = [];
   const server = Deno.serve({ hostname: '127.0.0.1', port: 0, onListen: () => {} }, async (request) => {
@@ -62,9 +62,11 @@ const standIn = () => {
           note: 'Not answering yet',
         }],
         job: null,
+        byHand: { command: '/home/anna/ein/setup.sh', why: 'An update from EiN cannot write the files that start it at boot.' },
       });
     }
     if (path === '/v0/install/llm') return Response.json({ error: 'the language model is installed already' }, { status: 409 });
+    if (path === '/v0/remove/llm') return Response.json({ error: 'the language model is not installed' }, { status: 409 });
     return Response.json({ job: { id: '1', args: [], by: 'admin', startedAt: '' } }, { status: 202 });
   });
   return { requests, server, url: `http://127.0.0.1:${server.addr.port}` };
@@ -92,15 +94,26 @@ Deno.test({ name: 'supervisor', sanitizeResources: false, sanitizeOps: false }, 
       assertStringIncludes(said, 'core       running · ghcr.io/einhq/core:0.1.1 · update to 0.1.2');
       assertStringIncludes(said, 'db         running · ghcr.io/einhq/db:0.1.0\n');
       assertStringIncludes(said, 'nominatim  running · the map of europe/faroe-islands · Not answering yet\n');
+      assertStringIncludes(said, 'Run /home/anna/ein/setup.sh once on the machine itself. An update from EiN cannot write the files that start it at boot.\n');
     });
 
-    await t.step('install and update ask for what they name, saying who asks', async () => {
+    await t.step('install, remove and update ask for what they name, saying who asks', async () => {
       assert((await client.exec('supervisor install ems')).success);
       assertEquals(supervisor.requests.at(-1)?.path, '/v0/install/ems');
       assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin' });
       assert((await client.exec('supervisor install nominatim europe/sweden')).success);
       assertEquals(supervisor.requests.at(-1)?.path, '/v0/install/nominatim');
       assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin', region: 'europe/sweden' });
+      assert((await client.exec('supervisor remove ems')).success);
+      assertEquals(supervisor.requests.at(-1), {
+        method: 'POST',
+        path: '/v0/remove/ems',
+        authorization: 'Bearer a-supervisor-key',
+        body: { by: 'admin' },
+      });
+      const asked = supervisor.requests.length;
+      assertEquals((await client.exec('supervisor remove')).success, false);
+      assertEquals(supervisor.requests.length, asked);
       assert((await client.exec('supervisor update core db')).success);
       assertEquals(supervisor.requests.at(-1)?.path, '/v0/update');
       assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin', services: ['core', 'db'] });
@@ -112,6 +125,9 @@ Deno.test({ name: 'supervisor', sanitizeResources: false, sanitizeOps: false }, 
       const result = await client.exec('JSON_OUTPUT=0 supervisor install llm');
       assertEquals(result.success, false);
       assertStringIncludes(`${result.data}${result.error ?? ''}`, 'the language model is installed already');
+      const removal = await client.exec('JSON_OUTPUT=0 supervisor remove llm');
+      assertEquals(removal.success, false);
+      assertStringIncludes(`${removal.data}${removal.error ?? ''}`, 'the language model is not installed');
     });
 
     await t.step('an address put before the command is not asked, nor given the key', async () => {

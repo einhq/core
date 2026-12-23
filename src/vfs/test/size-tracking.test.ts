@@ -8,6 +8,7 @@ import { assert, assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
 import type { NodeEvent } from '../mod.ts';
+import { PATIENCE_MS } from '../../testing/patience.ts';
 
 const enc = new TextEncoder();
 
@@ -20,7 +21,7 @@ Deno.test('write-time size tracking', async (t) => {
     events.push(event);
   });
 
-  const waitFor = async (pred: () => boolean, ms = 2000) => {
+  const waitFor = async (pred: () => boolean, ms = PATIENCE_MS) => {
     const start = Date.now();
     while (!pred()) {
       if (Date.now() - start > ms) throw new Error('timed out waiting for event');

@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { SERVICES_PATH } from '../../../../lib/paths.ts';
 import { basename, dirname, join } from '@std/path';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
@@ -6,8 +7,7 @@ import { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 
 export const serviceAdd = async (cmd: Command): CmdReturn => {
-  const serviceName = cmd.args[0];
-  const scriptPath = cmd.args[1];
+  const [serviceName, scriptPath] = parseArgs(cmd.args)._;
 
   if (!serviceName) {
     await cmd.writeError('service add: missing service name\n');

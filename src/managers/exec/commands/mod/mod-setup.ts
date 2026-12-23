@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ETC_PATH, PIPELINES_PATH, SERVICES_PATH, WWW_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
 import { toText } from '@std/streams/to-text';
@@ -15,7 +16,8 @@ import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 import { placePathLine } from './path-line.ts';
 import { pruneVanishedModules } from './prune.ts';
-import { isLinkedEtc, linkModuleFiles } from './module-links.ts';
+import { installEtcFiles } from './etc-files.ts';
+import { linkModuleFiles } from './module-links.ts';
 import { rebuildModulePages } from './module-pages.ts';
 import { recordModuleSetup } from '../../../../modules/setup-state.ts';
 import { clearModuleAudienceCache, readModuleGroups } from '../../../../modules/audience.ts';
@@ -87,9 +89,10 @@ const setupAll = async (cmd: Command): Promise<number> => {
 };
 
 export const modSetup = async (cmd: Command): CmdReturn => {
-  const name = cmd.args[0];
+  const flags = parseArgs(cmd.args, { boolean: ['all'] });
+  const [name] = flags._;
 
-  if (name === '--all') return await setupAll(cmd);
+  if (flags.all) return await setupAll(cmd);
 
   if (!name) {
     await cmd.writeError('mod setup: missing module name\n');
@@ -205,27 +208,8 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
     }
   }
 
-  // 1. Copy etc/ files to /etc (no replace)
-  const etcPath = join(modulePath, 'etc');
-  if (await cmd.sys.vfs.exists(cmd.access, etcPath)) {
-    const etcChildren = await cmd.sys.vfs.children(cmd.access, etcPath);
-    for (const child of etcChildren) {
-      // Its settings and drop-in directories are linked instead (step 6), so removing the module takes them back.
-      if (isLinkedEtc(child.name)) continue;
-      const srcPath = join(etcPath, child.name);
-      const destPath = join(cmd.env.ETC_PATH, child.name);
-      if (await cmd.sys.vfs.exists(cmd.access, destPath)) {
-        if (!cmd.json) await cmd.write(`  etc/${child.name} already exists, skipping\n`);
-      } else {
-        const res = await cmd.execute(`cp ${srcPath} ${destPath}`);
-        if (res.code !== 0) {
-          await fail(`failed to copy etc/${child.name}: ${res.stderr}`);
-        } else {
-          if (!cmd.json) await cmd.write(`  Copied etc/${child.name} to ${destPath}\n`);
-        }
-      }
-    }
-  }
+  // 1. Put its etc/ files in /etc, replacing those nobody has changed there
+  for (const problem of await installEtcFiles(cmd, manifest, modulePath)) await fail(problem);
 
   // 2. Put bin/ on PATH: in /etc/bashrc, or for a module kept to groups in theirs
   const binPath = join(modulePath, 'bin');

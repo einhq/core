@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { CORE_NODE_TYPES } from '../../../../lib/reference/node-types.ts';
 import { NODE_TYPE_COMMAND } from '../../../../vfs/types/command.ts';
 import type { NodeTypeDoc } from '../../../../lib/reference/types.ts';
@@ -11,6 +12,7 @@ import type { NodeTypeReference } from '../../../../lib/api/docs.ts';
  * the list cannot fall behind the archive.
  */
 export const docsNodeTypes = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   try {
     const [described, buckets] = await Promise.all([
       describedBy<NodeTypeDoc>(cmd, CORE_NODE_TYPES, 'nodeTypes'),

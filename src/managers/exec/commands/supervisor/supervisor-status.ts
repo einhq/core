@@ -1,11 +1,12 @@
 /**
  * supervisor status — the services beside EiN as the supervisor sees them: each one's container,
  * image and release, the newer release an update would install, what the modules ask of it, and the
- * install or update it runs or last ran. In
- * an installation without a supervisor it says so, and JSON says `configured: false`; a supervisor
+ * install, update or removal it runs or last ran; and what setup.sh is to be run on the machine
+ * itself for. In an installation without a supervisor it says so, and JSON says `configured: false`; a supervisor
  * that does not answer is a failure, and in JSON an answer with `error`, as a page shows it.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { SupervisedService, SupervisorStatus } from '../../../../lib/api/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -30,6 +31,7 @@ const describe = (service: SupervisedService): string => {
 };
 
 export const supervisorStatus = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   if (!await supervisorUrl(cmd)) {
     if (cmd.json) {
       await cmd.writeJSON({ configured: false, services: [], job: null } satisfies SupervisorStatus);
@@ -61,6 +63,7 @@ export const supervisorStatus = async (cmd: Command): CmdReturn => {
     status.updateAt ? `Every service with an update is updated each night at ${status.updateAt}.\n` : 'The services are updated only when asked.\n',
   );
   if (status.checkError) await cmd.write(`GitHub's registry did not answer for every service: ${status.checkError}\n`);
+  if (status.byHand) await cmd.write(`Run ${status.byHand.command} once on the machine itself. ${status.byHand.why}\n`);
   const job = status.job;
   if (job) {
     const what = `setup.sh ${job.args.join(' ')}, asked by ${job.by} at ${job.startedAt}`;

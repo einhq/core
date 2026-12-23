@@ -138,12 +138,13 @@ export type GroupUpdated = { groupname: string; updated: { title?: string; descr
 /**
  * `user-rename`: the account under its new username, how many softlinks followed, the settings and
  * the modules kept to its own group that named it, and the `renamed-*` commands, by what follows the
- * dash, that wrote the new name in what their modules keep.
+ * dash, that wrote the new name in what their modules keep. `warnings` is what still has the old name
+ * and why, a line each: what could not be written, and what is for a person to change.
  */
-export type UserRenamed = { from: string; username: string; uid: UserId; relinked: number; settings: string[]; modules: string[]; followed: string[] };
+export type UserRenamed = { from: string; username: string; uid: UserId; relinked: number; settings: string[]; modules: string[]; followed: string[]; warnings: string[] };
 
 /** `group-rename`: as `user-rename`, for a group. */
-export type GroupRenamed = { from: string; groupname: string; gid: GroupId; relinked: number; settings: string[]; modules: string[]; followed: string[] };
+export type GroupRenamed = { from: string; groupname: string; gid: GroupId; relinked: number; settings: string[]; modules: string[]; followed: string[]; warnings: string[] };
 
 /**
  * `user-disable`, `user-enable`: whether the account is now refused sign-in; whether disabling

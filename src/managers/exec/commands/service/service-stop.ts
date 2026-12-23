@@ -1,8 +1,9 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 
 export const serviceStop = async (cmd: Command): CmdReturn => {
-  const serviceName = cmd.args[0];
+  const [serviceName] = parseArgs(cmd.args)._;
 
   if (!serviceName) {
     await cmd.writeError('service stop: missing service name\n');

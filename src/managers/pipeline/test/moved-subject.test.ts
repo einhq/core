@@ -13,10 +13,11 @@ import { assertEquals } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { isLiveInstance, type PipelineInstanceAttrs } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

@@ -8,6 +8,7 @@
  * census, which sums each tier's files; the database's figures are live, from `pg_database_size` and `pg_total_relation_size`.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { type DiskEntry, type NodesEntry, percent, rate, within } from '../../../../lib/metrics/mod.ts';
 import type { DatabaseTable, DiskUsage, StorageTier } from '../../../../lib/api/system.ts';
 import type { Command } from '../../command.ts';
@@ -92,6 +93,7 @@ const writeTiers = async (cmd: Command, tiers: StorageTier[]): Promise<void> => 
 };
 
 export const df = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const usage = await readDiskUsage(cmd);
 
   if (cmd.json) {

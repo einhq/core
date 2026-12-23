@@ -1,8 +1,9 @@
 /** The XML WebDAV requests are read from, and its answers written in. */
 
-import { assertEquals, assertThrows } from '@std/assert';
+import { assertEquals, assertLess, assertThrows } from '@std/assert';
 import { parseXml, propElement, XmlError, xmlEscape } from '../dav/xml.ts';
 import { propRequest } from '../dav/propfind.ts';
+import { threadCpuMs } from '../../../testing/patience.ts';
 
 Deno.test('a propfind reads with prefixed and default namespaces alike', () => {
   const prefixed = parseXml('<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><x:colour xmlns:x="urn:example:x"/></d:prop></d:propfind>');
@@ -44,19 +45,21 @@ Deno.test('the reader stops at a depth and a number of elements no request comes
   assertThrows(() => parseXml('<a>'.repeat(65) + '</a>'.repeat(65)), XmlError, 'levels');
   assertThrows(() => parseXml(`<a>${'<b/>'.repeat(10_000)}</a>`), XmlError, 'elements');
   // A long malformed tag is read once, not backtracked over.
-  const started = performance.now();
+  const before = threadCpuMs();
   assertThrows(() => parseXml(`<a${' '.repeat(200_000)}`), XmlError);
-  assertEquals(performance.now() - started < 1000, true);
+  assertLess(threadCpuMs() - before, 1000);
 });
 
 Deno.test('many namespace declarations cost no more than few, and a tag takes a bounded number of attributes', () => {
-  const declarations = Array.from({ length: 60 }, (_, i) => ` xmlns:p${i}="urn:example:${i}"`).join('');
-  const body = `<a xmlns="DAV:">${`<b${declarations}><c/></b>`.repeat(3000)}</a>`;
-  const started = performance.now();
+  // 3,600 namespaces in scope for each of 9,000 elements: a reader that copied them into each would spend seconds.
+  const opened = Array.from({ length: 60 }, (_, level) => `<b${Array.from({ length: 60 }, (_, i) => ` xmlns:p${level}-${i}="urn:example:${i}"`).join('')}>`).join('');
+  const body = `<a xmlns="DAV:">${opened}${'<c/>'.repeat(9000)}${'</b>'.repeat(60)}</a>`;
+  const before = threadCpuMs();
   const root = parseXml(body);
-  assertEquals(root.children.length, 3000);
-  assertEquals(root.children[0].children[0].ns, 'DAV:');
-  assertEquals(performance.now() - started < 1000, true);
+  let innermost = root;
+  while (innermost.children.length === 1) innermost = innermost.children[0];
+  assertEquals([innermost.children.length, innermost.children[0].ns], [9000, 'DAV:']);
+  assertLess(threadCpuMs() - before, 1000);
 
   const tooMany = Array.from({ length: 65 }, (_, i) => ` a${i}="x"`).join('');
   assertThrows(() => parseXml(`<a${tooMany}/>`), XmlError, 'attributes');

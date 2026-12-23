@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { mayUseModule, readModuleGroups } from '../../../../modules/audience.ts';
 import { MODULE_API_VERSION, type ModuleManifest, readManifests, readModJson } from '../../../../modules/mod.ts';
@@ -14,7 +15,7 @@ const dependentsOf = (name: string, manifests: Map<string, ModuleManifest>): str
     .sort((a, b) => a.localeCompare(b));
 
 export const modInfo = async (cmd: Command): CmdReturn => {
-  const name = cmd.args[0];
+  const [name] = parseArgs(cmd.args)._;
 
   if (!name) {
     await cmd.writeError('mod-info: module name required\n');

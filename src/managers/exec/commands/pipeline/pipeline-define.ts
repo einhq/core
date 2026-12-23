@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { PIPELINES_PATH } from '../../../../lib/paths.ts';
 import { basename, dirname, join, resolve } from '@std/path';
 import { toText } from '@std/streams/to-text';
@@ -8,13 +9,14 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const pipelineDefine = async (cmd: Command): CmdReturn => {
-  if (!cmd.args[0]) {
+  const [yamlArg] = parseArgs(cmd.args)._;
+  if (!yamlArg) {
     await cmd.writeError('pipeline-define: missing yaml path\n');
     return 1;
   }
   // Absolute, because the definition is a link to it and a relative link resolves from the
   // definitions directory.
-  const yamlPath = resolve(cmd.cwd, cmd.args[0]);
+  const yamlPath = resolve(cmd.cwd, yamlArg);
 
   let yamlContent: string;
   try {

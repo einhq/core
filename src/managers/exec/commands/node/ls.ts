@@ -1,5 +1,5 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { stampToObject } from '../../../../lib/datetime/mod.ts';
 import { getModeString } from '../../../../lib/mode/mode.ts';
 import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
@@ -163,14 +163,10 @@ const longListing = (cmd: Command, entries: NodeChildEntry[], flags: LsFlags, uc
 };
 
 export const ls = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['l', 'a', 'A', 'r', 'L', 'C', 'd', 'h', '1'],
     string: ['limit', 'after'],
-    unknown: collectUnknownFlags(unknown),
   });
-
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const operands = flags._.length > 0 ? flags._.map(String) : ['.'];
   // -d lists the operands themselves, together, so several of them make one listing.

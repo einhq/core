@@ -1,20 +1,18 @@
 import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { UserRenamed } from '../../../../lib/api/users.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMINS_DIR, isMembership, MEMBERS_DIR } from '../../../../lib/auth/member-gids.ts';
 import { userRole } from '../../../../lib/auth/roles.ts';
 import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings, warnings } from './rename.ts';
 import { endSessionsOf } from './sessions.ts';
 
 export const userRename = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const [from, to] = flags._.map(String);
   const fail = async (message: string): Promise<number> => {
     await cmd.writeError(`user rename: ${message}\n`);
@@ -58,14 +56,15 @@ export const userRename = async (cmd: Command): CmdReturn => {
     if (name === from) await vfs.update<UserAttrs>(cmd.access, join(cmd.env.USERS_PATH, to), { attrs: { name: to } });
     if (own?.node.attrs.title === from) await vfs.update<GroupAttrs>(cmd.access, join(cmd.env.GROUPS_PATH, to), { attrs: { title: to } });
 
-    const settings = await renameInSettings(cmd, 'user', from, to);
-    if (own) settings.push(...await renameInSettings(cmd, 'group', from, to));
+    const { lines, warn } = warnings(cmd);
+    const settings = await renameInSettings(cmd, warn, 'user', from, to);
+    if (own) settings.push(...await renameInSettings(cmd, warn, 'group', from, to));
     const modules = own ? await renameInModuleGroups(cmd, from, to) : [];
     // The group first, so that what the account's name is kept in is where the group's new name says.
-    const withGroup = own ? await renameInModules(cmd, 'group', from, to) : undefined;
-    const followed = (await renameInModules(cmd, 'user', from, to)).filter((command) => withGroup?.includes(command) ?? true);
+    const withGroup = own ? await renameInModules(cmd, warn, 'group', from, to) : undefined;
+    const followed = (await renameInModules(cmd, warn, 'user', from, to)).filter((command) => withGroup?.includes(command) ?? true);
 
-    if (cmd.json) await cmd.writeJSON({ from, username: to, uid, relinked, settings, modules, followed } satisfies UserRenamed);
+    if (cmd.json) await cmd.writeJSON({ from, username: to, uid, relinked, settings, modules, followed, warnings: lines } satisfies UserRenamed);
     else await cmd.write(`User '${from}' is '${to}' now, and signs in with it; ${relinked} link(s) followed\n`);
 
     // Last, since the caller may be the account itself: its open shells have its old home as theirs.

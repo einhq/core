@@ -14,6 +14,7 @@ import { createTestVfs } from '../../../../testing/mod.ts';
 import type { LocalNodeVFS } from '../../../../vfs/mod.ts';
 import type { Command } from '../../command.ts';
 import { tail } from '../utils/tail.ts';
+import { PATIENCE_MS } from '../../../../testing/patience.ts';
 
 const enc = new TextEncoder();
 
@@ -53,7 +54,7 @@ function makeCmd(vfs: LocalNodeVFS, args: string[]) {
   };
 }
 
-const waitFor = async (pred: () => boolean, ms = 2000) => {
+const waitFor = async (pred: () => boolean, ms = PATIENCE_MS) => {
   const start = Date.now();
   while (!pred()) {
     if (Date.now() - start > ms) throw new Error('timed out');

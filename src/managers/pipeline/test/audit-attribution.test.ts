@@ -15,13 +15,14 @@ import { ADMIN_ACCESS, ADMIN_UID } from '../../../lib/access/mod.ts';
 import { SystemTestHarness, testCommands } from '../../../testing/mod.ts';
 import type { AuditEntry } from '../../../lib/api/audit.ts';
 import type { PipelineInstanceAttrs } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const harness = new SystemTestHarness({ ssh: false, boot: true });
 
 const TEST_MIME = 'application/x-testattribution';
 const PERSON_UID = 2000;
 
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 15000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   while (!(await predicate())) {
     if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${what}`);

@@ -58,7 +58,7 @@ export type ServiceInstance = {
    * `ServiceManager.runServiceScript`.
    */
   hangup: AbortController;
-  /** Settles when the script has exited, however it did; what a stop waits on. */
+  /** Settles when the script being stopped and its background jobs have ended; what a stop waits on. */
   exited: PromiseWithResolvers<void>;
   startedAt: number;
   restartCount: number;

@@ -25,6 +25,7 @@ import type { PoolFailOptions, PoolJob, PoolJobId } from '../../../registries/po
 import type { NodeVFS } from '../../../vfs/node-vfs.ts';
 import type { RunAndCaptureOptions, RunAndCaptureResult, TtyIf } from '../../exec/types.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs, PoolJobParams } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const POOL_ID = 'settlepool';
 const POOL_PATH = `${POOLS_PATH}/settlepool`;
@@ -142,7 +143,7 @@ async function settle(scenario: Scenario): Promise<{ step: PipelineStepAttrs; jo
   // The step flips status before the release is even attempted, so waiting on it
   // alone would stop the worker mid-retry and let `stop()` hand the job back
   // itself. Wait for the release attempts to stop coming instead.
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + PATIENCE_MS;
   let quietSince = Date.now();
   let seen = vfs.releaseCalls;
 
@@ -261,7 +262,7 @@ async function kindWorker(
 
   const step = (i: number) => vfs.nodes.get(jobs[i].stepPath) as unknown as PipelineStepAttrs;
   const until = async (what: string, done: () => boolean | Promise<boolean>) => {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + PATIENCE_MS;
     while (!(await done())) {
       if (Date.now() > deadline) throw new Error(`never: ${what}`);
       await new Promise((r) => setTimeout(r, 20));
@@ -439,7 +440,7 @@ async function startHanging(opts: { maxAttempts?: number; leaseMs?: number } = {
   const worker = new PoolWorker(vfs as unknown as NodeVFS, tty, { poolPath: POOL_PATH, concurrency: 1, leaseMs: opts.leaseMs });
   await worker.start();
 
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + PATIENCE_MS;
   while ((vfs.nodes.get(STEP_PATH) as unknown as PipelineStepAttrs).status !== 'running') {
     if (Date.now() > deadline) throw new Error('worker never started the step');
     await new Promise((resolve) => setTimeout(resolve, 10));

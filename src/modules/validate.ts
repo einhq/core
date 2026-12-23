@@ -101,6 +101,21 @@ export const checkServices = (manifest: ModuleManifest): ValidationResult => {
   return { errors, warnings: [] };
 };
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/** Check `etcVersions`, each an `etc/` file's name and the SHA-256 checksums of versions of it. */
+export const checkEtcVersions = (manifest: ModuleManifest): ValidationResult => {
+  const versions: unknown = manifest.etcVersions;
+  if (versions === undefined) return { errors: [], warnings: [] };
+  if (typeof versions !== 'object' || versions === null || Array.isArray(versions)) {
+    return { errors: [`${manifest.name}: etcVersions must map a file in etc/ to the checksums of its versions`], warnings: [] };
+  }
+  const errors = Object.entries(versions)
+    .filter(([, sums]) => !Array.isArray(sums) || !sums.every((sum) => typeof sum === 'string' && SHA256.test(sum)))
+    .map(([file]) => `${manifest.name}: etcVersions['${file}'] must be a list of SHA-256 checksums in lowercase hex`);
+  return { errors, warnings: [] };
+};
+
 /** A module-relative path that stays inside the module, or the reason it is not one. */
 const insideModule = (field: string, value: unknown): string | undefined => {
   if (typeof value !== 'string' || value.length === 0) return `${field} must be a non-empty string`;
@@ -345,6 +360,7 @@ export const validateManifest = async (
     checkServices(manifest),
     await checkDependencies(vfs, access, modulesPath, manifest),
     await checkExports(vfs, access, join(modulesPath, manifest.name), manifest),
+    checkEtcVersions(manifest),
     checkUi(manifest),
     checkConfigOptions(manifest),
     checkReference(manifest),

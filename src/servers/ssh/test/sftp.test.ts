@@ -14,6 +14,7 @@ import { STATUS_CODE } from 'ssh2';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../vfs/types/softlink.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 /** `data`'s SHA-256, in hex. */
 const sha256Hex = async (data: Uint8Array) => encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>)));
@@ -563,7 +564,7 @@ Deno.test({
 
         protocol.channelEOF(sftp.outgoing.id);
 
-        const deadline = Date.now() + 1_000;
+        const deadline = Date.now() + PATIENCE_MS;
         while (sftp.incoming.state !== 'closed' && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }

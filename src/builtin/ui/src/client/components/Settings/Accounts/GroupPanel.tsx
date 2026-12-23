@@ -27,8 +27,11 @@ type GroupPanelProps = {
   administrator: boolean;
   /** After the group is deleted. */
   onDeleted: () => void;
+  /** What still has the old name after the rename that gave it this one. */
+  renameWarnings?: string[];
+  onDismissWarnings: () => void;
   /** After the group has a new name. */
-  onRenamed: (groupname: string) => void;
+  onRenamed: (groupname: string, warnings: string[]) => void;
   /** Opens an account's own page; absent where the reader has none to open. */
   onOpenUser?: (username: string) => void;
 };
@@ -65,7 +68,7 @@ const listOf = (items: ReactNode[]): ReactNode =>
  * groups, and no account's own group, may have a home. A group's admin who is no administrator sees
  * who is in it, and changes that where the group's admins may.
  */
-export function GroupPanel({ group, users, groups, run, administrator, onDeleted, onRenamed, onOpenUser }: GroupPanelProps) {
+export function GroupPanel({ group, users, groups, run, administrator, renameWarnings, onDismissWarnings, onDeleted, onRenamed, onOpenUser }: GroupPanelProps) {
   const name = group.groupname;
   const owner = isPersonalGroup(group, users) ? users.find((user) => user.username === name) : undefined;
 
@@ -117,6 +120,8 @@ export function GroupPanel({ group, users, groups, run, administrator, onDeleted
             users={users}
             groups={groups}
             run={run}
+            warnings={renameWarnings}
+            onDismissWarnings={onDismissWarnings}
             onRenamed={onRenamed}
           />
           <Divider />

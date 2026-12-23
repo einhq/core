@@ -3,7 +3,8 @@
  * name, its folder and its own time, then sent a piece at a time. A piece that fails on the way —
  * the connection dropped, a proxy cut it, the server restarted — is not sent again from the start:
  * the server is asked how much arrived and the upload goes on from there, after a pause that grows
- * while nothing gets through. Pure: the requests go through what the caller gives it.
+ * while nothing gets through. An upload that was aborted or failed goes on the same way when it is sent
+ * again with the `TusHeld` it was sent with. Pure: the requests go through what the caller gives it.
  */
 
 /** The bytes one request carries at most, so a slow connection still sends each in well under a minute. */
@@ -34,6 +35,12 @@ export type TusIo = {
 /** What a sender reads of a file: a browser `File`. */
 type TusFile = Blob & { readonly name: string; readonly lastModified?: number };
 
+/**
+ * What the server holds of a file: where, and until when (ms since the epoch, by this machine's
+ * clock) unless another piece arrives. Empty before the upload has begun; `sendInPieces` fills it in.
+ */
+export type TusHeld = { location?: string; expiresAt?: number };
+
 const TUS = { 'Tus-Resumable': '1.0.0' };
 
 /** The longest server answer a failure repeats. */
@@ -62,10 +69,22 @@ const pieceTransient = (status: number): boolean => transient(status) || status 
 const failure = (answer: TusAnswer, doing: string): Error =>
   new Error(answer.text.trim().slice(0, ERROR_CHARS) || (answer.status === 0 ? `network error ${doing}` : `upload refused (${answer.status})`));
 
+/** `Upload-Expires` by this machine's clock: the time left by the server's own (`Date`), from now. */
+const expiryOf = (answer: TusAnswer): number | undefined => {
+  const expires = Date.parse(answer.header('upload-expires') ?? '');
+  if (Number.isNaN(expires)) return undefined;
+  const serverNow = Date.parse(answer.header('date') ?? '');
+  return Number.isNaN(serverNow) ? expires : Date.now() + expires - serverNow;
+};
+
+const NEVER = new AbortController().signal;
+
 /**
  * Send `file` into the folder `dir` at `endpoint`, calling `progress` with the bytes the server
  * holds and those of the piece on its way. Answers the path it was stored at, which may be a
- * numbered name beside a taken one. An abort through `signal` gives the upload up on the server.
+ * numbered name beside a taken one. With what an earlier try left in `held` it goes on from there, or
+ * starts over when the server no longer has it. An abort through `signal` or a failure leaves the
+ * upload on the server, for `held` to go on from or `giveUp` to remove.
  */
 export async function sendInPieces(
   io: TusIo,
@@ -73,6 +92,7 @@ export async function sendInPieces(
   dir: string,
   progress: (sent: number) => void,
   signal: AbortSignal,
+  held: TusHeld = {},
   endpoint = '/upload/',
 ): Promise<string> {
   const pairs: Record<string, string> = { filename: file.name, dir };
@@ -82,63 +102,83 @@ export async function sendInPieces(
   let failures = 0;
   const pause = async (answer: TusAnswer, doing: string, retries = transient) => {
     if (!retries(answer.status) || ++failures > RETRIES) throw failure(answer, doing);
+    signal.throwIfAborted();
     await io.sleep(RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length) - 1], signal);
   };
 
-  let created: TusAnswer;
-  for (;;) {
-    created = await io.request('POST', endpoint, headers, undefined, undefined, signal);
-    if (created.status === 201) break;
-    await pause(created, 'beginning the upload');
-  }
-  const location = created.header('location');
-  if (!location) throw new Error('the server did not say where the upload is');
-  const done = storedPathOf(created);
-  if (done !== undefined) return done;
-
-  try {
-    let offset = 0;
+  /** Begin the upload; answers the path of a file stored at once, an empty one. */
+  const begin = async (): Promise<string | undefined> => {
     for (;;) {
-      const piece = file.slice(offset, Math.min(offset + PIECE_BYTES, file.size));
-      const at = offset;
-      const answer = await io.request(
-        'PATCH',
-        location,
-        { ...TUS, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },
-        piece,
-        (sent) => progress(at + sent),
-        signal,
-      );
-      if (answer.status === 204) {
-        const stored = storedPathOf(answer);
-        if (stored !== undefined) return stored;
-        offset = Number(answer.header('upload-offset'));
-        failures = 0;
-        progress(offset);
+      // Not aborted on its way: the server may have begun the upload, and only the answer says where.
+      const created = await io.request('POST', endpoint, headers, undefined, undefined, NEVER);
+      if (created.status !== 201) {
+        await pause(created, 'beginning the upload');
         continue;
       }
-      await pause(answer, 'sending a piece', pieceTransient);
-      const refused = answer;
+      held.location = created.header('location') ?? undefined;
+      held.expiresAt = expiryOf(created);
+      if (!held.location) throw new Error('the server did not say where the upload is');
+      signal.throwIfAborted();
+      return storedPathOf(created);
+    }
+  };
 
-      // Where the server is now: as far as the piece got, or done if only its answer was lost.
-      for (;;) {
-        const state = await io.request('HEAD', location, TUS, undefined, undefined, signal);
-        if (state.status === 200) {
-          const stored = storedPathOf(state);
-          if (stored !== undefined) return stored;
-          offset = Number(state.header('upload-offset'));
-          progress(offset);
-          break;
-        }
-        // A last piece whose file could not be stored takes the upload with it; its answer says why.
-        if (state.status === 404) throw refused.text.trim() ? failure(refused, '') : new Error('the upload was lost on the server');
-        await pause(state, 'asking how far the upload got');
+  /** Where the server is: the bytes it holds, the path when the file is stored, undefined when it has no such upload. */
+  const ask = async (): Promise<number | string | undefined> => {
+    for (;;) {
+      const state = await io.request('HEAD', held.location!, TUS, undefined, undefined, signal);
+      if (state.status === 404) return undefined;
+      if (state.status === 200) {
+        held.expiresAt = expiryOf(state);
+        return storedPathOf(state) ?? Number(state.header('upload-offset'));
       }
+      await pause(state, 'asking how far the upload got');
     }
-  } catch (error) {
-    if (signal.aborted) {
-      void io.request('DELETE', location, TUS, undefined, undefined, new AbortController().signal).catch(() => {});
-    }
-    throw error;
+  };
+
+  const reached = held.location ? await ask() : undefined;
+  if (typeof reached === 'string') return reached;
+  let offset = reached ?? 0;
+  progress(offset);
+  if (reached === undefined) {
+    const stored = await begin();
+    if (stored !== undefined) return stored;
   }
+
+  for (;;) {
+    const piece = file.slice(offset, Math.min(offset + PIECE_BYTES, file.size));
+    const at = offset;
+    const answer = await io.request(
+      'PATCH',
+      held.location!,
+      { ...TUS, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' },
+      piece,
+      (sent) => progress(at + sent),
+      signal,
+    );
+    if (answer.status === 204) {
+      const stored = storedPathOf(answer);
+      if (stored !== undefined) return stored;
+      held.expiresAt = expiryOf(answer);
+      offset = Number(answer.header('upload-offset'));
+      failures = 0;
+      progress(offset);
+      continue;
+    }
+    await pause(answer, 'sending a piece', pieceTransient);
+
+    // As far as the piece got, or done if only its answer was lost.
+    const state = await ask();
+    if (typeof state === 'string') return state;
+    // A last piece whose file could not be stored takes the upload with it; its answer says why.
+    if (state === undefined) throw answer.text.trim() ? failure(answer, '') : new Error('the upload was lost on the server');
+    offset = state;
+    progress(offset);
+  }
+}
+
+/** Remove what the server holds of an upload that will not go on. One it cannot be told about expires there. */
+export function giveUp(io: TusIo, held: TusHeld): void {
+  if (!held.location) return;
+  void io.request('DELETE', held.location, TUS, undefined, undefined, NEVER).catch(() => {});
 }

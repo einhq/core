@@ -59,8 +59,8 @@ export interface ExecutionManager extends ManagerIf {
   /** SIGINT to the foreground command(s) on a TTY. Returns how many it reached. */
   interrupt(tty: string): Promise<number>;
 
-  /** Resolve once no command on this TTY is still running, or the timeout elapses. */
-  waitForTty(tty: string, timeoutMs: number): Promise<void>;
+  /** Resolve once no command on this TTY, or with `skipDetached` none but the detached, is still running, or the timeout elapses. */
+  waitForTty(tty: string, timeoutMs: number, opts?: { skipDetached?: boolean }): Promise<void>;
 
   resize(tty: string, rows: number, cols: number): Promise<void>;
 

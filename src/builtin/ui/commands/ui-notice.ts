@@ -1,5 +1,5 @@
 import type { CmdReturn, Command } from '@ein/client';
-import { collectUnknownFlags, NodeNotFoundError, parseArgs, reportUnknownFlags } from '@ein/client';
+import { NodeNotFoundError, parseArgs } from '@ein/client';
 import type { UiNotice } from '@ein/api';
 import { UI_NOTICE_PATH } from '@ein/paths';
 import { toText } from '@std/streams/to-text';
@@ -8,9 +8,7 @@ import { toText } from '@std/streams/to-text';
 export const firstParagraph = (markdown: string): string => markdown.replace(/\r\n?/g, '\n').trim().split(/\n[ \t]*\n/)[0].trim();
 
 export const uiNotice = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['help'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['help'] });
   if (flags.help) {
     await cmd.writeLn(
       `usage: ui-notice\nThe administrator's note to whoever opens EiN: the first paragraph of ${UI_NOTICE_PATH}, which the sign-in page and Home show. Nothing when the file is not there or is empty.`,

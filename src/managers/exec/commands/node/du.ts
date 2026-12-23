@@ -1,5 +1,5 @@
 import { join, resolve } from '@std/path';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
 import type { Node } from '../../../../vfs/mod.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
@@ -22,7 +22,6 @@ const ownSize = (node: Node): number => {
 };
 
 export const du = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     boolean: ['c', 'total', 'h', 'human-readable', 's', 'summarize'],
     alias: {
@@ -30,10 +29,7 @@ export const du = async (cmd: Command): CmdReturn => {
       h: 'human-readable',
       s: 'summarize',
     },
-    unknown: collectUnknownFlags(unknown),
   });
-
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const paths = flags._.length > 0 ? flags._ : ['.'];
   const summarize = flags.summarize;

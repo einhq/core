@@ -2,7 +2,7 @@ import { join } from '@std/path';
 import { ADMIN_ACCESS, ADMIN_UID } from '../../../../lib/access/constants.ts';
 import { isVisitor, verifyAccess } from '../../../../lib/access/verify-access.ts';
 import { type DeviceAppAnswer, type DeviceAttrs, type DeviceConfigAnswer, type DeviceCreated, type DeviceKeyAnswer, deviceName } from '../../../../lib/api/devices.ts';
-import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { accountOfUid } from '../../../../lib/auth/display-account.ts';
 import { DEV_PATH, devicePath } from '../../../../lib/paths.ts';
 import { isDeviceName, newDeviceKey, newPairingCode, readDeviceApp, readDeviceKey, removeDeviceApp, removeDeviceKey } from '../../../devices/mod.ts';
@@ -20,13 +20,10 @@ import { assertDevicesMember, fail, parseTarget, qrSvg, takeAddressLogins } from
  * For members of the `devices` group.
  */
 export const deviceCreate = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
     string: ['label', 'class', 'driver', 'manufacturer', 'model', 'config'],
     collect: ['config'],
-    unknown: collectUnknownFlags(unknown),
   });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
   const typed = flags._.map(String).join(' ').trim();
   const device = deviceName(typed);
   if (!device) return await fail(cmd, 'device-create', 'usage: device-create <name> [--driver tracker|webhook] [--class phone] [--label <text>]');
@@ -100,9 +97,7 @@ deviceCreate.spec = {
  * it takes the change. Changed only while its driver runs, which says which fields are secret.
  */
 export const deviceConfig = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const target = parseTarget(String(flags._[0] ?? ''));
   const pairs = flags._.slice(1).map(String);
   if (!target || target.endpoint) return await fail(cmd, 'device-config', 'usage: device-config <device> [name=value …]');
@@ -175,9 +170,7 @@ deviceConfig.spec = {
 
 /** Name a device or an endpoint: what its page and cards call it. For members of the `devices` group. */
 export const deviceLabel = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const target = parseTarget(String(flags._[0] ?? ''));
   const label = flags._.slice(1).map(String).join(' ').trim();
   if (!target || !label) return await fail(cmd, 'device-label', 'usage: device-label <device>[/<endpoint>] <label>');
@@ -210,9 +203,7 @@ deviceLabel.spec = {
  * it again. For members of the `devices` group.
  */
 export const deviceForget = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args);
   const target = parseTarget(String(flags._[0] ?? ''));
   if (!target || target.endpoint) return await fail(cmd, 'device-forget', 'usage: device-forget <device>');
   try {
@@ -245,9 +236,7 @@ deviceForget.spec = {
  * working) or taken away, for whoever may change the device.
  */
 export const deviceKey = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['new', 'off'], string: ['origin'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['new', 'off'], string: ['origin'] });
   const target = parseTarget(String(flags._[0] ?? ''));
   if (!target || target.endpoint) return await fail(cmd, 'device-key', 'usage: device-key <device> [--new|--off] [--origin <url>]');
   if (flags.new && flags.off) return await fail(cmd, 'device-key', '--new and --off do not go together');
@@ -311,9 +300,7 @@ deviceKey.spec = {
  * used. For whoever may change the phone.
  */
 export const deviceApp = async (cmd: Command): CmdReturn => {
-  const unknown: string[] = [];
-  const flags = parseArgs(cmd.args, { boolean: ['pair', 'off'], string: ['origin'], unknown: collectUnknownFlags(unknown) });
-  if (await reportUnknownFlags(cmd, unknown)) return 1;
+  const flags = parseArgs(cmd.args, { boolean: ['pair', 'off'], string: ['origin'] });
   const target = parseTarget(String(flags._[0] ?? ''));
   if (!target || target.endpoint) return await fail(cmd, 'device-app', 'usage: device-app <device> [--pair --origin <url>|--off]');
   if (flags.pair && flags.off) return await fail(cmd, 'device-app', '--pair and --off do not go together');

@@ -7,6 +7,7 @@
  * it yet", which nobody asks until something is confusing.
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { toText } from '@std/streams';
 import type { SystemInfo } from '../../../../lib/api/system.ts';
@@ -156,6 +157,7 @@ export const readSystemInfo = (): SystemInfo => {
 };
 
 export const systemInfo = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   build ??= readBuild();
   const [tree, installed, docs, database] = await Promise.all([build, installedCommits(cmd), docsCommit(cmd), databaseVersion(cmd)]);
   const commit = withInstalled(tree, installed);

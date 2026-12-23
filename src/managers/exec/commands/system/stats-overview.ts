@@ -7,6 +7,7 @@
  * are people's (`person-stats`).
  */
 
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import type { NodeTypeGrowth, StatsOverview } from '../../../../lib/api/system.ts';
@@ -96,6 +97,7 @@ const nodeTypeGrowth = async (cmd: Command): Promise<StatsOverview['nodeTypes']>
 };
 
 export const statsOverview = async (cmd: Command): CmdReturn => {
+  parseArgs(cmd.args);
   const payload = { nodeTypes: await nodeTypeGrowth(cmd) } satisfies StatsOverview;
 
   if (cmd.json) {

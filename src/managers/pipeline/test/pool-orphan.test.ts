@@ -24,6 +24,7 @@ import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../vfs/types/directory.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../types.ts';
+import { PATIENCE_MS } from '../../../testing/patience.ts';
 
 const TEST_MIME = 'application/x-pool-orphan';
 const POOL = `${POOLS_PATH}/orphanpool`;
@@ -42,7 +43,7 @@ const harness = new SystemTestHarness({
 });
 
 /** A predicate that throws counts as "not yet" — the nodes it reads are being created under it. */
-async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = 20000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean>, what: string, timeoutMs = PATIENCE_MS): Promise<void> {
   const start = Date.now();
   for (;;) {
     try {

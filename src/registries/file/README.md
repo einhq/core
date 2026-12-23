@@ -1,6 +1,6 @@
 # File Registry
 
-Binary file storage with two backends: filesystem and in-memory.
+Binary file storage on the local filesystem, on an SFTP server, and in memory.
 
 ## Backends
 
@@ -22,9 +22,23 @@ IDs starting with `/` are treated as absolute paths relative to the root.
 
 - `replace()` writes bytes or a stream to a temporary file and renames it over the file, keeping mode
   and owner, so a reader, a stream that breaks off or a stop part-way finds the old content or the new.
-  A bucketed file's temporary file is in `{rootPath}/.ein-replacing`, which `init()` clears of what a
-  stop left; any other's is beside the file. A file with other hard links, or in a folder EiN may not
-  write in, is written in place.
+  A bucketed file's temporary file is in `{rootPath}/.ein-replacing`, any other's is beside the file.
+  A file with other hard links, or in a folder EiN may not write in, has the content copied into it
+  from `.ein-replacing`, where a note names the file until the copy is done; `open()` and `stat()`
+  wait for it. The file is made as long as the content first, so a full disk is an error with the old
+  content whole. A copy that fails after that leaves a part, and its content for `init()`, until the
+  file is written, replaced or deleted.
+- `init()` finishes the copies a stop or an error cut short, whose ids `finished()` tells, and removes
+  what else a stop left. A mounted folder's registry (`storePath`) keeps its content and notes in the store's folder,
+  and leaves both to the store's `init()`.
+
+### SftpFileRegistry
+
+Files on an SFTP server, for an `sftp` mount, named by their path within it.
+
+- `replace()` writes a temporary file beside the file and renames it over the file with OpenSSH's
+  `posix-rename`. On a server without it, and for a file in a folder the user may not write in or whose
+  owner the user may not give a file to, it writes in place.
 
 ### MemoryFileRegistry
 
@@ -58,6 +72,7 @@ const info = await registry.statX('abc123');
 
 ### DiskFileRegistry
 
-| Option     | Type   | Description                     |
-| ---------- | ------ | ------------------------------- |
-| `rootPath` | string | Base directory for file storage |
+| Option      | Type           | Description                                                                         |
+| ----------- | -------------- | ----------------------------------------------------------------------------------- |
+| `rootPath`  | string         | Base directory for file storage                                                     |
+| `storePath` | string or null | For a mounted folder: the root of the store EiN runs on, null without one on a disk |

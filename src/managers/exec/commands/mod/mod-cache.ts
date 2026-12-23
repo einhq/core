@@ -1,3 +1,4 @@
+import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import { readModJson } from '../../../../modules/mod.ts';
@@ -19,7 +20,7 @@ import { CmdReturn } from '../../types.ts';
  * must not be blocked from installing because the network is absent.
  */
 export const modCache = async (cmd: Command): CmdReturn => {
-  const name = cmd.args[0];
+  const [name] = parseArgs(cmd.args)._;
 
   if (!name) {
     await cmd.writeError('mod cache: missing module name\n');
