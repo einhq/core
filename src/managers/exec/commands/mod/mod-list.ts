@@ -56,6 +56,7 @@ export const modList = async (cmd: Command): CmdReturn => {
           // `mod setup` registers each entry of services/ under its own name.
           services: await namesIn(cmd, join(modulePath, 'services')),
           ...(manifest.services && Object.keys(manifest.services).length > 0 ? { serviceRanges: manifest.services } : {}),
+          ...(manifest.optionalServices && Object.keys(manifest.optionalServices).length > 0 ? { optionalServices: manifest.optionalServices } : {}),
           routes: Object.keys(manifest.ui?.routes ?? {}).sort(),
           setup: moduleSetupOf(name),
           ...(installed ? { installed } : {}),

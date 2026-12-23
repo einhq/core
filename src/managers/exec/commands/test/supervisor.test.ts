@@ -51,6 +51,15 @@ const standIn = () => {
           state: 'running',
           image: 'ghcr.io/einhq/db:0.1.0',
           version: '0.1.0',
+        }, {
+          name: 'nominatim',
+          title: 'the address lookup server',
+          optional: true,
+          installed: true,
+          gives: ['up to 4 GB of memory'],
+          region: { example: 'europe/sweden', source: 'https://maps.example', note: 'An hour or more.', name: 'europe/faroe-islands' },
+          state: 'running',
+          note: 'Not answering yet',
         }],
         job: null,
       });
@@ -80,14 +89,18 @@ Deno.test({ name: 'supervisor', sanitizeResources: false, sanitizeOps: false }, 
       assertEquals(supervisor.requests.at(-1), { method: 'GET', path: '/v0/status', authorization: 'Bearer a-supervisor-key', body: undefined });
       const said = `${(await client.exec('JSON_OUTPUT=0 supervisor status')).data}`;
       assertStringIncludes(said, 'asked for by ems ^0.4.4');
-      assertStringIncludes(said, 'core  running · ghcr.io/einhq/core:0.1.1 · update to 0.1.2');
-      assertStringIncludes(said, 'db    running · ghcr.io/einhq/db:0.1.0\n');
+      assertStringIncludes(said, 'core       running · ghcr.io/einhq/core:0.1.1 · update to 0.1.2');
+      assertStringIncludes(said, 'db         running · ghcr.io/einhq/db:0.1.0\n');
+      assertStringIncludes(said, 'nominatim  running · the map of europe/faroe-islands · Not answering yet\n');
     });
 
     await t.step('install and update ask for what they name, saying who asks', async () => {
       assert((await client.exec('supervisor install ems')).success);
       assertEquals(supervisor.requests.at(-1)?.path, '/v0/install/ems');
       assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin' });
+      assert((await client.exec('supervisor install nominatim europe/sweden')).success);
+      assertEquals(supervisor.requests.at(-1)?.path, '/v0/install/nominatim');
+      assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin', region: 'europe/sweden' });
       assert((await client.exec('supervisor update core db')).success);
       assertEquals(supervisor.requests.at(-1)?.path, '/v0/update');
       assertEquals(supervisor.requests.at(-1)?.body, { by: 'admin', services: ['core', 'db'] });
@@ -123,9 +136,12 @@ Deno.test({ name: 'supervisor', sanitizeResources: false, sanitizeOps: false }, 
 
     await t.step('mod list gives the services beside EiN a module talks to', async () => {
       const name = `talks-${crypto.randomUUID().slice(0, 8)}`;
-      await client.exec(`mkdir -p $MOD_PATH/${name} && echo '{"name":"${name}","version":"1.0.0","services":{"ems":"^0.4.4"}}' > $MOD_PATH/${name}/mod.json`);
+      await client.exec(
+        `mkdir -p $MOD_PATH/${name} && echo '{"name":"${name}","version":"1.0.0","services":{"ems":"^0.4.4"},"optionalServices":{"nominatim":"Looks addresses up here."}}' > $MOD_PATH/${name}/mod.json`,
+      );
       const entry = (await client.execJson<ModuleEntry[]>('mod-list')).find((module) => module.name === name);
       assertEquals(entry?.serviceRanges, { ems: '^0.4.4' });
+      assertEquals(entry?.optionalServices, { nominatim: 'Looks addresses up here.' });
     });
   } finally {
     await client.exec('config unset CFG_SUPERVISOR_URL CFG_SUPERVISOR_KEY');

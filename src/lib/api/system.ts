@@ -59,6 +59,8 @@ export type SystemInfo = {
    * Absent when nothing says.
    */
   build?: { commit: string; date: string; modules?: Record<string, string> };
+  /** The commit of einhq.eu's site the bundled documentation is from. Absent when nothing says. */
+  docs?: string;
   /** PostgreSQL's server version. Absent without a database, or when it does not answer. */
   database?: string;
   denoVersion: string;
@@ -142,6 +144,8 @@ export type HealthCheck = {
   /** `fail` means a person has something to do; `warn` something worth knowing that sorts itself out. */
   state: 'ok' | 'warn' | 'fail';
   reason: string;
+  /** Where the documentation tells more, as the shell's route: `/docs/archive/places#where-the-maps-and-addresses-come-from`. */
+  docs?: string;
   /** The service that answered it (its `checkCommand`); absent for core's own. */
   service?: string;
 };
@@ -205,6 +209,8 @@ export type PoolKindThroughput = {
    * back one at a time, is waiting on.
    */
   refusal?: PoolKindRefusal;
+  /** With `refusal`: whether it was EMS that turned the step away, rather than another service. */
+  refusedByEms?: boolean;
 };
 
 /**

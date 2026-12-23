@@ -145,12 +145,7 @@ const saveCache = async (cmd: Command, commands: CatalogueEntry[]): Promise<void
     const [dirName, fileName] = CACHE_FILE.split('/');
     await cmd.sys.vfs.ensure(cmd.access, 'directory', home, dirName);
     await cmd.sys.vfs.ensure(cmd.access, 'file', `${home}/${dirName}`, fileName, { attrs: { mimetype: 'application/json' } });
-    const handle = await cmd.sys.vfs.open(cmd.access, `${home}/${CACHE_FILE}`, { mode: 'w' });
-    try {
-      await handle.write(new TextEncoder().encode(JSON.stringify({ commands })));
-    } finally {
-      await handle.close();
-    }
+    await cmd.sys.vfs.rewrite(cmd.access, `${home}/${CACHE_FILE}`, () => JSON.stringify({ commands }));
   } catch {
     // Kept in memory regardless.
   }

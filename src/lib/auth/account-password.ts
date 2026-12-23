@@ -102,21 +102,16 @@ export async function setAccountPassword(
   password: string,
   env: Record<string, string | undefined>,
 ): Promise<void> {
-  const encoded = new TextEncoder().encode(await hashPassword(password, env));
+  const passwordHash = await hashPassword(password, env);
   const passwordPath = join(userPath, PASSWORD_FILE);
   if (!await vfs.exists(ADMIN_ACCESS, passwordPath)) {
-    const attrs: FileAttrs = { name: PASSWORD_FILE, mimetype: 'text/plain', size: encoded.length };
+    const attrs: FileAttrs = { name: PASSWORD_FILE, mimetype: 'text/plain', size: 0 };
     await vfs.create(access, NODE_TYPE_FILE, userPath, PASSWORD_FILE, {
       props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o600, tier: 'db' },
       attrs,
     });
   }
-  const handle = await vfs.open(access, passwordPath, { mode: 'w' });
-  try {
-    await handle.write(encoded);
-  } finally {
-    await handle.close();
-  }
+  await vfs.rewrite(access, passwordPath, () => passwordHash);
 }
 
 /** The account a sign-in names, as `accountByLoginName` finds it. */

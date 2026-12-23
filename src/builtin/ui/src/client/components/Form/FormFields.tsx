@@ -170,6 +170,8 @@ export function FormFields({ fields, values, onChange }: { fields: FormField[]; 
           description={field.description}
           searchable={field.searchable}
           clearable={field.searchable}
+          // Without one, a list with no match is hidden yet keeps Escape from the dialog around it.
+          nothingFoundMessage={field.searchable ? 'Nothing matches' : undefined}
         />
       );
     }

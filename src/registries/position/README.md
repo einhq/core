@@ -11,10 +11,11 @@ PostgreSQL + PostGIS (`GEOGRAPHY(POINT)` + `GEOGRAPHY(POLYGON)`), or in-memory w
 - **Data format**: handles read/write JSON text — `{"lat":..,"lng":..,"radius":..,"polygon":[{"lat":..,"lng":..},..]}`.
 - **Shapes**: default is point + radius. A `polygon` (single open ring, ≥3 vertices) overrides the radius as the position's shape and recenters `lat`/`lng` on the polygon centroid.
 - **Owners**: the types of the nodes a position is a child of (`location`, `file`), recorded by the VFS with `setOwners` whenever a position's parents change. `unowned(limit)` lists the positions never given any, which the VFS records at `initialize`. A position with no parent has an empty list.
-- **Queries**, each with an optional `filter` last — `{ ownerTypes: ['location'] }` keeps the positions with an owner of one of those types, before `limit` is applied:
+- **Queries**, each with an optional `filter` last — `{ ownerTypes: ['location'] }` keeps the positions with an owner of one of those types and `{ notOwnerTypes: ['file'] }` those with none of them, before `limit` is applied:
   - `findNearby(lat, lng, radiusMeters?, limit?, filter?)` — points within a distance, ordered by distance.
   - `findWithin(bounds, limit?, filter?)` — points inside a `{north,south,east,west}` bounding box (planar lon/lat, for map viewports).
   - `findContaining(lat, lng, limit?, filter?)` — positions whose shape covers the point: polygon coverage, or point within `radius` for polygon-less positions.
+  - `withinSql(bounds, filter, bind)` — `findWithin`'s rows as a `SELECT` for another statement on the same database to read from: how the PostgreSQL node store counts a map grid in one query (`NodeStore.gridPositions`) without knowing this table. The in-memory registry has none.
   - `getPoints(ids)` — the point of each id, in one lookup (a polygon's centroid); ids with no stored point are absent. For a caller that already holds the position ids — a batch of files' `position` children — and needs their coordinates without a search.
 
 ## SQL Schema

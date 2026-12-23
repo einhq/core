@@ -136,13 +136,14 @@ export type UserUpdated = { username: string; updated: { name?: string; email?: 
 export type GroupUpdated = { groupname: string; updated: { title?: string; description?: string } };
 
 /**
- * `user-rename`: the account under its new username, how many softlinks followed, and the settings
- * and the modules kept to its own group that named it.
+ * `user-rename`: the account under its new username, how many softlinks followed, the settings and
+ * the modules kept to its own group that named it, and the `renamed-*` commands, by what follows the
+ * dash, that wrote the new name in what their modules keep.
  */
-export type UserRenamed = { from: string; username: string; uid: UserId; relinked: number; settings: string[]; modules: string[] };
+export type UserRenamed = { from: string; username: string; uid: UserId; relinked: number; settings: string[]; modules: string[]; followed: string[] };
 
 /** `group-rename`: as `user-rename`, for a group. */
-export type GroupRenamed = { from: string; groupname: string; gid: GroupId; relinked: number; settings: string[]; modules: string[] };
+export type GroupRenamed = { from: string; groupname: string; gid: GroupId; relinked: number; settings: string[]; modules: string[]; followed: string[] };
 
 /**
  * `user-disable`, `user-enable`: whether the account is now refused sign-in; whether disabling
@@ -348,6 +349,11 @@ export type ModuleEntry = {
    * (`mod.json` `services`, such as `ems: ^0.4.4`); absent when it names none.
    */
   serviceRanges?: Record<string, string>;
+  /**
+   * The services beside EiN it works without and does more with, each with what it does for the
+   * module (`mod.json` `optionalServices`); absent when it names none.
+   */
+  optionalServices?: Record<string, string>;
   /** The paths of its browser pages (`mod.json` `ui.routes`). */
   routes: string[];
   /** Its last `mod setup` in this process; absent when it has not been set up since EiN started. */
@@ -596,3 +602,39 @@ export type UserInvite = {
  * they chose a password with it, whether this shell is now signed in as it.
  */
 export type UserInviteAccepted = { username: string; title?: string; email?: string; signedIn: boolean };
+
+/** `app-password`: one of the app passwords an account has, or, made new, the only answer that holds the password. */
+export type AppPassword = {
+  id: string;
+  username: string;
+  /** What its person calls the app or phone. */
+  label: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  /** The address it was last used from. */
+  lastFrom?: string;
+  /** Where the phone's photo backup goes, when that is not the app's own folder. */
+  uploads?: { path: string; label: string };
+  /** The password itself, with `--new` alone: it is kept nowhere. */
+  password?: string;
+};
+
+/**
+ * `app-sign-in`: the app that waits to be let in and the address it asked from, whether that is
+ * another than the caller's, who would let it in, and whether they have.
+ */
+export type AppSignIn = {
+  username: string;
+  app: string;
+  kind: 'android' | 'ios' | 'desktop' | 'other';
+  from?: string;
+  elsewhere: boolean;
+  startedAt: number;
+  expiresAt: number;
+  allowed: boolean;
+  /** Once allowed: where the phone's photo backup goes, when that is not the app's own folder. */
+  uploads?: { path: string; label: string };
+};
+
+/** What the command `CFG_PHONE_UPLOADS` names answers for a phone: the folder its photos go into and what it is called. */
+export type PhoneUploads = { path: string; label: string };

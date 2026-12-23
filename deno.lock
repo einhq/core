@@ -1,7 +1,7 @@
 {
   "version": "5",
   "specifiers": {
-    "jsr:@ein/bash-executor@^3.1.5": "3.1.5",
+    "jsr:@ein/bash-executor@^3.2.0": "3.2.0",
     "jsr:@ein/bash-parser@^3.0.3": "3.0.3",
     "jsr:@ein/ssh2-ts@1.5.0": "1.5.0",
     "jsr:@ein/ssh2-ts@^1.1.8": "1.5.0",
@@ -81,8 +81,8 @@
     "npm:remark-gfm@^4.0.1": "4.0.1"
   },
   "jsr": {
-    "@ein/bash-executor@3.1.5": {
-      "integrity": "57250f5a8ff61a0202ec18f5d08773e34ba76aa7b1f4db3d27101ef2332e8a6f",
+    "@ein/bash-executor@3.2.0": {
+      "integrity": "395e0676896d86ad1271f5411fe9b91304bd956c028b9ff2b7dffdcab863abcd",
       "dependencies": [
         "jsr:@ein/bash-parser",
         "jsr:@std/path@^1.1.6"
@@ -1605,7 +1605,7 @@
   },
   "workspace": {
     "dependencies": [
-      "jsr:@ein/bash-executor@^3.1.5",
+      "jsr:@ein/bash-executor@^3.2.0",
       "jsr:@ein/ssh2-ts@1.5.0",
       "jsr:@std/assert@^1.0.19",
       "jsr:@std/cli@^1.0.32",

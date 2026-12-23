@@ -12,7 +12,7 @@ An open handle keeps the object's OID and its own position, not a descriptor. Ea
 
 - `stat()` returns size via `lo_lseek64`
 - `statX()` streams the LOB to compute SHA-256 hash and detect MIME type
-- `replace()` empties and writes the object in one transaction, so a reader finds the old content or the new
+- `replace()` empties the object and writes bytes or a stream to it in one transaction, so a reader finds the old content or the new
 - `delete()` calls `lo_unlink` to remove the large object
 
 ### MemoryBlobRegistry

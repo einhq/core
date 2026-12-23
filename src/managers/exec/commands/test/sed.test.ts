@@ -1,6 +1,6 @@
 /**
  * sed command: substitution (s///), print (p) and delete (d) with addressing,
- * driven through real shell pipelines.
+ * driven through real shell pipelines, and -i, which edits files in place.
  */
 
 import { assertEquals } from '@std/assert';
@@ -92,6 +92,84 @@ Deno.test({
 
     await t.step('malformed s command fails', async () => {
       await cmd.shouldFail("sed 's/a'");
+    });
+
+    /** Runs a line and gives its output, stderr included, and its exit code. */
+    const run = async (line: string) => (await client.execString(`{ ${line}; } 2>&1; echo "exit $?"`)).trim();
+    const put = async (path: string, text: string) => {
+      await client.execString(`mkfile ${path}; printf '${text}' > ${path}`);
+    };
+    const read = async (path: string) => atob((await client.execString(`echo "=$(base64 -w 0 ${path})"`)).trim().slice(1));
+
+    await t.step('-i edits each file in place, as a stream of its own, and prints nothing', async () => {
+      await put('/in1', 'a\\nb\\n');
+      await put('/in2', 'c\\na\\n');
+      assertEquals(await run("sed -i 's/a/X/; $s/$/!/' /in1 /in2"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/in2')], ['X\nb!\n', 'c\nX!\n']);
+      assertEquals(await run("sed -i -e 's/X/a/' /in1"), 'exit 0');
+      assertEquals(await run("sed --in-place -n '1p' /in2"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/in2')], ['a\nb!\n', 'c\n']);
+    });
+
+    await t.step('-i starts each file outside a range the one before it left open', async () => {
+      await put('/in1', 'a\\nb\\n');
+      await put('/in2', 'c\\na\\nd\\n');
+      assertEquals(await run("sed -i '/a/,/z/d' /in1 /in2"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/in2')], ['', 'c\n']);
+    });
+
+    await t.step('-i leaves a last line without a newline as it is', async () => {
+      await put('/in1', 'a\\nb');
+      await run("sed -i 's/b/c/' /in1");
+      assertEquals(await read('/in1'), 'a\nc');
+      await run("sed -i '$d' /in1");
+      assertEquals(await read('/in1'), 'a\n');
+    });
+
+    await t.step('-i with a suffix keeps the original, replacing an earlier one', async () => {
+      await put('/in1', 'a\\n');
+      assertEquals(await run("sed -i.bak 's/a/b/' /in1"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/in1.bak')], ['b\n', 'a\n']);
+      assertEquals(await run("sed --in-place=.bak 's/b/c/' /in1"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/in1.bak')], ['c\n', 'b\n']);
+      await client.execString('mkdir /in1.d');
+      assertEquals(await run("sed -i.d 's/c/d/' /in1"), "sed: /in1: cannot keep the original as 'in1.d', which is not a file\nexit 2");
+      assertEquals(await read('/in1'), 'c\n');
+    });
+
+    await t.step('-i through a softlink edits its target and backs up its content', async () => {
+      await put('/in1', 'a\\n');
+      await client.execString('ln -s /in1 /inlink');
+      assertEquals(await run("sed -i.old 's/a/b/' /inlink"), 'exit 0');
+      assertEquals([await read('/in1'), await read('/inlink.old')], ['b\n', 'a\n']);
+    });
+
+    await t.step('-i goes on past a file it cannot edit, and leaves one that is not text alone', async () => {
+      await put('/in1', 'a\\n');
+      await client.execString('mkfile /inbin; echo Yf8K | base64 -d > /inbin');
+      const out = await run("sed -i 's/a/b/' /missing - /inbin /in1");
+      assertEquals(out.split('\n').map((line) => line.split(':')[1]?.trim()), ['/missing', '-', '/inbin', undefined]);
+      assertEquals(out.split('\n').at(-1), 'exit 2');
+      assertEquals(await read('/in1'), 'b\n');
+      assertEquals((await client.execString('base64 /inbin')).trim(), 'Yf8K');
+    });
+
+    await t.step('-i without a file fails', async () => {
+      assertEquals(await run("echo a | sed -i 's/a/b/'"), 'sed: -i needs a file to edit\nexit 2');
+    });
+
+    await t.step('an unknown option is refused by name', async () => {
+      assertEquals(await run("sed -z 's/a/b/' /in1"), "sed: unknown option '-z'\nexit 2");
+      assertEquals(await run("sed -nu 's/a/b/' /in1"), "sed: unknown option '-u'\nexit 2");
+      assertEquals(await run("sed --follow 's/a/b/' /in1"), "sed: unknown option '--follow'\nexit 2");
+      assertEquals(await run('sed -e'), "sed: option '-e' requires an argument\nexit 2");
+    });
+
+    await t.step('options are bundled, attached and given after the operands', async () => {
+      assertEquals(await run('echo a | sed -nes/a/b/p'), 'b\nexit 0');
+      assertEquals(await run("echo a | sed --quiet --regexp-extended --expression='s/(a)/b/p'"), 'b\nexit 0');
+      assertEquals(await run("echo a | sed 's/a/b/p' -n"), 'b\nexit 0');
+      assertEquals(await run("echo a | sed -e 's/a/b/' -e 's/b/c/'"), 'c\nexit 0');
     });
   } finally {
     client.close();

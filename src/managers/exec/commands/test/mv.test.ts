@@ -105,7 +105,7 @@ Deno.test({
       assertEquals((await client.execString('cat /m/onto/c.txt')).trim(), 'c');
     });
 
-    await t.step('a trailing slash on the destination names a directory', async () => {
+    await t.step('a trailing slash on the destination names a place to move into, never a file', async () => {
       await cmd.shouldSucceed('mkdir -p /m/slash/dir && echo x > /m/slash/x.txt && echo f > /m/slash/file.txt');
       await cmd.shouldSucceed('ln -s /m/slash/dir /m/slash/link');
 
@@ -116,6 +116,11 @@ Deno.test({
 
       await cmd.shouldSucceed('mv /m/slash/x.txt /m/slash/link/');
       assertEquals((await client.execString('cat /m/slash/dir/x.txt')).trim(), 'x');
+
+      await cmd.shouldSucceed('mknode -t album /m/slash/album && echo y > /m/slash/y.txt');
+      await cmd.shouldSucceed('mv /m/slash/y.txt /m/slash/file.txt /m/slash/album/');
+      assertEquals((await client.execString('cat /m/slash/album/y.txt')).trim(), 'y');
+      assertEquals((await client.execString('cat /m/slash/album/file.txt')).trim(), 'f');
     });
   } finally {
     client.close();

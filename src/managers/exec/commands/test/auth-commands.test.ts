@@ -390,6 +390,27 @@ Deno.test({
       await cmd.shouldFailWith('group-rename crew-two alice', 'already exists');
     });
 
+    await t.step('a rename has every renamed-* command rewrite what its module keeps, and one that fails is a warning', async () => {
+      await cmd.shouldSucceed('mkdir -p /opt/renamed && user-create otto && group-create oarsmen');
+      const bodies = { 'renamed-boats': 'test -e "/etc/$1s/$2" && exit 1; echo "$*" >> /shared/renamed.txt', 'renamed-oars': 'echo "no oars" >&2; exit 3' };
+      for (const [name, body] of Object.entries(bodies)) {
+        await cmd.shouldSucceed(`mkfile /opt/renamed/${name} && chmod 755 /opt/renamed/${name}`);
+        const handle = await testCtx.context.vfs.open(ADMIN_ACCESS, `/opt/renamed/${name}`, { mode: 'w' });
+        try {
+          await handle.write(new TextEncoder().encode(`${body}\n`));
+        } finally {
+          await handle.close();
+        }
+      }
+      const rename = async (line: string) => await client.execJson<{ followed: string[] }>(`export PATH="$PATH:/opt/renamed"; ${line} 2> /shared/warned.txt`);
+
+      // Everything is moved by the time they run, an account's own group before the account.
+      assertEquals((await rename('user-rename otto otto.berg')).followed, ['boats']);
+      assertStringIncludes(String((await client.exec('cat /shared/warned.txt')).data), "warning: what renamed-oars keeps still names 'otto': no oars");
+      assertEquals((await rename('group-rename oarsmen rowing-club')).followed, ['boats']);
+      assertEquals((await client.exec('cat /shared/renamed.txt')).data, 'group otto otto.berg\nuser otto otto.berg\ngroup oarsmen rowing-club\n');
+    });
+
     await t.step('0 is an id like any other, not a request to pick one', async () => {
       // The administrator holds 0, so `--uid 0` names that id rather than asking for the next free one.
       await cmd.shouldSucceed('group-create wheel --gid 0');

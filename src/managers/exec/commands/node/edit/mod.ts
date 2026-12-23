@@ -34,11 +34,11 @@ export function decodeText(bytes: Uint8Array): Decoded {
   return { text, crlf, finalNewline };
 }
 
-/** The editor's text as the file's bytes, with the line ends the file had. An empty text stays empty. */
-export function encodeText(text: string, like: Omit<Decoded, 'text'>): Uint8Array {
+/** The editor's text as the file's, with the line ends the file had. An empty text stays empty. */
+export function encodeText(text: string, like: Omit<Decoded, 'text'>): string {
   let content = text && like.finalNewline ? text + '\n' : text;
   if (like.crlf) content = content.replaceAll('\n', '\r\n');
-  return new TextEncoder().encode(content);
+  return content;
 }
 
 async function load(cmd: Command, path: string): Promise<Loaded> {
@@ -71,21 +71,15 @@ async function load(cmd: Command, path: string): Promise<Loaded> {
 
 /** Writes the text back with the line ends the file had; a new file is created, typed by its name or shebang. */
 async function save(cmd: Command, path: string, file: Loaded, text: string): Promise<void> {
-  const bytes = encodeText(text, file);
   if (file.isNew) {
     const name = basename(path);
     let mimetype = await getMimeFromExt(name, 'text/plain');
     if (mimetype === 'text/plain' && text.startsWith('#!')) mimetype = getMimeFromShebang(text.split('\n', 1)[0]);
-    const attrs: FileAttrs = { name, mimetype, size: bytes.length };
+    const attrs: FileAttrs = { name, mimetype, size: 0 };
     await cmd.sys.vfs.create(cmd.access, NODE_TYPE_FILE, dirname(path), name, { attrs });
     file.isNew = false;
   }
-  const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'w' });
-  try {
-    await handle.write(bytes);
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(cmd.access, path, () => encodeText(text, file));
 }
 
 export const edit = async (cmd: Command): CmdReturn => {

@@ -27,12 +27,13 @@ Deno.test('a file ticket reads its path alone, until it runs out unless renewed'
 });
 
 const harness = new SystemTestHarness({ ssh: false });
+const ANNA = { uid: 4000, gid: 4000, gids: [4000] };
 
 Deno.test({ name: 'a file read with a ticket over HTTP', sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const { baseUrl, devices, vfs } = await harness.start();
   const bytes = new TextEncoder().encode('a song, as bytes');
   for (const name of ['song.m4a', 'other.m4a']) {
-    await vfs.create(ADMIN_ACCESS, 'file', '/tmp', name, { attrs: { name, mimetype: 'audio/mp4' }, props: { mode: 0o600 } });
+    await vfs.create(ADMIN_ACCESS, 'file', '/tmp', name, { attrs: { name, mimetype: 'audio/mp4' }, props: { uid: ANNA.uid, gid: ANNA.gid, mode: 0o600 } });
     const handle = await vfs.open(ADMIN_ACCESS, `/tmp/${name}`, { mode: 'w' });
     await handle.write(bytes);
     await handle.close();
@@ -41,10 +42,23 @@ Deno.test({ name: 'a file read with a ticket over HTTP', sanitizeResources: fals
   try {
     await t.step('only someone who may read the file gets a ticket for it', async () => {
       await assertRejects(() => devices.fileTicket(GUEST_ACCESS, '/tmp/song.m4a'));
-      await assertRejects(() => devices.fileTicket(ADMIN_ACCESS, '/tmp'), Error, 'not a file');
+      await assertRejects(() => devices.fileTicket(ANNA, '/tmp'), Error, 'not a file');
     });
 
-    const ticket = await devices.fileTicket(ADMIN_ACCESS, '/tmp/song.m4a');
+    await t.step('none is made as the administrator, and an elevated sign-in gets one for what its account reads', async () => {
+      await assertRejects(() => devices.fileTicket(ADMIN_ACCESS, '/tmp/song.m4a'), Error, 'never given to a device as the administrator');
+      await assertRejects(
+        () => devices.fileTicket({ ...ANNA, gids: [...ANNA.gids, ADMIN_ACCESS.gid] }, '/tmp/song.m4a'),
+        Error,
+        'never given to a device as the administrator',
+      );
+      await assertRejects(() => devices.fileTicket({ uid: 4001, gid: 4001, gids: [4001], elevated: true }, '/tmp/song.m4a'), Error, 'denied');
+      const elevated = await devices.fileTicket({ ...ANNA, elevated: true }, '/tmp/song.m4a');
+      assertEquals(devices.fileTicketAccess(elevated, '/tmp/song.m4a'), ANNA);
+      devices.dropFileTicket(elevated);
+    });
+
+    const ticket = await devices.fileTicket(ANNA, '/tmp/song.m4a');
 
     await t.step('the ticket reads the file without a session, for any page', async () => {
       const res = await fetch(`${baseUrl}/file/tmp/song.m4a?ticket=${ticket}`);

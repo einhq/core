@@ -1,8 +1,8 @@
 /**
  * What a new username or group name carries along. Ownership, access lists, the audit trail and who
  * made what go by uid and gid, which stay. What goes by the name is moved: a node named after it, with
- * every softlink to it or into it re-pointed, the settings that name it and the groups a module is
- * kept to.
+ * every softlink to it or into it re-pointed, the settings that name it, the groups a module is
+ * kept to, and what modules keep by name, which their `renamed-*` commands rewrite.
  */
 import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
@@ -10,6 +10,7 @@ import { accountNameProblem } from '../../../../lib/api/users.ts';
 import { BASHRC_GROUPS_PATH, groupHomePath, MODULE_GROUPS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { readModuleGroups, writeModuleGroups } from '../../../../modules/audience.ts';
+import { commandsNamed } from '../../../shell/command-lookup.ts';
 import type { Command } from '../../command.ts';
 import { resolveEntries } from '../config/store.ts';
 
@@ -89,6 +90,26 @@ export const renameInModuleGroups = async (cmd: Command, from: string, to: strin
     if (!groups.includes(from)) continue;
     await writeModuleGroups(cmd.sys.vfs, module, groups.map((name) => name === from ? to : name));
     renamed.push(module);
+  }
+  return renamed;
+};
+
+/** What a module's command that follows a rename is called, its own name after the dash. */
+const RENAMED_PREFIX = 'renamed-';
+
+/**
+ * Have each `renamed-*` command on `PATH` write the new name in what its module keeps by the old one,
+ * one after the other, once everything that goes by the name is moved: `renamed-<x> user|group <from> <to>`.
+ * Answers what follows the dash of those that did. One that fails is reported on stderr with the line
+ * that runs it again, since the rename itself is made.
+ */
+export const renameInModules = async (cmd: Command, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
+  const renamed: string[] = [];
+  for (const command of await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', RENAMED_PREFIX)) {
+    const line = `${command} ${kind} ${shq(from)} ${shq(to)}`;
+    const run = await cmd.execute(line);
+    if (run.code === 0) renamed.push(command.slice(RENAMED_PREFIX.length));
+    else await cmd.writeError(`warning: what ${command} keeps still names '${from}': ${run.stderr.trim() || `exit ${run.code}`}; run it again with: ${line}\n`);
   }
   return renamed;
 };

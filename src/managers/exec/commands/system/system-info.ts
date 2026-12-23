@@ -1,6 +1,6 @@
 /**
  * system-info — which instance this is and what it runs: host, core's version, the
- * module API, the commit and each module's, PostgreSQL's and Deno's versions, uptime, and the
+ * module API, the commit and each module's, the documentation's commit, PostgreSQL's and Deno's versions, uptime, and the
  * time zone it shows and counts dates in.
  *
  * The question it answers is usually "am I in production or on my laptop", or "is my change on
@@ -8,9 +8,10 @@
  */
 
 import { join } from '@std/path';
+import { toText } from '@std/streams';
 import type { SystemInfo } from '../../../../lib/api/system.ts';
 import { SYSTEM_TIME_ZONE } from '../../../../lib/datetime/timezone.ts';
-import { MOD_INSTALL_PATH, MOD_PATH } from '../../../../lib/paths.ts';
+import { DOCS_GUIDE_PATH, MOD_INSTALL_PATH, MOD_PATH } from '../../../../lib/paths.ts';
 import { readInstallRecord } from '../../../../modules/install.ts';
 import { MODULE_API_VERSION } from '../../../../modules/mod.ts';
 import { REPO_ROOT } from '../../../../modules/repo.ts';
@@ -103,6 +104,20 @@ const withInstalled = (build: Build | undefined, installed: Record<string, strin
   return { ...build, modules };
 };
 
+/** The site's commit the guide mounted in the tree is from, as its `commit` file says; a guide without one says nothing. */
+const docsCommit = async (cmd: Command): Promise<string | undefined> => {
+  try {
+    const handle = await cmd.sys.vfs.open(cmd.access, join(DOCS_GUIDE_PATH, 'commit'), { mode: 'r' });
+    try {
+      return (await toText(handle.readable)).trim().slice(0, 9) || undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+};
+
 /** `SHOW server_version`: `17.5`, or `17.5 (Debian 17.5-1.pgdg120+1)` as a distribution builds it. */
 const databaseVersion = async (cmd: Command): Promise<string | undefined> => {
   if (!cmd.sys.pgPool) return undefined;
@@ -119,7 +134,7 @@ const databaseVersion = async (cmd: Command): Promise<string | undefined> => {
   }
 };
 
-/** What is known without asking anything: everything but the commit and the database. */
+/** What is known without asking anything: everything but the commits and the database. */
 export const readSystemInfo = (): SystemInfo => {
   let hostname = '';
   try {
@@ -142,9 +157,9 @@ export const readSystemInfo = (): SystemInfo => {
 
 export const systemInfo = async (cmd: Command): CmdReturn => {
   build ??= readBuild();
-  const [tree, installed, database] = await Promise.all([build, installedCommits(cmd), databaseVersion(cmd)]);
+  const [tree, installed, docs, database] = await Promise.all([build, installedCommits(cmd), docsCommit(cmd), databaseVersion(cmd)]);
   const commit = withInstalled(tree, installed);
-  const info: SystemInfo = { ...readSystemInfo(), ...(commit ? { build: commit } : {}), ...(database ? { database } : {}) };
+  const info: SystemInfo = { ...readSystemInfo(), ...(commit ? { build: commit } : {}), ...(docs ? { docs } : {}), ...(database ? { database } : {}) };
 
   if (cmd.json) {
     await cmd.writeJSON(info satisfies SystemInfo);
@@ -154,6 +169,7 @@ export const systemInfo = async (cmd: Command): CmdReturn => {
   await cmd.writeLn(`host      ${info.hostname || '?'}`);
   await cmd.writeLn(`uptime    ${formatUptime(info.uptimeMs)}`);
   await cmd.writeLn(`core      ${info.version}${info.build ? ` (${info.build.commit}, ${info.build.date.slice(0, 10)})` : ''}`);
+  if (info.docs) await cmd.writeLn(`docs      ${info.docs}`);
   await cmd.writeLn(`api       ${info.api}`);
   if (info.build?.modules) await cmd.writeLn(`modules   ${Object.entries(info.build.modules).map(([name, commit]) => `${name} ${commit}`).join(', ')}`);
   if (info.database) await cmd.writeLn(`postgres  ${info.database}`);
@@ -166,6 +182,6 @@ systemInfo.spec = {
   name: 'system-info',
   effect: 'read' as const,
   description:
-    "Which instance this is: host name, uptime, core's version and commit, the module API, each module's commit, the PostgreSQL and Deno versions, and its time zone",
+    "Which instance this is: host name, uptime, core's version and commit, the module API, each module's commit, the bundled documentation's commit, the PostgreSQL and Deno versions, and its time zone",
   args: [],
 };

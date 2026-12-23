@@ -28,9 +28,10 @@ async function hasContent(config: HttpServerConfig, access: Access, vfsPath: str
  * record the mimetype read on the way through; the write itself records size and sha256. A type
  * `/etc/frozen-uploads` lists is frozen once it is stored.
  *
- * A file that has content keeps it until the whole body has arrived: the body collects in the
- * upload spool first, so one that breaks off changes nothing. An empty file is written as the
- * body arrives.
+ * A file that has content keeps it until the whole body has arrived and is in its place: the body
+ * collects in the upload spool first and then replaces the content in one step (`NodeVFS.replace`), so
+ * neither one that breaks off nor a stop leaves a part of it. An empty file is written as the body
+ * arrives.
  * @returns the node's attrs after the write
  */
 export async function storeBody(
@@ -45,7 +46,8 @@ export async function storeBody(
   try {
     const handle = await config.vfs.open(ADMIN_ACCESS, held.path, { mode: 'r' });
     try {
-      return await writeBody(config, access, vfsPath, fileBody(handle, held.size, new AbortController().signal));
+      const content = fileBody(handle, held.size, new AbortController().signal);
+      return await describe(config, access, vfsPath, (through) => config.vfs.replace(access, vfsPath, content.pipeThrough(through)));
     } finally {
       await handle.close();
     }
@@ -54,22 +56,35 @@ export async function storeBody(
   }
 }
 
-/** Stream `body` over the file at `vfsPath` and record its type. */
+/** Stream `body` into the empty file at `vfsPath`, or empty it with none, and record its type. */
 async function writeBody(
   config: HttpServerConfig,
   access: Access,
   vfsPath: string,
   body: ReadableStream<Uint8Array> | null,
 ): Promise<FileAttrs> {
-  const fh = await config.vfs.open(access, vfsPath, { mode: 'w' });
+  return await describe(config, access, vfsPath, async (through) => {
+    const fh = await config.vfs.open(access, vfsPath, { mode: 'w' });
+    try {
+      if (body) await body.pipeThrough(through).pipeTo(fh.writable);
+    } finally {
+      await fh.close();
+    }
+  });
+}
+
+/**
+ * Run `store`, which passes what it writes to the file at `vfsPath` through the stream it is given,
+ * and record the type read on the way.
+ */
+async function describe(
+  config: HttpServerConfig,
+  access: Access,
+  vfsPath: string,
+  store: (through: TransformStream<Uint8Array, Uint8Array>) => Promise<void>,
+): Promise<FileAttrs> {
   const collector = createFileAttrsCollector(basename(vfsPath));
-
-  try {
-    if (body) await body.pipeThrough(collector.stream).pipeTo(fh.writable);
-  } finally {
-    await fh.close();
-  }
-
+  await store(collector.stream);
   const computed = await collector.finalize();
   const attrs = await freezesUpload(config.vfs, computed.mimetype) ? { ...computed, frozen: true } : computed;
 

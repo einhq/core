@@ -10,6 +10,7 @@
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { type SftpConnection, sftpReadable, sftpTimeMs } from '../../lib/ssh/mod.ts';
+import { type Content, contentChunks } from '../content.ts';
 import { AbstractResourceHandle, ensureResource, RegistryIf, ResourceHandleIf, ResourceMode, ResourceOptions, ResourceSeekMode } from '../types.ts';
 import { FileRegistryIf, FileStat, FileStatX } from './types.ts';
 
@@ -183,10 +184,10 @@ export class SftpFileRegistry implements FileRegistryIf {
   }
 
   /** Empties the file and writes it: a server need not offer a rename that replaces a file. */
-  async replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+  async replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
     const handle = await this.open(id, opts, 'w');
     try {
-      await handle.write(data);
+      for await (const chunk of contentChunks(content)) await handle.write(chunk);
     } finally {
       await handle.close();
     }

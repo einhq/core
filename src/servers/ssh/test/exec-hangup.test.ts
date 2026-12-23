@@ -102,6 +102,39 @@ const runs = (name: string): boolean => {
   }
 };
 
+/** OpenSSH's `ssh` running `script` here as the administrator, and what it said once its reader takes the first bytes and goes. */
+async function readFirstBytes(script: string): Promise<{ code: number; stderr: string }> {
+  const ssh = new Deno.Command('sshpass', {
+    args: [
+      '-p',
+      'admin',
+      'ssh',
+      '-p',
+      String(harness.instance!.sshPort),
+      '-o',
+      'StrictHostKeyChecking=no',
+      '-o',
+      'UserKnownHostsFile=/dev/null',
+      '-o',
+      'LogLevel=ERROR',
+      'admin@localhost',
+      script,
+    ],
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'piped',
+  }).spawn();
+  const timer = setTimeout(() => ssh.kill(), 10_000);
+  const stderr = new Response(ssh.stderr).text();
+  const reader = ssh.stdout.getReader();
+  assert(((await reader.read()).value?.length ?? 0) > 0);
+  await reader.cancel();
+
+  const { code } = await ssh.status;
+  clearTimeout(timer);
+  return { code, stderr: await stderr };
+}
+
 Deno.test({
   name: "OpenSSH's ssh ends when what reads its output stops, and so does the command",
   ignore: !runs('ssh') || !runs('sshpass'),
@@ -118,38 +151,26 @@ Deno.test({
   try {
     // `ssh … 'cat stream.ts' | head -c …`: ssh's output closes after the first bytes; it keeps the
     // channel open until EiN ends the command, which a write to that output does.
-    const ssh = new Deno.Command('sshpass', {
-      args: [
-        '-p',
-        'admin',
-        'ssh',
-        '-p',
-        String(harness.instance!.sshPort),
-        '-o',
-        'StrictHostKeyChecking=no',
-        '-o',
-        'UserKnownHostsFile=/dev/null',
-        '-o',
-        'LogLevel=ERROR',
-        'admin@localhost',
-        'cat /tmp/s-openssh.ts',
-      ],
-      stdin: 'null',
-      stdout: 'piped',
-      stderr: 'null',
-    }).spawn();
-    const timer = setTimeout(() => ssh.kill(), 10_000);
-    const reader = ssh.stdout.getReader();
-    assert(((await reader.read()).value?.length ?? 0) > 0);
-    await reader.cancel();
-
-    const { code } = await ssh.status;
-    clearTimeout(timer);
+    const { code } = await readFirstBytes('cat /tmp/s-openssh.ts');
     assertEquals(code, 141);
     assertEquals(await runningAfter(5000), []);
   } finally {
     clearInterval(feed);
     await writer.close();
+    await harness.stop();
+  }
+});
+
+Deno.test({
+  name: 'a loop of builtins whose output nothing reads any more ends quietly, with 141 as a command does',
+  ignore: !runs('ssh') || !runs('sshpass'),
+  sanitizeResources: false,
+  sanitizeOps: false,
+}, async () => {
+  await harness.start();
+  try {
+    assertEquals(await readFirstBytes('while true; do echo x; done'), { code: 141, stderr: '' });
+  } finally {
     await harness.stop();
   }
 });

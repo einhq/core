@@ -88,7 +88,7 @@ export const CORE_ENVIRONMENT: EnvVarDoc[] = [
     key: 'TZ',
     kind: 'deployment',
     default: "the host's zone",
-    description: 'Time zone for log lines, "today", and which year a date late on New Year\'s Eve belongs to.',
+    description: 'Time zone for log lines, "today", which year a date late on New Year\'s Eve belongs to, and a time that names no zone, such as a camera clock\'s.',
   },
   {
     key: 'LOG_LEVEL',

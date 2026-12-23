@@ -14,6 +14,7 @@ import { ulid } from '@std/ulid';
 import { Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { positiveSetting, readSystemSettings } from '../../../lib/config/mod.ts';
 import { Node, NodeNotFoundError, NodeVFS } from '../../../vfs/mod.ts';
+import { NODE_TYPE_DIRECTORY } from '../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { createFreeName } from '../free-name.ts';
 import { fileBody } from '../handlers/file-body.ts';
@@ -90,12 +91,19 @@ export async function findUpload(vfs: NodeVFS, uid: number, id: string, expiresM
   return upload && upload.expiresAt > Date.now() ? upload : undefined;
 }
 
-/** The bytes the account `uid`'s unfinished uploads will take when whole. */
+/**
+ * The bytes the account `uid`'s unfinished uploads take: one sent to `/upload/` its whole length, and
+ * one that comes as pieces in a folder of its own (`nextcloud/uploads.ts`) what has arrived of it.
+ */
 export async function spooledBytes(vfs: NodeVFS, uid: number, expiresMs: number): Promise<number> {
   if (!await getIfPresent(vfs, spoolDir(uid))) return 0;
   const now = Date.now();
   let bytes = 0;
   for (const child of await vfs.children(ADMIN_ACCESS, spoolDir(uid))) {
+    if (child.node.type === NODE_TYPE_DIRECTORY) {
+      for (const piece of await vfs.children(ADMIN_ACCESS, join(spoolDir(uid), child.name))) bytes += Number(piece.node.attrs.size ?? 0);
+      continue;
+    }
     const upload = spooled(child.node, child.name, join(spoolDir(uid), child.name), expiresMs);
     if (upload && upload.stored === undefined && upload.expiresAt > now) bytes += upload.length;
   }

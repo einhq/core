@@ -65,6 +65,23 @@ export type RunAndCaptureOptions = {
  */
 export type ScriptRun = Pick<RunAndCaptureOptions, 'attribution' | 'onProgress' | 'onWrite'>;
 
+/** How `TtyIf.runScript` runs a script. */
+export type RunScriptOptions = {
+  /** The script's `$0`. */
+  name: string;
+  /** Its `$1`, `$2` and on. */
+  args: string[];
+  /** Its environment. */
+  env: Record<string, string>;
+  /** The file it was read from. */
+  file?: string;
+  /** Set for a `-c` string. */
+  command?: boolean;
+  /** Shell options turned on or off before it starts. */
+  options?: [name: string, on: boolean][];
+  signal?: AbortSignal;
+};
+
 /** The `ScriptRun` a command or redirection in `ctx` belongs to; empty outside one. */
 export const scriptRunOf = (ctx: { getHostData(): unknown } | undefined): ScriptRun => (ctx?.getHostData() as ScriptRun | undefined) ?? {};
 
@@ -118,6 +135,13 @@ export interface TtyIf extends ShellIf {
   disownJob(sel?: string, ctx?: ExecContextIf): Promise<ShellJobInfo | undefined>;
 
   run(script: string, ctx?: ExecContextIf): Promise<number>;
+
+  /**
+   * Run a script in a shell of its own beside `ctx`, as a process would: it has `ctx`'s folder,
+   * standard streams and umask and the environment given, and nothing it sets comes back.
+   * A syntax error, a broken pipe and an abort of `signal` are thrown.
+   */
+  runScript(script: string, ctx: ExecContextIf, opts: RunScriptOptions): Promise<number>;
 
   runAndCapture(script: string, ctx?: ExecContextIf, opts?: RunAndCaptureOptions): Promise<RunAndCaptureResult>;
 

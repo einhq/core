@@ -6,6 +6,7 @@
 import { ulid } from '@std/ulid';
 import type { Pool, PoolClient } from 'pg';
 import type { FileTier } from '../../registries/file/types.ts';
+import type { PositionRegistryIf } from '../../registries/position/types.ts';
 import { type Access, ADMIN_GID, ADMIN_UID, type ReachFormula, reachNamed } from '../../lib/access/mod.ts';
 import { GroupId, Mode, ModeACL, Ownership, UserId } from '../../lib/mode/mod.ts';
 import {
@@ -44,6 +45,7 @@ import {
   type PathEntry,
   type PathNode,
   PIPELINE_SID_PREFIX,
+  type PositionCell,
   prefixUpperBound,
   ReachClasses,
   type ReachGraph,
@@ -55,6 +57,7 @@ import {
   type StoreAggregateQuery,
   type StoredPath,
   type StoreNodeQuery,
+  type StorePositionGridQuery,
   type StoreScope,
   type Transaction,
   type WriteDurability,
@@ -67,6 +70,7 @@ import {
   attrSortExpr,
   attrTextExpr,
   buildAggregateSql,
+  buildPositionGridSql,
   buildQuerySql,
   buildScopeSizeSql,
   buildTreeSql,
@@ -1119,6 +1123,26 @@ export class PgStore implements NodeStore {
       // so a caller cannot mistake "no sum requested" for "summed to zero".
       ...(query.sum !== undefined ? { sum: Number(row.sum) } : {}),
       ...(query.counts !== undefined ? { counts: Object.fromEntries(countNames.map((name, i) => [name, Number(row[`c_${i}`])])) } : {}),
+    }));
+  }
+
+  async gridPositions(query: StorePositionGridQuery, positions: PositionRegistryIf, tx?: Transaction): Promise<PositionCell[]> {
+    if (!positions.withinSql) throw new Error('cannot count positions kept outside PostgreSQL');
+    const sql = buildPositionGridSql(
+      query,
+      (bind) => positions.withinSql!(query.bounds, query.filter, bind),
+      { ...this.treeTables, attrs: this.attrsTable },
+      query.reader === undefined ? undefined : await this.admittedClasses(query.reader, tx),
+    );
+    const rows = await this.runParameterized(sql, tx);
+    return rows.map((row) => ({
+      x: Number(row.x),
+      y: Number(row.y),
+      lat: Number(row.lat),
+      lng: Number(row.lng),
+      count: Number(row.count),
+      id: row.id as NodeId,
+      ...(row.ids ? { ids: row.ids as NodeId[] } : {}),
     }));
   }
 

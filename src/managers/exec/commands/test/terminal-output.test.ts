@@ -83,9 +83,9 @@ Deno.test({
       assertEquals(marker.split(':').slice(0, 2), ['__IMG', '/tty-out/2026-12-01%2010%3A12%20%232.png']);
     });
 
-    await t.step('ls into a file has neither colours nor columns', async () => {
+    await t.step('ls into a file has neither colours nor columns, and lists the file, made before it runs', async () => {
       assertEquals(await shell.run('ls /tty-out > /tty-out/list.txt'), 0);
-      assertEquals((await shell.runAndCapture('cat /tty-out/list.txt')).stdout, '2026-12-01 10:12 #2.png\nclip.mp4\ncopy.png\npic.png\n');
+      assertEquals((await shell.runAndCapture('cat /tty-out/list.txt')).stdout, '2026-12-01 10:12 #2.png\nclip.mp4\ncopy.png\nlist.txt\npic.png\n');
     });
 
     await t.step('ls into a pipe writes a name to a line', async () => {

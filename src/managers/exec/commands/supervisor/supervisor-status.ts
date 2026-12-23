@@ -19,6 +19,8 @@ const describe = (service: SupervisedService): string => {
   else parts.push(service.health ? `${service.state}, ${service.health}` : service.state);
   if (service.image) parts.push(service.image);
   if (service.version && !service.image?.endsWith(`:${service.version}`)) parts.push(service.version);
+  if (service.installed && service.region?.name) parts.push(`the map of ${service.region.name}`);
+  if (service.note) parts.push(service.note);
   if (service.available) parts.push(`update to ${service.available.version ?? service.available.image}`);
   if (service.wanted) {
     const asking = service.wanted.modules.map(({ module, range }) => `${module} ${range}`).join(', ');

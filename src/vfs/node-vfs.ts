@@ -18,7 +18,7 @@ import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry } fr
 import type { TrackSummary } from '../registries/track/types.ts';
 import { ResourceHandleIf, ResourceMode, ResourceStat } from '../registries/types.ts';
 import { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
-import type { AggregateBucket, LinkEntry, NodeAggregateQuery, NodeQuery, NodeQueryEntry, ParentLink, ResolvedPath } from './query.ts';
+import type { AggregateBucket, LinkEntry, NodeAggregateQuery, NodeQuery, NodeQueryEntry, ParentLink, PositionCell, PositionGridQuery, ResolvedPath } from './query.ts';
 import {
   ChildCountOptions,
   ChildrenOptions,
@@ -43,6 +43,7 @@ import {
   UnlinkTarget,
   UpdateManyOptions,
 } from './types.ts';
+import type { Content } from '../registries/content.ts';
 import type { IndexDecl } from '../lib/contributions/types.ts';
 import type { AuditQuery, AuditRecord } from './audit.ts';
 import type { AccessLogPurge, AccessLogQuery, AccessRecord } from '../lib/api/audit.ts';
@@ -514,6 +515,14 @@ export interface ModuleVFS {
   ): Promise<WithinMatch[]>;
 
   /**
+   * How many positions each cell of a grid over a bounding box holds, across this VFS and all
+   * mounted sub-VFS instances: what a map draws instead of its points once there are thousands of
+   * them. Each store counts its own in one read, and only positions the caller can reach and read.
+   * The fullest cells come first.
+   */
+  gridWithin(access: Access, query: PositionGridQuery): Promise<PositionCell[]>;
+
+  /**
    * Find positions whose shape (polygon, or radius fallback) contains a
    * point, across this VFS and all mounted sub-VFS instances recursively,
    * sorted by distance to the shape's center.
@@ -638,6 +647,20 @@ export interface ModuleVFS {
  * mounting, the worker's side of a pool, a queue's dead letters and the store's administration.
  */
 export interface NodeVFS extends ModuleVFS {
+  /**
+   * Put `content` in place of a file's in one step, once all of it has come: a reader finds the
+   * content before or after, never an empty file or a part, and a stream that breaks off or a stop
+   * part-way leaves what was there. It asks for write access alone and takes turns with `rewrite`,
+   * not with an `open` that writes. The file must be there. A file with other hard links on disk and
+   * one on an SFTP mount are written in place as the content comes, so give it one that is held whole.
+   */
+  replace(
+    access: Access,
+    ref: NodeReference,
+    content: Content,
+    opts?: NodeResolveOptions,
+  ): Promise<void>;
+
   /** The store's name, for debugging and logging */
   readonly name: string;
 

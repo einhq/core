@@ -1,4 +1,4 @@
-import { parseArgs } from '../../../../lib/args/mod.ts';
+import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
 import { isLinkUid } from '../../../../lib/access/mod.ts';
 import { resolve } from '@std/path';
 import { MaskACL, MaskGroup, MaskOther, MaskOwner, modeStringMask } from '../../../../lib/mode/mod.ts';
@@ -10,10 +10,14 @@ import { editAcl, resolveAclEdit } from './access/acl-entries.ts';
 import { applySubtree } from './access/walk.ts';
 
 export const acl = async (cmd: Command): CmdReturn => {
+  const unknown: string[] = [];
   const flags = parseArgs(cmd.args, {
-    boolean: ['b', 'L', 'r'],
+    boolean: ['b', 'L', 'r', 'R'],
+    alias: { r: 'R' },
     collect: ['m', 'x'],
+    unknown: collectUnknownFlags(unknown),
   });
+  if (await reportUnknownFlags(cmd, unknown)) return 1;
 
   const modifySpecs = flags.m as string[];
   const removeSpecs = flags.x as string[];

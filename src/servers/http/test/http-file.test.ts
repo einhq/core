@@ -249,6 +249,39 @@ Deno.test({
       assertEquals((await vfs.get(ADMIN_ACCESS, '/tmp/hello.txt')).attrs.size, 2);
     });
 
+    await t.step('while a body is put in the place of a file, the file is as it was', async () => {
+      const content = async () => {
+        const handle = await vfs.open(ADMIN_ACCESS, '/tmp/swapped.txt', { mode: 'r' });
+        try {
+          return new TextDecoder().decode(await handle.read(100));
+        } finally {
+          await handle.close();
+        }
+      };
+      await (await fetch(`${baseUrl}/file/tmp/swapped.txt`, { method: 'PUT', headers: { cookie }, body: 'old text' })).body?.cancel();
+      // The held body is read as it is put in place; the file is looked at before each read of it.
+      const during: string[] = [];
+      const open: typeof vfs.open = async (access, ref, opts) => {
+        const handle = await vfs.open(access, ref, opts);
+        if (typeof ref === 'string' && ref.startsWith('/var/spool/uploads/') && opts?.mode === 'r') {
+          const read = handle.read.bind(handle);
+          handle.read = async (size, signal) => {
+            during.push(await content());
+            return await read(size, signal);
+          };
+        }
+        return handle;
+      };
+      const watched = new Proxy(vfs, {
+        get: (target, name) => {
+          const member = name === 'open' ? open : Reflect.get(target, name);
+          return typeof member === 'function' ? member.bind(target) : member;
+        },
+      });
+      const attrs = await storeBody({ vfs: watched } as unknown as HttpServerConfig, ADMIN_ACCESS, '/tmp/swapped.txt', new Response('new').body);
+      assertEquals([during.length > 0, [...new Set(during)], await content(), attrs.size], [true, ['old text'], 'new', 3]);
+    });
+
     await t.step('a file its writer may not read is replaced', async () => {
       await vfs.create(ADMIN_ACCESS, 'file', '/tmp', 'dropbox.txt', { attrs: { name: 'dropbox.txt' }, props: { mode: 0o622 } });
       const first = await fetch(`${baseUrl}/file/tmp/dropbox.txt`, { method: 'PUT', headers: { cookie }, body: 'an old line' });

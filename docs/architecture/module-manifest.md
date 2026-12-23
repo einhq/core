@@ -25,6 +25,7 @@ adds to the machinery core already has.
 | `imports`           | code      | its own private aliases and external packages                                                                       | load / check              |
 | `dependencies`      | code      | modules it needs: their exports and commands                                                                        | `mod setup`               |
 | `services`          | code      | services beside EiN it talks to, and the versions of them it speaks                                                 | install, `mod setup`      |
+| `optionalServices`  | code      | services beside EiN it works without, and what each does for it                                                     | install, `mod setup`      |
 | `config.options`    | settings  | the settings it owns, shown on the settings page                                                                    | `mod setup`               |
 | `environment`       | reference | environment variables it reads, documented                                                                          | docs                      |
 | `nodeTypes`         | reference | the node types it defines: documented, what an `@` completes to and the Search page finds, what the shell calls one | docs, runtime, `ui-build` |
@@ -158,6 +159,15 @@ Overview. Where the installation has a supervisor (`CFG_SUPERVISOR_URL`), the `s
 ask it for each service's state and the newer release it has, to install one, or to update them: it holds the container engine's
 socket, which core never gets, and core asks it for named services alone, never for an image, a
 mount or a capability.
+
+### `optionalServices`
+
+Services beside EiN this module works without and does more with, as name → what the service does for
+it, in a sentence: `"optionalServices": { "nominatim": "Looks addresses up on this machine." }`. There
+is no range: the installation decides which version runs. `mod list` gives the field as it is, and
+Settings → Modules shows the service with that sentence on the module's Overview, with Install where
+the installation has a supervisor that knows it. Nothing says that the module needs it or that it is
+missing.
 
 ## Settings and reference
 
@@ -417,6 +427,13 @@ a `SearchProviderResponse` (`@ein/api`): one row per hit and channel — what th
 The prefix is therefore reserved: a command named
 `search-*` that is not a provider should answer `--kinds` with an error.
 
+Nor does what follows a rename. `user-rename` and `group-rename` run every `renamed-*` command on
+`PATH` as the administrator, one after the other, once the account or group, its home and the
+settings have the new name: `renamed-<x> user <from> <to>` or `renamed-<x> group <from> <to>`, both for an account with a
+group of its own, the group first. A module that keeps usernames, group names or paths under a group's
+home in its files writes the new one there. Uids and gids stay, so what goes by those needs none. Its
+exit code says whether it did; it finds nothing left to do when run again.
+
 Nor do the home page's sections. `news`, `events` and `onthisday` each ask every command on `PATH`
 named after them with a dash, under `JSON_OUTPUT=1`: `news-<x> --limit <n>`,
 `events-<x> --today <YYYY-MM-DD> --days-ahead <a> --days-past <p> --limit <n>` and
@@ -430,13 +447,16 @@ that fails is named and skipped. These prefixes are reserved too: a command so n
 Nor does choosing the command for a job only one may do. The search box's reading of words and
 `docs find` each ask the command a core setting names: `CFG_SEARCH_PARSER`
 (`<command> [--rules] <words>`, answering a `SearchParse`) and `CFG_COMMAND_FINDER`
-(`<command> find <words> --limit <n>`, answering a `CommandFind`), both in `@ein/api`. Empty, the
-default, is core's own behaviour. A module sets them in its `etc/config`, a shell file of
+(`<command> find <words> --limit <n>`, answering a `CommandFind`), and letting a phone in asks
+`CFG_PHONE_UPLOADS` (`<command> <phone's name>`, answering a `PhoneUploads`: the folder its photos go
+into) as the phone's person; all three types are in `@ein/api`. Empty, the default, is core's own
+behaviour. A module sets them in its `etc/config`, a shell file of
 `export KEY='value'` lines that `mod setup` links as `/etc/config.d/<module>` and `mod remove`
 unlinks; archive's is
 
 ```sh
 export CFG_SEARCH_PARSER='archive-parse'
+export CFG_PHONE_UPLOADS='phone-uploads'
 ```
 
 and the assistant's

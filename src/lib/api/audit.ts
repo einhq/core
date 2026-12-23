@@ -155,7 +155,8 @@ export type AccessRecord = {
   via?: AccessVia;
   /**
    * `sign-in` over SSH, WebDAV or the app: how the client proved who it is. The app proves it with
-   * a pairing code when it is paired, and with its token when it opens a session.
+   * a pairing code when it is paired, and with its token when it opens a session; over WebDAV
+   * `token` is an app password.
    */
   method?: 'password' | 'publickey' | 'pairing' | 'token';
   /** A failed sign-in, elevation or `hidden-on`: why, as the client was told. */

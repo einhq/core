@@ -8,11 +8,11 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { encodeHex } from '@std/encoding';
-import { ADMIN_ACCESS } from '../../../lib/access/constants.ts';
+import { ADMIN_ACCESS, GUEST_ACCESS } from '../../../lib/access/constants.ts';
 import type { AccessLogEntry } from '../../../lib/api/audit.ts';
 import type { DeviceAppAnswer, DeviceConfigAnswer, DeviceCreated, DeviceHistory, DeviceInfo, DeviceKeyAnswer, DeviceSummary } from '../../../lib/api/devices.ts';
 import { type ShellClient, SystemTestHarness, testCommands } from '../../../testing/mod.ts';
-import type { DriverWrite } from '../types.ts';
+import type { DriverInput, DriverWrite } from '../types.ts';
 
 const harness = new SystemTestHarness({ boot: true, ssh: false });
 
@@ -295,6 +295,50 @@ Deno.test({ name: 'devices', sanitizeResources: false, sanitizeOps: false }, asy
       const wrong = await fetch(`${baseUrl}/file/dev/porch?key=not-the-key&temperature=1`);
       await wrong.body?.cancel();
       assertEquals(wrong.status, 403);
+    });
+
+    await t.step("a device's key writes what the device reports, never a control, and its driver is handed no account's access", async () => {
+      const shown: unknown[] = [];
+      const given: DriverInput[] = [];
+      const unregisterDisplay = devices.registerDriver('display', {
+        description: 'a display for the test',
+        input: (raw) => (given.push(raw), Promise.resolve({ taken: 1 })),
+        write: (command) => (shown.push(command.value), Promise.resolve()),
+      });
+      try {
+        await anna.execString("device-create 'Den screen' --driver display --class screen");
+        await devices.ensureEndpoint(ADMIN_ACCESS, 'den-screen', 'show', 'control', { label: 'Show', schema: { type: 'text', lines: true } });
+        await devices.ensureEndpoint(ADMIN_ACCESS, 'den-screen', 'light', 'log', { label: 'Light' });
+        const key = await anna.execJson<DeviceKeyAnswer>('device-key den-screen --new --origin https://ein.example');
+        const secret = new URL(key.url!).searchParams.get('key')!;
+        const post = async (path: string, init: RequestInit = {}) => {
+          const res = await fetch(`${baseUrl}/file/dev/den-screen${path}`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}` },
+            body: '/home/admin/private.jpg',
+            ...init,
+          });
+          return [res.status, await res.text()] as const;
+        };
+
+        const refused = await post('/show');
+        assertEquals(refused[0], 403);
+        assertStringIncludes(refused[1], 'never a control');
+        assertEquals((await post(`/show?key=${secret}`, { method: 'GET', headers: {}, body: undefined }))[0], 403);
+        assertEquals(shown, []);
+        const control = await admin.execJson<{ attrs: { requested?: unknown } }>('stat /dev/den-screen/show');
+        assertEquals(control.attrs.requested, undefined);
+
+        assertEquals((await post('/light', { body: '12' }))[0], 200);
+        assertEquals((await post(''))[0], 200);
+        assertEquals(given.map(({ by, access }) => [by, access]), [['device:den-screen', GUEST_ACCESS]]);
+
+        // Whoever may write the control does, signed in.
+        await anna.execString('echo /albums/Summer > /dev/den-screen/show');
+        assertEquals(shown, ['/albums/Summer']);
+      } finally {
+        unregisterDisplay();
+      }
     });
 
     await t.step('a write nobody may make is refused before its body is read, and a body over its limit is 413', async () => {

@@ -43,6 +43,7 @@ import {
   type ExecutionManager,
   type RunAndCaptureOptions,
   type RunAndCaptureResult,
+  type RunScriptOptions,
   type ScriptRun,
   type ShellJobInfo,
   type TtyAccessInput,
@@ -204,6 +205,12 @@ const ACTIVITY_FLOOR_MS = 30_000;
 
 /** Where output goes to be thrown away: a redirection there changes nothing. */
 const NULL_DEVICE = '/dev/null';
+
+/**
+ * The umask every shell starts with. It takes nothing from the mode a new node gets from its
+ * parent, which may let the group write (`modeUnder`): only another one, set in the shell, does.
+ */
+const DEFAULT_UMASK = 0o022;
 
 /** A glob result as the pattern spelled it: `shown` is '' (relative start), '/', or a path. */
 const joinShown = (shown: string, name: string): string => shown === '' ? name : shown.endsWith('/') ? `${shown}${name}` : `${shown}/${name}`;
@@ -614,11 +621,13 @@ export class Shell implements TtyIf {
 
   /**
    * The access a command or redirection in `ctx` writes with: the shell's, carrying the run a
-   * script was attributed to when `runAndCapture` was given one.
+   * script was attributed to when `runAndCapture` was given one, and the umask once one is set.
    */
   private accessIn(ctx: ExecContextIf): Access {
     const { attribution } = scriptRunOf(ctx);
-    return attribution ? { ...this.access!, ...attribution } : this.access!;
+    const umask = ctx.getUmask();
+    if (!attribution && umask === DEFAULT_UMASK) return this.access!;
+    return { ...this.access!, ...attribution, ...(umask === DEFAULT_UMASK ? {} : { umask }) };
   }
 
   info(): OpenShellInfo {
@@ -1080,6 +1089,11 @@ export class Shell implements TtyIf {
         (ctx || this.ctx).setParams({ '?': '130' });
         return 130;
       }
+      // Nothing reads the shell's own output any more, `ssh host cmd | head`: that ends it quietly
+      if (err instanceof BrokenPipeError) {
+        (ctx || this.ctx).setParams({ '?': String(BROKEN_PIPE_STATUS) });
+        return BROKEN_PIPE_STATUS;
+      }
       console.error('run', err);
       await this.pipeWrite('2', `Error: ${(err as Error).message}\n`);
       return 1;
@@ -1125,6 +1139,28 @@ export class Shell implements TtyIf {
   /** The history saved as a shell that ends saves it. */
   protected async saveHistory(): Promise<void> {
     await this.executor.saveHistory(this.ctx);
+  }
+
+  async runScript(script: string, parent: ExecContextIf, opts: RunScriptOptions): Promise<number> {
+    const ctx = new ExecContext();
+    ctx.setEnv(opts.env);
+    ctx.setCwd(parent.getCwd());
+    ctx.setUmask(parent.getUmask());
+    ctx.setHostData(parent.getHostData());
+    ctx.setAbortSignal(opts.signal);
+    ctx.redirectStdin(parent.getStdin());
+    ctx.redirectStdout(parent.getStdout());
+    ctx.redirectStderr(parent.getStderr());
+    ctx.setParams({
+      '$': `sh-${ulid()}`,
+      '0': opts.name,
+      '#': String(opts.args.length),
+      ...Object.fromEntries(opts.args.map((arg, i) => [String(i + 1), arg])),
+    });
+    for (const [name, on] of opts.options ?? []) ctx.setShellOption(name, on);
+
+    const code = await this.executor.execute(script, ctx, { command: opts.command, file: opts.file });
+    return await this.executor.runExitTrap(ctx, code);
   }
 
   /** Execute a bash script and return its exit code and captured output. */
@@ -2771,12 +2807,7 @@ export class Shell implements TtyIf {
     };
 
     try {
-      const handle = await this.config.vfs.open(ADMIN_ACCESS, join(logDir, JOB_STATUS_FILE), { mode: 'w' });
-      try {
-        await handle.write(new TextEncoder().encode(`${JSON.stringify(status, null, 2)}\n`));
-      } finally {
-        await handle.close();
-      }
+      await this.config.vfs.rewrite(ADMIN_ACCESS, join(logDir, JOB_STATUS_FILE), () => `${JSON.stringify(status, null, 2)}\n`);
     } catch (error) {
       logger.warn('failed to write job status', { pid: status.pid, error: (error as Error).message });
     }
@@ -2878,7 +2909,7 @@ export class Shell implements TtyIf {
         return;
       }
 
-      // See pipeToFile: the FD can vanish across the vfs.open await.
+      // See copyToHandle: the FD can vanish across the vfs.open await.
       if (!this.fdMap.get(pipe)) {
         logger.debug('pipeFromFile: FD vanished mid-stream, ignoring', { fd: pipe });
         return;
@@ -2891,70 +2922,78 @@ export class Shell implements TtyIf {
     }
   }
 
-  /**
-   * Streams data from a pipe to a file. Reads from the pipe and writes to the file.
-   * Completes when the pipe is closed (EOF).
-   */
+  /** Copies a pipe into a file until the pipe is closed (EOF). */
   async pipeToFile(ctx: ExecContextIf, pipe: string, path: string, append: boolean): Promise<void> {
-    // See pipeFromFile: a vanished FD means there is nothing to copy, and
-    // throwing from this detached path kills the process.
+    await (await this.openToFile(ctx, pipe, path, append)).copied;
+  }
+
+  /**
+   * Opens `path` for writing, created when missing, and copies the pipe into it: `copied` settles once
+   * the pipe is closed (EOF) and the file has everything. A file that cannot be opened rejects before the
+   * command it is for runs.
+   */
+  async openToFile(ctx: ExecContextIf, pipe: string, path: string, append: boolean): Promise<{ copied: Promise<void> }> {
+    const nothing = { copied: Promise.resolve() };
+
+    // A vanished FD (client disconnected, command torn down) means there is nothing to copy.
     if (!this.fdMap.get(pipe)) {
-      logger.debug('pipeToFile: no pipe for FD, skipping', { fd: pipe });
-      return;
+      logger.debug('openToFile: no pipe for FD, skipping', { fd: pipe });
+      return nothing;
     }
 
     // The write-side mirror of the guard in pipeFromFile: once teardown empties fdMap, a
     // redirection target that was the fd "1"/"2" all along stops looking like a pipe and
     // starts looking like a filename, which vfs.ensure below would create.
     if (/^\d+$/.test(path)) {
-      logger.debug('pipeToFile: bare fd, not a file — shell torn down', { fd: path });
-      return;
+      logger.debug('openToFile: bare fd, not a file — shell torn down', { fd: path });
+      return nothing;
     }
 
-    try {
-      await this.assertNotRefusedGuest();
-      const abspath = resolve(ctx.getCwd(), path);
-      const access = this.accessIn(ctx);
-      if (abspath !== NULL_DEVICE) scriptRunOf(ctx).onWrite?.();
+    await this.assertNotRefusedGuest();
+    const abspath = resolve(ctx.getCwd(), path);
+    const access = this.accessIn(ctx);
+    if (abspath !== NULL_DEVICE) scriptRunOf(ctx).onWrite?.();
 
-      // An access showing things as a group (`Access.showAs`) creates nothing: it only writes to a
-      // device or a control, which `open` lets it operate as its account.
-      if (access.showAs === undefined) {
-        await this.config.vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(abspath), basename(abspath), {
-          attrs: {
-            name: basename(abspath),
-            size: 0,
-            mimetype: await getMimeFromExt(abspath, 'text/plain'),
-          },
-        });
-      }
-
-      const src = this.pipeToHandle(pipe);
-      const dest = await this.config.vfs.open(access, abspath, {
-        mode: append ? 'a+' : 'w+',
+    // An access showing things as a group (`Access.showAs`) creates nothing: it only writes to a
+    // device or a control, which `open` lets it operate as its account.
+    if (access.showAs === undefined) {
+      await this.config.vfs.ensure<FileAttrs>(access, NODE_TYPE_FILE, dirname(abspath), basename(abspath), {
+        attrs: {
+          name: basename(abspath),
+          size: 0,
+          mimetype: await getMimeFromExt(abspath, 'text/plain'),
+        },
       });
+    }
 
+    const dest = await this.config.vfs.open(access, abspath, {
+      mode: append ? 'a+' : 'w+',
+    });
+
+    return { copied: this.copyToHandle(pipe, dest) };
+  }
+
+  /** Copies a pipe into an open file until the pipe is closed (EOF), and closes the file. */
+  private async copyToHandle(pipe: string, dest: ResourceHandleIf): Promise<void> {
+    try {
       // Closing the handle is what records the write on the node — size,
       // sha256, writtenAt — and emits its updated event. Closing the writable
       // stream does not close the handle.
       try {
-        await src.readable.pipeTo(dest.writable);
+        await this.pipeToHandle(pipe).readable.pipeTo(dest.writable);
       } finally {
         await dest.close();
       }
     } catch (err) {
-      // The entry guard above only covers the state on entry. vfs.ensure and
-      // vfs.open both await, and the FD can be torn down during either — the
-      // caller abandons this promise whenever the command itself throws, so a
-      // rethrow here lands as an unhandled rejection and Deno kills the server.
-      // A vanished FD mid-stream is teardown, not a failure. Genuine errors
-      // (permissions, disk) still propagate: the FD is intact for those.
+      // The FD can be torn down while the file is opened or written, and the caller abandons this
+      // promise whenever the command itself throws. A vanished FD is teardown, not a failure.
+      // Genuine errors (permissions, disk) still propagate: the FD is intact for those.
       if (!this.fdMap.get(pipe)) {
-        logger.debug('pipeToFile: FD vanished mid-stream, ignoring', { fd: pipe });
+        logger.debug('copyToHandle: FD vanished mid-stream, ignoring', { fd: pipe });
         return;
       }
 
-      logger.error('pipeToFile error:', err);
+      logger.error('copyToHandle error:', err);
       throw err;
     }
   }

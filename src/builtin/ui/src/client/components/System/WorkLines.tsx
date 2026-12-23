@@ -12,8 +12,9 @@ type Props = {
  * done, how long its oldest has waited — and, for a line that is not moving, why.
  *
  * The pipeline table above counts work by pipeline; the steps that take the time run out of these
- * pools, where one pool mixes face detection with video transcodes. A line resting because EMS
- * could not run it says so here rather than look like a slow one, and what EMS said is its tooltip.
+ * pools, where one pool mixes face detection with video transcodes. A line resting because EMS,
+ * or another service, could not run it says so here rather than look like a slow one, and what the
+ * service said is its tooltip.
  */
 export function WorkLines({ pools }: Props) {
   if (!pools) return <Skeleton height={80} />;
@@ -69,12 +70,12 @@ export function WorkLines({ pools }: Props) {
                         maw={420}
                         withArrow
                       >
-                        <Badge size='xs' color='yellow' variant='light'>waiting for EMS</Badge>
+                        <Badge size='xs' color='yellow' variant='light'>{kind.refusedByEms === false ? 'waiting for a service' : 'waiting for EMS'}</Badge>
                       </Tooltip>
                     )}
                     {kind.restingUntil === undefined && kind.refusal && (
                       <Tooltip label={`${formatDuration(now - kind.refusal.at)} ago: ${kind.refusal.reason}`} multiline maw={420} withArrow>
-                        <Badge size='xs' color='yellow' variant='light'>EMS could not run one</Badge>
+                        <Badge size='xs' color='yellow' variant='light'>{kind.refusedByEms ? 'EMS could not run one' : 'a service could not answer one'}</Badge>
                       </Tooltip>
                     )}
                   </Group>

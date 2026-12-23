@@ -6,7 +6,8 @@
 import { GroupId, Mode, Ownership, UserId } from '../lib/mode/mod.ts';
 import type { Access } from '../lib/access/types.ts';
 import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
-import type { AggregateBucket, NodeAggregateQuery, NodeQuery, NodeQueryRow, ParentLink, ResolvedPath } from './query.ts';
+import type { AggregateBucket, NodeAggregateQuery, NodeQuery, NodeQueryRow, ParentLink, PositionCell, PositionGridQuery, ResolvedPath } from './query.ts';
+import type { PositionRegistryIf } from '../registries/position/types.ts';
 import { NodeAttrsUpdate, NodeChildEntry, NodePropsCreate, NodePropsUpdate, TreeEntry } from './types.ts';
 import type { IndexDecl } from '../lib/contributions/types.ts';
 import type { AuditQuery, AuditRecord } from '../lib/api/audit.ts';
@@ -74,6 +75,9 @@ export type StoreNodeQuery = Omit<NodeQuery, 'within' | 'notWithin'> & StoreScop
  * the node grants it read. The VFS leaves `reader` out for an administrator.
  */
 export type StoreAggregateQuery = Omit<NodeAggregateQuery, 'within' | 'notWithin'> & StoreScope & { reader?: Access };
+
+/** A position grid as a store is asked it; see `StoreAggregateQuery` for `reader`. */
+export type StorePositionGridQuery = Omit<PositionGridQuery, 'notWithin'> & { notWithinIds?: NodeId[]; reader?: Access };
 
 /**
  * A path as a store resolves it: `ResolvedPath` plus the ids of every directory it
@@ -607,6 +611,17 @@ export interface NodeStore {
     query: StoreAggregateQuery,
     tx?: Transaction,
   ): Promise<AggregateBucket[]>;
+
+  /**
+   * Count the positions of `positions`, the registry of this store's `position` nodes, by grid cell,
+   * without handing over what is only counted. A store in PostgreSQL joins the registry's own rows
+   * (`PositionRegistryIf.withinSql`), so the two are in one database.
+   */
+  gridPositions?(
+    query: StorePositionGridQuery,
+    positions: PositionRegistryIf,
+    tx?: Transaction,
+  ): Promise<PositionCell[]>;
 
   /**
    * Hand every node the released id owns to `release.to`, and drop every ACL entry naming it — an

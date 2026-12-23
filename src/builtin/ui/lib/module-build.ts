@@ -326,17 +326,13 @@ const shimSource = (specifier: string, names: '*' | readonly string[]): string =
   return `const shared = ${read};\n${names.map((name) => `export const ${name} = shared.${name};`).join('\n')}\n`;
 };
 
+/** Write `data`, UTF-8 text, as the file `name` in `dir`, in place of what was there in one step. */
 const writeVfsFile = async (cmd: Command, dir: string, name: string, data: Uint8Array, attrs: Record<string, unknown>): Promise<void> => {
   const path = `${dir}/${name}`;
   if (!await cmd.sys.vfs.exists(cmd.access, path)) {
     await cmd.sys.vfs.create(cmd.access, 'file', dir, name, { props: { mode: 0o644 } });
   }
-  const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'w' });
-  try {
-    await handle.write(data);
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(cmd.access, path, () => new TextDecoder().decode(data));
   await cmd.sys.vfs.update(cmd.access, path, { attrs: { ...attrs, size: data.length } });
 };
 

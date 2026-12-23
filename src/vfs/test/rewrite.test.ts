@@ -1,5 +1,5 @@
 /**
- * `rewrite` changes a file by what it says: one change of a file at a time, each on what the one
+ * `replace` puts whole content in a file's place in one step, once all of it has come. `rewrite` changes a file by what it says: one change of a file at a time, each on what the one
  * before it left, the node describing the new content, and a reader never finding the file empty.
  * On the memory store, and on PostgreSQL when EIN_TEST_PG is set.
  */
@@ -109,6 +109,72 @@ const steps = async (t: Deno.TestContext, vfs: LocalNodeVFS): Promise<void> => {
     await vfs.update(ADMIN_ACCESS, '/original', { attrs: { frozen: true } });
     await assertRejects(() => rewrite(ADMIN_ACCESS, '/original'), NodeFrozenError);
     assertEquals([await read('/readable'), await read('/writable'), await read('/original')], ['x', 'x', 'x']);
+  });
+
+  await t.step('replace puts bytes or a stream in place, and the node says their size, hash and type', async () => {
+    await vfs.create(ADMIN_ACCESS, 'file', '/', 'picture', { attrs: { name: 'picture', size: 0 } });
+    const png = new Uint8Array(3_000_000).fill(7);
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const chunks = function* () {
+      for (let at = 0; at < png.length; at += 65_000) yield png.subarray(at, at + 65_000);
+    };
+    for (const content of [png, ReadableStream.from(chunks())]) {
+      await vfs.replace(ADMIN_ACCESS, '/picture', new TextEncoder().encode('before'));
+      await vfs.replace(ADMIN_ACCESS, '/picture', content);
+      const { attrs } = await vfs.get(ADMIN_ACCESS, '/picture');
+      assertEquals([attrs.size, attrs.sha256], [png.length, createHash('sha256').update(png).digest('hex')]);
+      const handle = await vfs.open(ADMIN_ACCESS, '/picture', { mode: 'r' });
+      const stored = new Uint8Array(await new Response(handle.readable).arrayBuffer());
+      await handle.close();
+      assertEquals(createHash('sha256').update(stored).digest('hex'), attrs.sha256);
+    }
+    await vfs.create(ADMIN_ACCESS, 'file', '/', 'untyped', { attrs: { name: 'untyped', size: 0 } });
+    await vfs.replace(ADMIN_ACCESS, '/untyped', png);
+    assertEquals((await vfs.get(ADMIN_ACCESS, '/untyped')).attrs.mimetype, 'image/png');
+  });
+
+  await t.step('until all of a replacement has come, and when it breaks off, a file is as it was', async () => {
+    await make('page', 'old text');
+    const { attrs: before } = await vfs.get(ADMIN_ACCESS, '/page');
+    const seen: string[] = [];
+    const breaking = async function* () {
+      yield new TextEncoder().encode('new ');
+      seen.push(await read('/page'));
+      throw new Error('gone');
+    };
+    await assertRejects(() => vfs.replace(ADMIN_ACCESS, '/page', ReadableStream.from(breaking())), Error, 'gone');
+    assertEquals([seen, await read('/page'), (await vfs.get(ADMIN_ACCESS, '/page')).attrs.sha256], [['old text'], 'old text', before.sha256]);
+  });
+
+  await t.step('replace waits for a rewrite, and a file removed meanwhile stays removed', async () => {
+    let replaced: Promise<void> | undefined;
+    await vfs.rewrite(ADMIN_ACCESS, '/page', async (text) => {
+      replaced = vfs.replace(ADMIN_ACCESS, '/page', new TextEncoder().encode('replaced'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return `${text}, changed`;
+    });
+    await replaced;
+    assertEquals(await read('/page'), 'replaced');
+    let removed: Promise<unknown> | undefined;
+    const removing = async function* () {
+      yield new TextEncoder().encode('new');
+      // The node goes at once; its content may wait for the replacement, so the removal is not waited for here.
+      removed = vfs.unlink(ADMIN_ACCESS, '/page', '/');
+      while (await vfs.exists(ADMIN_ACCESS, '/page')) await new Promise((resolve) => setTimeout(resolve, 1));
+    };
+    await assertRejects(() => vfs.replace(ADMIN_ACCESS, '/page', ReadableStream.from(removing())));
+    await removed;
+    assertEquals(await vfs.exists(ADMIN_ACCESS, '/page'), false);
+  });
+
+  await t.step('replace asks for write access alone, a file that is there, and one not frozen', async () => {
+    const replace = (access: Access, path: string) => vfs.replace(access, path, new TextEncoder().encode('changed'));
+    await assertRejects(() => replace(ANNA, '/readable'), NodeAccessDeniedError);
+    await replace(ANNA, '/writable');
+    await assertRejects(() => replace(ADMIN_ACCESS, '/missing'), NodeNotFoundError);
+    await assertRejects(() => replace(ADMIN_ACCESS, '/folder'), NodeNotSupportedError);
+    await assertRejects(() => replace(ADMIN_ACCESS, '/original'), NodeFrozenError);
+    assertEquals([await read('/readable'), await read('/writable'), await read('/original')], ['x', 'changed', 'x']);
   });
 };
 

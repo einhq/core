@@ -170,6 +170,7 @@ function GeneralTab({ path, stat, editable, refetch }: { path: string; stat: Nod
             label='Owner'
             size='xs'
             searchable
+            nothingFoundMessage='No user by that name'
             value={owner}
             disabled={!editable}
             onChange={setOwner}
@@ -179,6 +180,7 @@ function GeneralTab({ path, stat, editable, refetch }: { path: string; stat: Nod
             label='Group'
             size='xs'
             searchable
+            nothingFoundMessage='No group by that name'
             value={group}
             disabled={!editable}
             onChange={setGroup}

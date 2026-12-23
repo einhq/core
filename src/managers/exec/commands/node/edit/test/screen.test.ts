@@ -38,21 +38,20 @@ Deno.test('layout', async (t) => {
 
 Deno.test('file text', async (t) => {
   const encode = (text: string) => new TextEncoder().encode(text);
-  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
   await t.step('CRLF line ends and the final newline survive a round trip', () => {
     const file = decodeText(encode('a\r\nb\r\n'));
     assertEquals(file, { text: 'a\nb', crlf: true, finalNewline: true });
-    assertEquals(decode(encodeText('a\nb\nc', file)), 'a\r\nb\r\nc\r\n');
+    assertEquals(encodeText('a\nb\nc', file), 'a\r\nb\r\nc\r\n');
   });
 
   await t.step('a file without a final newline is written without one', () => {
     const file = decodeText(encode('a\nb'));
     assertEquals(file.finalNewline, false);
-    assertEquals(decode(encodeText(file.text, file)), 'a\nb');
+    assertEquals(encodeText(file.text, file), 'a\nb');
   });
 
   await t.step('an emptied file stays empty', () => {
-    assertEquals(decode(encodeText('', { crlf: false, finalNewline: true })), '');
+    assertEquals(encodeText('', { crlf: false, finalNewline: true }), '');
   });
 });

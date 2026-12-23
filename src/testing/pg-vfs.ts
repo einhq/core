@@ -3,7 +3,7 @@ import type { RouterManagerIf } from '../managers/router/mod.ts';
 import { PgBlobRegistry } from '../registries/blob/mod.ts';
 import { EmbeddingRegistry, MemoryEmbeddingRegistry } from '../registries/embedding/mod.ts';
 import { MemoryFileRegistry, TieredFileRegistry } from '../registries/file/mod.ts';
-import { MemoryPositionRegistry } from '../registries/position/mod.ts';
+import { PositionRegistry } from '../registries/position/mod.ts';
 import { MemoryLogRegistry } from '../registries/log/mod.ts';
 import { NullRegistry } from '../registries/null/mod.ts';
 import { DeviceRegistry } from '../registries/device/mod.ts';
@@ -25,7 +25,7 @@ import { LocalNodeVFS } from '../vfs/mod.ts';
 export type PgTestVfsOptions = { pool: Pool; prefix: string; embeddings?: boolean };
 
 /**
- * The test VFS on PostgreSQL: the node store, the db file tier and the queues in tables under
+ * The test VFS on PostgreSQL: the node store, the positions, the db file tier and the queues in tables under
  * `prefix`, so what a command costs there — statements, and the events it publishes to bound
  * queues — is what it costs on a deployment. File content and the other registries stay in memory,
  * and so do vectors unless `embeddings` is asked for.
@@ -36,7 +36,7 @@ export async function createPgTestVfs(routerManager: RouterManagerIf, options: P
   const vfs = new LocalNodeVFS(new PgStore({ pgPool: pool, name: prefix }), routerManager, {
     file: new TieredFileRegistry({ disk: new MemoryFileRegistry(), db: new PgBlobRegistry({ pool, prefix }) }),
     embedding: options.embeddings ? new EmbeddingRegistry({ pool, name: prefix }) : new MemoryEmbeddingRegistry(),
-    position: new MemoryPositionRegistry(),
+    position: new PositionRegistry({ pool, name: prefix }),
     log,
     null: new NullRegistry(),
     pool: new MemoryPoolRegistry(),

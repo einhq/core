@@ -74,3 +74,38 @@ export type UserInviteAttrs = NodeAttrs & {
 /** Whether a node is an account's sign-in link: a `user-invite` node with its token and expiry. */
 export const isUserInviteNode = (node: Node): node is Node<UserInviteAttrs> =>
   node.type === NODE_TYPE_USER_INVITE && typeof node.attrs.token === 'string' && typeof node.attrs.expiresAt === 'number';
+
+/**
+ * A password of its own for one app or phone of an account (`app-password`), kept under the
+ * account's `.apps/<id>`: mode 0600 and the administrator's, like its `.password`. It signs in
+ * over WebDAV and as Nextcloud's apps do, never to the Web UI or a shell.
+ */
+export const NODE_TYPE_APP_PASSWORD: NodeType = 'app-password';
+
+/**
+ * Where an app's own upload folder lands: a file it puts below one of `names` at the top of its
+ * files goes below `path` instead.
+ */
+export type AppUploads = {
+  path: string;
+  /** What `path` is called where it is shown. */
+  label: string;
+  /** The names the app may give the folder; it is listed under the first. */
+  names: string[];
+};
+
+export type AppPasswordAttrs = NodeAttrs & {
+  /** What its person calls the app or phone. */
+  label: string;
+  /** The password's SHA-256, in hex; the password itself is shown once and never kept. */
+  hash: string;
+  createdAt: number;
+  uploads?: AppUploads;
+  /** When and from where it was last used, written at most every few minutes. */
+  lastUsedAt?: number;
+  lastFrom?: string;
+};
+
+/** Whether a node is an app password: an `app-password` node with its label and hash. */
+export const isAppPasswordNode = (node: Node): node is Node<AppPasswordAttrs> =>
+  node.type === NODE_TYPE_APP_PASSWORD && typeof node.attrs.label === 'string' && typeof node.attrs.hash === 'string';

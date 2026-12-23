@@ -7,6 +7,7 @@
  */
 
 import type { Node, NodeAttrs } from './node.ts';
+import type { WithinMatch } from '../registries/position/types.ts';
 import { isHiddenMode } from '../lib/mode/level.ts';
 import {
   type AggregateBucket,
@@ -23,6 +24,8 @@ import {
   type NodeQuery,
   type NodeQueryCollation,
   type NodeQueryRow,
+  type PositionCell,
+  type PositionGridQuery,
   prefixUpperBound,
   validateAggregateExtras,
   validateAggregateGroup,
@@ -267,6 +270,44 @@ export const runAggregate = (nodes: Iterable<Node>, query: Omit<NodeAggregateQue
 
   const minCount = query.minCount ?? 1;
   return [...buckets.values()].filter((bucket) => bucket.count >= minCount).sort((a, b) => compareAggregateKeys(a.key, b.key));
+};
+
+/**
+ * `points` counted by grid cell. `ownersOf` answers the nodes that stand for a point, none leaving
+ * it out; `where` judges the one `firstBy` puts first.
+ */
+export const runPositionGrid = (
+  points: Iterable<WithinMatch>,
+  query: Pick<PositionGridQuery, 'cell' | 'where' | 'firstBy' | 'listUpTo'>,
+  ownersOf: (id: string) => Node[],
+): PositionCell[] => {
+  const { cell, where, firstBy, listUpTo } = query;
+  const sortKey = (node: Node) => firstBy === undefined ? undefined : projectAttrText(node.attrs, firstBy);
+  const byFirst = (a: Node, b: Node): number => {
+    const [first, second] = [sortKey(a), sortKey(b)];
+    if (first !== second) return first === undefined ? 1 : second === undefined ? -1 : compareText(first, second);
+    return compareText(a.id, b.id);
+  };
+
+  const cells = new Map<string, Required<PositionCell>>();
+  let total = 0;
+  for (const point of points) {
+    const [owner] = ownersOf(point.id).sort(byFirst);
+    if (!owner || !(where ?? []).every((cond) => matchesCondition(owner.attrs, cond))) continue;
+    total++;
+    const [x, y] = [Math.floor(point.lng / cell), Math.floor(point.lat / cell)];
+    const held = cells.get(`${x}:${y}`) ?? { x, y, lat: 0, lng: 0, count: 0, id: point.id, ids: [] };
+    cells.set(`${x}:${y}`, held);
+    // Sums until every point is in.
+    held.lat += point.lat;
+    held.lng += point.lng;
+    held.count++;
+    held.ids.push(point.id);
+    if (point.id < held.id) held.id = point.id;
+  }
+
+  const listed = listUpTo !== undefined && total <= listUpTo;
+  return [...cells.values()].map(({ ids, ...held }) => ({ ...held, lat: held.lat / held.count, lng: held.lng / held.count, ...(listed ? { ids } : {}) }));
 };
 
 /**

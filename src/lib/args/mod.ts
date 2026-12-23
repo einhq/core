@@ -207,14 +207,15 @@ export const reportUnknownFlags = async (cmd: FlagErrorSink, unknown: string[]):
 /**
  * Rewrite the obsolescent `-NUM` count form to `-<letter> NUM`, for the handful
  * of commands that accept it: `head -5` means `head -n 5`, `tail -20` means
- * `tail -n 20`.
+ * `tail -n 20`. The count may name its unit, `c` for bytes or `l` for lines, and
+ * `f` for following: `tail -1c` is `tail -c 1`, `tail -5f` is `tail -n 5 -f`.
  *
  * It has to happen before parsing, because `@std/cli` reads `-5` as a short
  * option named `5` and `-12` as the cluster `-1 -2` — neither of which any
  * command declares — and takes the operand as its value: `head -5 file` would
  * parse as `{"5": "file"}` with an empty `_`.
  *
- * Only a bare run of digits qualifies. `-5.5` is not a line count, and anything
+ * Only digits, with those letters after them, qualify. `-5.5` is not a line count, and anything
  * after `--` is an operand.
  */
 export const expandCountFlag = (args: string[], letter = 'n'): string[] => {
@@ -233,8 +234,9 @@ export const expandCountFlag = (args: string[], letter = 'n'): string[] => {
       continue;
     }
 
-    if (/^-\d+$/.test(arg)) {
-      out.push(`-${letter}`, arg.slice(1));
+    const [, count, unit, follow] = /^-(\d+)([cl]?)(f?)$/.exec(arg) ?? [];
+    if (count !== undefined) {
+      out.push(`-${unit === 'c' ? 'c' : unit === 'l' ? 'n' : letter}`, count, ...(follow ? ['-f'] : []));
       continue;
     }
 

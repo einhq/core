@@ -69,16 +69,21 @@ type Word = { type: 'Word'; text: string };
 type Redirect = { type: 'Redirect'; op: { text: string }; file: { text: string } };
 type CommandNode = { type: 'Command'; name?: Word; suffix?: (Word | Redirect)[]; prefix?: unknown[] };
 
-/** The flag a word names, without its dashes or value: `--kind=photo` → `kind`; `-abc` → `a`, `b`, `c`. */
-const flagNames = (word: string): string[] => {
+const takesValue = (flag: CmdFlagDef | undefined): boolean => !!flag && flag.type !== undefined && flag.type !== 'bool';
+
+/**
+ * The flags a word names, without its dashes or value: `--kind=photo` → `kind`; `-abc` → `a`, `b`, `c`.
+ * What follows one that takes a value is that value: with such an `e`, `-ne5p` → `n`, `e`.
+ */
+const flagNames = (word: string, flags: Map<string, CmdFlagDef>): string[] => {
   if (word.startsWith('--')) return [word.slice(2).split('=')[0]];
-  return [...word.slice(1)];
+  const letters = [...word.slice(1)];
+  const valued = letters.findIndex((letter) => takesValue(flags.get(letter)));
+  return valued === -1 ? letters : letters.slice(0, valued + 1);
 };
 
 /** Every command answers `--help` or `-h` as its first word with its spec, and does nothing else. */
 const asksHelp = (words: string[]): boolean => words[0] === '--help' || words[0] === '-h';
-
-const takesValue = (flag: CmdFlagDef | undefined): boolean => !!flag && flag.type !== undefined && flag.type !== 'bool';
 
 /** One command, as its spec says: the reasons it writes, or none when it only reads. */
 const judgeCommand = async (node: CommandNode, specOf: SpecLookup): Promise<string[]> => {
@@ -114,7 +119,7 @@ const callReasons = async (spec: CmdSpec, args: string[], specOf?: SpecLookup): 
 
   const flags = new Map((spec.flags ?? []).map((flag) => [flag.name, flag]));
   // A dry run reports what the command would do and does none of it.
-  const dryRun = args.some((word) => word.startsWith('-') && flagNames(word).some((flagName) => flags.get(flagName)?.dryRun));
+  const dryRun = args.some((word) => word.startsWith('-') && flagNames(word, flags).some((flagName) => flags.get(flagName)?.dryRun));
   if (dryRun) return [];
   if (spec.effect === 'write') return [`${spec.name} changes something`];
 
@@ -161,7 +166,7 @@ const callReasons = async (spec: CmdSpec, args: string[], specOf?: SpecLookup): 
       positional.push(word);
       continue;
     }
-    const names = flagNames(word);
+    const names = flagNames(word, flags);
     for (const flagName of names) {
       const flag = flags.get(flagName);
       if (flag?.writes) reasons.push(`${spec.name} ${word.split('=')[0]} changes something`);
@@ -170,7 +175,7 @@ const callReasons = async (spec: CmdSpec, args: string[], specOf?: SpecLookup): 
       else if (!flag && writingFlags) reasons.push(`${spec.name} ${word.split('=')[0]} is not in its spec`);
     }
     const last = flags.get(names[names.length - 1]);
-    if (takesValue(last) && !word.includes('=') && (word.startsWith('--') || names.length === 1)) i++;
+    if (takesValue(last) && !word.includes('=') && (word.startsWith('--') || word.length === 2)) i++;
   }
   if (runsAt !== -1 && positional.length > runsAt) {
     const [inner, ...innerArgs] = positional.splice(runsAt);

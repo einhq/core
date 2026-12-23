@@ -24,6 +24,11 @@ Deno.test('expandCountFlag rewrites only a bare digit run', () => {
   assertEquals(expandCountFlag(['--', '-5']), ['--', '-5']);
   // A different option letter, for a command whose count is not -n.
   assertEquals(expandCountFlag(['-3'], 'c'), ['-c', '3']);
+  // The unit and following may be named after the count.
+  assertEquals(expandCountFlag(['-1c', '/f']), ['-c', '1', '/f']);
+  assertEquals(expandCountFlag(['-12l']), ['-n', '12']);
+  assertEquals(expandCountFlag(['-5f']), ['-n', '5', '-f']);
+  assertEquals(expandCountFlag(['-5x']), ['-5x']);
 });
 
 Deno.test({
@@ -51,6 +56,7 @@ Deno.test({
 
       assertEquals((await client.execString('head -2 /f')).trim().split('\n'), ['1', '2']);
       assertEquals((await client.execString('tail -2 /f')).trim().split('\n'), ['19', '20']);
+      assertEquals(await client.execString('printf abc > /g; tail -1c /g; head -2c /g'), 'cab');
     });
 
     await t.step('-n and the default are unchanged', async () => {

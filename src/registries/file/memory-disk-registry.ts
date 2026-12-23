@@ -1,5 +1,6 @@
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { getMimeFromBuffer } from '../../lib/media/mod.ts';
+import { type Content, contentBytes } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { MemoryFileHandle } from './memory-file-handle.ts';
 import { FileIO, FileRegistryIf, FileStat, FileStatX } from './types.ts';
@@ -49,11 +50,12 @@ export class MemoryFileRegistry implements FileRegistryIf {
     return rh;
   }
 
-  /** Puts a copy of `data` in place of the file's content, creating the file when it is not there. */
-  async replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
+  /** Puts a copy of `content` in place of the file's, creating the file when it is not there. */
+  async replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
+    const data = await contentBytes(content);
     await this.touch(id, opts);
     const file = this.files.get(id)!;
-    file.data = data.slice();
+    file.data = data;
     file.mtime = Date.now();
   }
 

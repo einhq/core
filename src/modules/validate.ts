@@ -73,14 +73,24 @@ const SERVICE_NAME = /^[a-z][a-z0-9-]*$/;
 const CARET_RANGE = /^\^\d+\.\d+(\.\d+)?$/;
 
 /**
- * Check `services`: each a service's name and a caret range, which is what the installation picks
- * an image line by (`^0.4.4` the line 0.4, `^1.2.0` the line 1).
+ * Check `services`, each a service's name and a caret range, which is what the installation picks
+ * an image line by (`^0.4.4` the line 0.4, `^1.2.0` the line 1), and `optionalServices`, each a
+ * service's name and what it does for the module.
  */
 export const checkServices = (manifest: ModuleManifest): ValidationResult => {
   const errors: string[] = [];
+  const optional = manifest.optionalServices ?? {};
+  if (typeof optional !== 'object' || Array.isArray(optional)) {
+    errors.push(`${manifest.name}: optionalServices must map a service's name to what it does`);
+  } else {
+    for (const [service, does] of Object.entries(optional)) {
+      if (!SERVICE_NAME.test(service)) errors.push(`${manifest.name}: invalid service name '${service}'`);
+      else if (typeof does !== 'string' || !does.trim()) errors.push(`${manifest.name}: optional service '${service}' needs a sentence on what it does`);
+    }
+  }
   if (manifest.services === undefined) return { errors, warnings: [] };
   if (typeof manifest.services !== 'object' || manifest.services === null || Array.isArray(manifest.services)) {
-    return { errors: [`${manifest.name}: services must map a service's name to a range`], warnings: [] };
+    return { errors: [...errors, `${manifest.name}: services must map a service's name to a range`], warnings: [] };
   }
   for (const [service, range] of Object.entries(manifest.services)) {
     if (!SERVICE_NAME.test(service)) errors.push(`${manifest.name}: invalid service name '${service}'`);

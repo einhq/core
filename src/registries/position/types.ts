@@ -54,11 +54,12 @@ export type WithinMatch = PositionPoint & {
 
 /**
  * What a search is limited to. A position's owners are the nodes it is a child of (a location, a
- * file); `ownerTypes` keeps the positions with an owner of one of those types. Without it, every
- * position matches.
+ * file); `ownerTypes` keeps the positions with an owner of one of those types, `notOwnerTypes` those
+ * with none of them. Without either, every position matches.
  */
 export type PositionFilter = {
   ownerTypes?: string[];
+  notOwnerTypes?: string[];
 };
 
 /** Registry interface for storing and querying geographic positions. */
@@ -74,6 +75,13 @@ export interface PositionRegistryIf extends RegistryIf<PositionResourceOptions, 
    * Returns up to `limit` matches with their coordinates.
    */
   findWithin(bounds: GeoBounds, limit?: number, filter?: PositionFilter): Promise<WithinMatch[]>;
+
+  /**
+   * The positions inside a bounding box as SQL: a `SELECT` of `id`, `lat` and `lng` that a statement
+   * on the same database reads from. Its values go to `bind`, which answers each one's placeholder.
+   * Absent for a registry that keeps its positions outside PostgreSQL.
+   */
+  withinSql?(bounds: GeoBounds, filter: PositionFilter | undefined, bind: (value: unknown) => string): string;
 
   /**
    * Find positions whose shape contains a point: the polygon covers it, or —

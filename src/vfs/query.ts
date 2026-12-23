@@ -18,6 +18,7 @@
  */
 
 import type { UserId } from '../lib/mode/mod.ts';
+import type { GeoBounds, PositionFilter } from '../registries/position/types.ts';
 import type { Node, NodeAttrs, NodeId, NodePath, NodeType } from './node.ts';
 
 /**
@@ -336,6 +337,82 @@ export type AggregateBucket = {
   sum?: number;
   /** Present only when the query asked for `counts`: each named count, zero when no row met it. */
   counts?: Record<string, number>;
+};
+
+/**
+ * A map's positions counted by grid cell (`NodeVFS.gridWithin`).
+ *
+ * A position is judged by its owners, the nodes it is a child of. Those the caller cannot pass
+ * through, those within `notWithin` and, with `where`, those the caller cannot read do not count,
+ * and a position left with no owner is not counted.
+ */
+export type PositionGridQuery = {
+  bounds: GeoBounds;
+  /** The side of a cell in degrees. Cells are numbered from 0,0: `x` is `floor(lng / cell)`. */
+  cell: number;
+  filter?: PositionFilter;
+  /** Only positions that are a child of one of these nodes. */
+  ownerIds?: NodeId[];
+  /** Conditions the position's owner meets; of several owners, the first one by `firstBy`. */
+  where?: AttrCondition[];
+  /**
+   * The attr that says which of several owners `where` judges: the one it sorts first, one without
+   * it last, and the lowest id of those it leaves equal.
+   */
+  firstBy?: AttrRef;
+  /** Leave out owners within these paths; see `NodeQuery.notWithin`. */
+  notWithin?: NodePath[];
+  /** Name every position of each cell (`PositionCell.ids`) when the whole grid counts at most this many. */
+  listUpTo?: number;
+};
+
+/** An occupied cell of a position grid. */
+export type PositionCell = {
+  x: number;
+  y: number;
+  /** The mean of the positions in the cell. */
+  lat: number;
+  lng: number;
+  count: number;
+  /** The lowest id among the positions in the cell. */
+  id: NodeId;
+  /** Every position in the cell; see `PositionGridQuery.listUpTo`. */
+  ids?: NodeId[];
+};
+
+/** Reject a grid no store can count: a cell that is not a size, or an attr name that is not one. */
+export const validatePositionGrid = (query: PositionGridQuery): void => {
+  if (!Number.isFinite(query.cell) || query.cell <= 0) throw new Error(`invalid grid cell: ${query.cell}`);
+  for (const condition of query.where ?? []) assertValidAttrRef(condition.ref);
+  if (query.firstBy !== undefined) assertValidAttrRef(query.firstBy);
+};
+
+/**
+ * The cells of several grids as one, the fullest first and then by `x` and `y`. A cell in more than
+ * one has their counts added and their means weighed by them; `ids` stay only while the whole
+ * counts at most `listUpTo`.
+ */
+export const mergePositionGrids = (grids: PositionCell[][], listUpTo?: number): PositionCell[] => {
+  const merged = new Map<string, PositionCell>();
+  let total = 0;
+  for (const cell of grids.flat()) {
+    total += cell.count;
+    const key = `${cell.x}:${cell.y}`;
+    const running = merged.get(key);
+    if (!running) {
+      merged.set(key, { ...cell });
+      continue;
+    }
+    const count = running.count + cell.count;
+    running.lat = (running.lat * running.count + cell.lat * cell.count) / count;
+    running.lng = (running.lng * running.count + cell.lng * cell.count) / count;
+    running.count = count;
+    if (cell.id < running.id) running.id = cell.id;
+    if (running.ids && cell.ids) running.ids = [...running.ids, ...cell.ids];
+  }
+  const cells = [...merged.values()].sort((a, b) => b.count - a.count || a.x - b.x || a.y - b.y);
+  if (listUpTo === undefined || total > listUpTo) { for (const cell of cells) delete cell.ids; }
+  return cells;
 };
 
 /**

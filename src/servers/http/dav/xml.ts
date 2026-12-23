@@ -11,6 +11,10 @@
 /** The WebDAV namespace. */
 export const DAV_NS = 'DAV:';
 
+/** The namespaces of the properties ownCloud and Nextcloud add. */
+export const OC_NS = 'http://owncloud.org/ns';
+export const NC_NS = 'http://nextcloud.org/ns';
+
 /** An element as read: its namespace (empty for none), local name, child elements and text. */
 export type XmlElement = { ns: string; name: string; children: XmlElement[]; text: string };
 
@@ -221,24 +225,37 @@ export function xmlEscape(text: string): string {
 /** A property as an answer names it: its namespace and local name. */
 export type PropName = { ns: string; name: string };
 
+/** A property's name as one text, to look its value up by. */
+export const propKey = (prop: PropName): string => `${prop.ns} ${prop.name}`;
+
 /**
- * A property's element in an answer, empty or holding `inner` (markup already escaped): `D:` for
- * WebDAV's own, and a namespace declared on the element itself for any other.
+ * The prefix each namespace goes out under, all declared on the multistatus: WebDAV's own, and
+ * ownCloud's and Nextcloud's. Nextcloud's app for iPhone looks elements up by these prefixes
+ * rather than by namespace, so they are what an answer is written with.
+ */
+const PREFIXES: Record<string, string> = { [DAV_NS]: 'd', [OC_NS]: 'oc', [NC_NS]: 'nc' };
+
+/**
+ * A property's element in an answer, empty or holding `inner` (markup already escaped): under its
+ * namespace's prefix (`PREFIXES`), or with the namespace declared on the element itself for any other.
  */
 export function propElement(prop: PropName, inner = ''): string {
-  if (prop.ns === DAV_NS) return inner === '' ? `<D:${prop.name}/>` : `<D:${prop.name}>${inner}</D:${prop.name}>`;
-  const open = `${prop.name} xmlns="${xmlEscape(prop.ns)}"`;
-  return inner === '' ? `<${open}/>` : `<${open}>${inner}</${prop.name}>`;
+  const prefix = Object.hasOwn(PREFIXES, prop.ns) ? PREFIXES[prop.ns] : undefined;
+  const name = prefix ? `${prefix}:${prop.name}` : prop.name;
+  const open = prefix ? name : `${name} xmlns="${xmlEscape(prop.ns)}"`;
+  return inner === '' ? `<${open}/>` : `<${open}>${inner}</${name}>`;
 }
 
 /** The status line of a propstat or response. */
-const statusLine = (status: number, reason: string): string => `<D:status>HTTP/1.1 ${status} ${reason}</D:status>`;
+const statusLine = (status: number, reason: string): string => `<d:status>HTTP/1.1 ${status} ${reason}</d:status>`;
 
 /** A propstat: the properties given, each written out, under one status. */
 export function propstat(props: string[], status: number, reason: string): string {
-  return `<D:propstat><D:prop>${props.join('')}</D:prop>${statusLine(status, reason)}</D:propstat>`;
+  return `<d:propstat><d:prop>${props.join('')}</d:prop>${statusLine(status, reason)}</d:propstat>`;
 }
 
 /** A multistatus answer's opening, before its responses. */
-export const MULTISTATUS_OPEN = '<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">';
-export const MULTISTATUS_CLOSE = '</D:multistatus>\n';
+export const MULTISTATUS_OPEN = `<?xml version="1.0" encoding="utf-8"?>\n<d:multistatus ${
+  Object.entries(PREFIXES).map(([ns, prefix]) => `xmlns:${prefix}="${ns}"`).join(' ')
+}>`;
+export const MULTISTATUS_CLOSE = '</d:multistatus>\n';

@@ -8,7 +8,7 @@
  * fields, not zeroes and not exceptions. No sampler runs here, so every sample is written by hand.
  */
 
-import { METRICS_PATH, POOLS_PATH } from '../../../../lib/paths.ts';
+import { DOCS_GUIDE_PATH, METRICS_PATH, POOLS_PATH } from '../../../../lib/paths.ts';
 import { assertEquals } from '@std/assert';
 import { METRICS_SERIES, seriesPath } from '../../../../lib/metrics/mod.ts';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
@@ -46,9 +46,17 @@ Deno.test({
       assertEquals(info.uptimeMs >= 0, true);
       assertEquals(info.api, MODULE_API_VERSION);
       assertEquals(info.version, release.version);
+      assertEquals(info.docs, undefined);
 
       const overview = await client.execJson<PipelineOverview>('pipeline-overview');
       assertEquals(overview.coverage, undefined);
+    });
+
+    await t.step("system-info gives the commit the guide's `commit` file names, shortened", async () => {
+      await cmd.shouldSucceed(`mkdir -p ${DOCS_GUIDE_PATH}`);
+      await cmd.shouldSucceed(`echo 0123456789abcdef0123456789abcdef01234567 > ${DOCS_GUIDE_PATH}/commit`);
+
+      assertEquals((await client.execJson<SystemInfo>('system-info')).docs, '012345678');
     });
 
     await cmd.shouldSucceed(`mkdir -p ${METRICS_PATH}`);

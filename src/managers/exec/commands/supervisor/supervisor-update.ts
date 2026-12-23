@@ -34,7 +34,7 @@ supervisorUpdate.spec = {
       name: 'services',
       type: 'string' as const,
       variadic: true,
-      description: 'core, db, ems, llm, devices or supervisor',
+      description: 'core, db, ems, llm, devices, nominatim or supervisor',
     },
   ],
   examples: ['supervisor update', 'supervisor update core db'],

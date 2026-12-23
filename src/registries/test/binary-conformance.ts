@@ -180,7 +180,28 @@ export function binaryConformanceTests(name: string, setup: () => Promise<Binary
         }
       });
 
+      await t.step('replace takes a stream', async () => {
+        const chunks = [enc.encode('first, '), enc.encode(''), enc.encode('second, '), new Uint8Array(100_000).fill(46)];
+        await registry.replace('replaced', ReadableStream.from(chunks), {});
+        assertEquals(new TextDecoder().decode(await readAll(registry, 'replaced')), `first, second, ${'.'.repeat(100_000)}`);
+        await registry.replace('replaced', ReadableStream.from([]), {});
+        assertEquals((await registry.stat('replaced')).size, 0);
+      });
+
       if (!opts?.inPlace) {
+        await t.step('a stream that breaks off, for want of a right too, leaves what was there', async () => {
+          await registry.replace('kept', enc.encode('kept'), {});
+          for (const error of [new Error('gone'), new Deno.errors.PermissionDenied('gone')]) {
+            const breaking = async function* () {
+              yield enc.encode('a new vers');
+              await Promise.resolve();
+              throw error;
+            };
+            await assertRejects(() => registry.replace('kept', ReadableStream.from(breaking()), {}), Error, 'gone');
+            assertEquals(new TextDecoder().decode(await readAll(registry, 'kept')), 'kept');
+          }
+        });
+
         await t.step('a reader never sees the content being replaced as anything but one of its versions', async () => {
           const versions = ['a'.repeat(3000), 'b'.repeat(9000)];
           await registry.replace('swapped', enc.encode(versions[0]), {});

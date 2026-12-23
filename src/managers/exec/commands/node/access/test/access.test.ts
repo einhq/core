@@ -7,7 +7,7 @@
  * end of a softlink, and the walk itself when one node refuses.
  */
 
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { createTestContext, testCommands } from '../../../../../../testing/mod.ts';
 
 const testCtx = createTestContext();
@@ -363,6 +363,29 @@ Deno.test({
       assertEquals((await props('/sym/a.txt')).mode & 0o777, 0o640);
       assertEquals((await props('/sym/dir/b.txt')).mode & 0o777, 0o600);
       await cmd.shouldFail('chmod -r q+z /sym');
+    });
+
+    await t.step('chmod, chown and acl take -R as -r', async () => {
+      await cmd.shouldSucceed('mkdir -p /capital/dir && mkfile /capital/dir/a.txt');
+      await cmd.shouldSucceed('chmod -R 0750 /capital');
+      await cmd.shouldSucceed('chown -R anna:friends /capital');
+      await cmd.shouldSucceed('acl -R -m g:friends:r /capital');
+
+      const anna = (await props('/ref')).uid;
+      for (const path of ['/capital', '/capital/dir', '/capital/dir/a.txt']) {
+        const node = await props(path);
+        assertEquals([node.mode & 0o777, node.uid, node.gid, node.acl?.length], [0o750, anna, 7100, 1], path);
+      }
+    });
+
+    await t.step('chmod, chown and acl name a flag they do not have and change nothing', async () => {
+      const before = await props('/capital');
+      for (const command of ['chmod -v 0700 /capital', 'chown -v root /capital', 'acl -v -b /capital']) {
+        const result = await client.exec(command);
+        assertEquals(result.success, false, command);
+        assertStringIncludes(result.error ?? '', `${command.split(' ')[0]}: unknown flag -v`);
+      }
+      assertEquals(await props('/capital'), before);
     });
 
     await t.step('chmod without -r still touches only the named node', async () => {

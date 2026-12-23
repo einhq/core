@@ -64,17 +64,11 @@ export const writeModuleGroups = async (vfs: ModuleVFS, name: string, groups: st
     }
     return;
   }
-  const bytes = new TextEncoder().encode(`${[...new Set(groups)].join('\n')}\n`);
   await vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(MODULE_GROUPS_PATH), basename(MODULE_GROUPS_PATH), { props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o755 } });
   const fileName = `${name}.groups`;
-  const attrs: FileAttrs = { name: fileName, mimetype: 'text/plain', size: bytes.length };
+  const attrs: FileAttrs = { name: fileName, mimetype: 'text/plain', size: 0 };
   await vfs.ensure<FileAttrs>(ADMIN_ACCESS, NODE_TYPE_FILE, MODULE_GROUPS_PATH, fileName, { props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o644, tier: 'db' }, attrs });
-  const handle = await vfs.open(ADMIN_ACCESS, path, { mode: 'w' });
-  try {
-    await handle.write(bytes);
-  } finally {
-    await handle.close();
-  }
+  await vfs.rewrite(ADMIN_ACCESS, path, () => `${[...new Set(groups)].join('\n')}\n`);
 };
 
 /** The gids of a module's groups, of those that are groups; `undefined` when it is everyone's. */

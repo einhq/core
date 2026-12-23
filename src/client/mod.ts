@@ -151,6 +151,8 @@ export { MODE_HIDDEN } from '../lib/mode/constants.ts';
 export { matchLinkAccess } from '../lib/access/hidden-links.ts';
 /** An access that does not see hidden nodes (`hidden off`): what a screen, a link or work done for everyone reads as. */
 export { withoutHidden } from '../lib/auth/hidden.ts';
+/** The access a device or a screen is given things with, for whoever gives them: undefined for the administrator, as whom nothing is shown. */
+export { screenAccess } from '../lib/auth/screen-access.ts';
 
 /* VFS — the surface behind `cmd.sys.vfs` */
 export type { ModuleVFS as NodeVFS } from '../vfs/node-vfs.ts';
@@ -180,6 +182,8 @@ export type {
   NodeQueryEntry,
   NodeQueryOrder,
   NodeQueryRow,
+  PositionCell,
+  PositionGridQuery,
   ResolvedPath,
 } from '../vfs/query.ts';
 export { NodeAccessDeniedError, NodeAlreadyExistsError, NodeError, NodeNotFoundError } from '../vfs/errors.ts';

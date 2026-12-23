@@ -1,4 +1,4 @@
-import { Alert, Badge, Box, Button, Code, Group, List, Loader, Paper, Stack, Text, Title } from '@mantine/core';
+import { Alert, Anchor, Badge, Box, Button, Code, Group, List, Loader, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
 import { IconAlertTriangle, IconDownload, IconRefresh, IconServer2 } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreOutdated, ModuleEntry, SupervisedService, SupervisorJob, SupervisorStatus } from '@ein/api';
@@ -135,22 +135,32 @@ type InstallDialogProps = {
 /**
  * What installing a service asks first: what it fetches and what it is given beyond an ordinary
  * container — the graphics card, a capability, this machine's network — as an add-on store rates
- * its add-ons. EiN restarts while it is installed.
+ * its add-ons. For a service that holds a region's map it asks which region, and says what its
+ * import costs. EiN restarts while it is installed.
  */
 export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDialogProps) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The region typed, or null while the field shows the one the service had before.
+  const [typed, setTyped] = useState<string | null>(null);
   const shown = useRef(service);
   if (service) shown.current = service;
   const what = shown.current;
+  const region = (typed ?? what?.region?.name ?? '').trim();
+
+  const close = () => {
+    setProblem(null);
+    setTyped(null);
+    onClose();
+  };
 
   const install = async () => {
     if (!what) return;
     setBusy(true);
     setProblem(null);
     try {
-      await execCommand(`supervisor install ${shq(what.name)}`);
-      onClose();
+      await execCommand(`supervisor install ${shq(what.name)}${what.region ? ` ${shq(region)}` : ''}`);
+      close();
       onStarted();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
@@ -163,9 +173,7 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
     <Dialog
       opened={service !== null}
       onClose={() => {
-        if (busy) return;
-        setProblem(null);
-        onClose();
+        if (!busy) close();
       }}
       title={what ? `Install ${what.title}?` : 'Install'}
       icon='download'
@@ -178,6 +186,32 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
             The supervisor fetches {what.size ?? 'its image'} and starts it beside EiN.
             {what.wanted && ` ${what.wanted.modules.map((each) => each.module).join(', ')} ${what.wanted.modules.length > 1 ? 'talk' : 'talks'} to it.`}
           </Text>
+          {what.region && (
+            <>
+              <TextInput
+                label='Region'
+                description={
+                  <>
+                    Its path on <Anchor href={what.region.source} target='_blank' rel='noreferrer' inherit>{what.region.source.replace(/^https?:\/\//, '')}</Anchor>, such as
+                    {' '}
+                    {what.region.example}
+                  </>
+                }
+                placeholder={what.region.example}
+                value={typed ?? what.region.name ?? ''}
+                onChange={(event) => setTyped(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && region && !busy) void install();
+                }}
+                disabled={busy}
+                autoCapitalize='none'
+                autoCorrect='off'
+                spellCheck={false}
+                data-autofocus
+              />
+              <Text size='sm'>{what.region.note}</Text>
+            </>
+          )}
           {what.gives.length > 0 && (
             <Box>
               <Text size='sm' fw={500}>It is given:</Text>
@@ -195,16 +229,16 @@ export function ServiceInstallDialog({ service, onClose, onStarted }: InstallDia
         </Stack>
       )}
       <DialogActions>
-        <Button variant='default' disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button leftSection={<IconDownload size={16} />} loading={busy} onClick={install}>Install {what?.title}</Button>
+        <Button variant='default' disabled={busy} onClick={close}>Cancel</Button>
+        <Button leftSection={<IconDownload size={16} />} loading={busy} disabled={what?.region !== undefined && !region} onClick={install}>Install {what?.title}</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-/** A service's state as a badge: not installed, or its container's state and health. */
+/** A service's state as a badge: not installed, in red when a module needs it, or its container's state and health. */
 export function StateBadge({ service }: { service: SupervisedService }) {
-  if (!service.installed) return <Badge size='sm' variant='light' color='red' tt='none' style={{ flex: 'none' }}>Not installed</Badge>;
+  if (!service.installed) return <Badge size='sm' variant='light' color={service.wanted ? 'red' : 'gray'} tt='none' style={{ flex: 'none' }}>Not installed</Badge>;
   if (!service.state) return <Badge size='sm' variant='light' color='yellow' tt='none' style={{ flex: 'none' }}>No container</Badge>;
   const ok = service.state === 'running' && (!service.health || service.health === 'healthy');
   const label = service.health && service.health !== 'healthy' ? service.health : service.state;
@@ -259,7 +293,7 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
         <Box style={{ flex: 1, minWidth: 220 }}>
           <Title order={3}>Services beside EiN</Title>
           <Text size='sm' c='dimmed'>
-            The media service, the language model and the devices sidecar run beside EiN, each in a container of its own, and modules talk to them.
+            The media service, the language model, the devices sidecar and the address lookup server run beside EiN, each in a container of its own, and modules talk to them.
           </Text>
         </Box>
         {admin && status?.configured && !status.error && updatable && (
@@ -310,6 +344,8 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
                     </Text>
                   )}
                   {service.built && <Text size='xs' c='dimmed'>Built {formatDateTime(service.built)}</Text>}
+                  {service.installed && service.region?.name && <Text size='xs' c='dimmed'>The map of {service.region.name}</Text>}
+                  {service.note && <Text size='xs' c='dimmed'>{service.note}</Text>}
                   {askedFor(service) && <Text size='xs' c='dimmed'>{askedFor(service)}</Text>}
                   {service.unknown && <Text size='xs' c='dimmed'>A service the supervisor does not know, which it cannot install.</Text>}
                 </Box>
@@ -360,21 +396,27 @@ export function ServicesPanel({ supervisor, admin, core }: ServicesPanelProps) {
 
 /**
  * The services an installed module talks to beside EiN (`mod.json` `services`), a row each: what it
- * is, the versions accepted, and whether it is installed. With a supervisor, one that is not has
- * Install for the administrator; without one, setup.sh's option that installs it on the machine.
+ * is, the versions accepted, and whether it is installed; then those it works without
+ * (`optionalServices`), with what each does for it. With a supervisor, one that is not installed has
+ * Install for the administrator; without one, setup.sh installs it on the machine. An optional one
+ * that the supervisor does not know is left out.
  */
 export function NeededServices({ module, supervisor, admin }: { module: ModuleEntry; supervisor: Supervisor; admin: boolean }) {
   const [installing, setInstalling] = useState<SupervisedService | null>(null);
-  const ranges = Object.entries(module.serviceRanges ?? {});
-  if (ranges.length === 0) return null;
   const status = supervisor.status;
+  const find = (name: string) => status?.configured ? status.services.find((each) => each.name === name) : undefined;
+  const rows: { name: string; range?: string; does?: string }[] = [
+    ...Object.entries(module.serviceRanges ?? {}).map(([name, range]) => ({ name, range })),
+    ...Object.entries(module.optionalServices ?? {}).map(([name, does]) => ({ name, does })).filter(({ name }) => !status?.configured || status.error || find(name)),
+  ];
+  if (rows.length === 0) return null;
   const running = status?.job?.state === 'running';
   return (
     <Stack gap='sm'>
       <Title order={5}>Services beside EiN</Title>
       <Paper withBorder radius='md' className='mrx-module-installed'>
-        {ranges.map(([name, range]) => {
-          const service = status?.configured ? status.services.find((each) => each.name === name) : undefined;
+        {rows.map(({ name, range, does }) => {
+          const service = find(name);
           return (
             <Box key={name} className='mrx-module-installed-row'>
               <Group gap='sm' wrap='nowrap'>
@@ -384,14 +426,25 @@ export function NeededServices({ module, supervisor, admin }: { module: ModuleEn
                     <Text size='sm' fw={600} truncate>{service ? capital(service.title) : name}</Text>
                     {service?.version && <Text size='xs' c='dimmed' ff='monospace' style={{ flex: 'none' }}>{service.version}</Text>}
                   </Group>
-                  <Text size='xs' c='dimmed'>
-                    Accepts <Text span size='xs' ff='monospace'>{range}</Text>
-                    {status && !status.configured && (
-                      <>
-                        {' '}· installed on the machine with <Text span size='xs' ff='monospace'>./setup.sh --{name}</Text>
-                      </>
+                  {range
+                    ? (
+                      <Text size='xs' c='dimmed'>
+                        Accepts <Text span size='xs' ff='monospace'>{range}</Text>
+                        {status && !status.configured && (
+                          <>
+                            {' '}· installed on the machine with <Text span size='xs' ff='monospace'>./setup.sh --{name}</Text>
+                          </>
+                        )}
+                      </Text>
+                    )
+                    : (
+                      <Text size='xs' c='dimmed'>
+                        Optional. {does}
+                        {status && !status.configured && ' setup.sh installs it on the machine.'}
+                      </Text>
                     )}
-                  </Text>
+                  {service?.installed && service.region?.name && <Text size='xs' c='dimmed'>The map of {service.region.name}</Text>}
+                  {service?.note && <Text size='xs' c='dimmed'>{service.note}</Text>}
                 </Box>
                 {service && (
                   <Stack gap={6} align='flex-end' style={{ flex: 'none' }}>

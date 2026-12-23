@@ -1,3 +1,4 @@
+import type { Content } from '../content.ts';
 import { RegistryIf, ResourceOptions } from '../types.ts';
 
 /** Synchronous get/set IO pair used by in-memory handles. */
@@ -19,9 +20,9 @@ export type BlobStatX = BlobStat & {
 
 export interface BlobRegistryIf extends RegistryIf<ResourceOptions, BlobStat, BlobStatX> {
   /**
-   * Put `data` in place of what `id` holds, creating it when it is not there. The change is one
-   * step: whoever reads meanwhile gets the content before or after, and a stop part-way leaves
-   * the one or the other.
+   * Put `content` in place of what `id` holds, creating it when it is not there. The change is one
+   * step, once all of it has come: whoever reads meanwhile gets the content before or after, and a
+   * stream that breaks off or a stop part-way leaves the one or the other.
    */
-  replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void>;
+  replace(id: string, content: Content, opts: ResourceOptions): Promise<void>;
 }

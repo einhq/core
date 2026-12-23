@@ -10,6 +10,7 @@
  * across backends, which is safe because ids are globally unique ULIDs.
  */
 
+import type { Content } from '../content.ts';
 import { ResourceHandleIf, ResourceMode, ResourceOptions } from '../types.ts';
 import { tierOf } from './tier.ts';
 import { FileRegistryIf, FileStat, FileStatX, FileTier } from './types.ts';
@@ -89,8 +90,8 @@ export class TieredFileRegistry implements FileRegistryIf {
     return this.route(opts).open(id, opts, mode);
   }
 
-  replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void> {
-    return this.route(opts).replace(id, data, opts);
+  replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
+    return this.route(opts).replace(id, content, opts);
   }
 
   async exists(id: string): Promise<boolean> {

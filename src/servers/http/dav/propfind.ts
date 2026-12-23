@@ -2,7 +2,7 @@
  * PROPFIND: the properties of a node and, below depth 0, of its children, as one multistatus.
  *
  * Only live properties are kept: the name, whether it is a collection, and a file's length, type,
- * ETag and times. A file is never a collection, so its own nodes (its EXIF, faces and thumbnails)
+ * ETag and times, with what the mount says beyond them (`DavMount.properties`). A file is never a collection, so its own nodes (its EXIF, faces and thumbnails)
  * are not listed; a softlink is listed as what it points to, and left out when that cannot be read.
  */
 
@@ -12,8 +12,21 @@ import { createLogger } from '../../../managers/logger/mod.ts';
 import type { Node, NodeChildEntry, NodeVFS } from '../../../vfs/mod.ts';
 import { contentTime } from '../../../vfs/types/file.ts';
 import { isClientFile } from '../../client-files.ts';
-import { davHref } from './paths.ts';
-import { DAV_NS, isElement, MAX_PROPERTIES, MULTISTATUS_CLOSE, MULTISTATUS_OPEN, propElement, type PropName, propstat, type XmlElement, XmlError, xmlEscape } from './xml.ts';
+import { davHref, type DavMount, treePath } from './paths.ts';
+import {
+  DAV_NS,
+  isElement,
+  MAX_PROPERTIES,
+  MULTISTATUS_CLOSE,
+  MULTISTATUS_OPEN,
+  propElement,
+  propKey,
+  type PropName,
+  propstat,
+  type XmlElement,
+  XmlError,
+  xmlEscape,
+} from './xml.ts';
 
 const logger = createLogger('dav');
 
@@ -53,7 +66,7 @@ export function etagOf(attrs: { sha256?: unknown }): string | undefined {
 function liveProps(node: Node, name: string, collection: boolean): Map<string, string> {
   const props = new Map<string, string>();
   props.set('displayname', xmlEscape(name));
-  props.set('resourcetype', collection ? '<D:collection/>' : '');
+  props.set('resourcetype', collection ? '<d:collection/>' : '');
   props.set('getlastmodified', new Date(contentTime(node)).toUTCString());
   const born = node.props.birthtime?.timestamp;
   if (born !== undefined) props.set('creationdate', new Date(born).toISOString());
@@ -67,8 +80,8 @@ function liveProps(node: Node, name: string, collection: boolean): Map<string, s
   return props;
 }
 
-/** One resource's `<D:response>`. */
-function propResponse(path: string, node: Node, request: PropRequest): string {
+/** One resource's `<d:response>`, `path` being the mount's. */
+function propResponse(mount: DavMount, path: string, node: Node, request: PropRequest): string {
   const collection = !isClientFile(node);
   const name = path === '/' ? '' : path.slice(path.lastIndexOf('/') + 1);
   const live = liveProps(node, name, collection);
@@ -79,36 +92,57 @@ function propResponse(path: string, node: Node, request: PropRequest): string {
   } else if (request.kind === 'allprop') {
     for (const [prop, value] of live) found.push(propElement({ ns: DAV_NS, name: prop }, value));
   } else {
+    const more = mount.properties?.(node, path);
     for (const prop of request.props) {
-      const value = prop.ns === DAV_NS ? live.get(prop.name) : undefined;
+      const value = (prop.ns === DAV_NS ? live.get(prop.name) : undefined) ?? more?.get(propKey(prop));
       if (value === undefined) missing.push(propElement(prop));
       else found.push(propElement(prop, value));
     }
   }
-  return `<D:response><D:href>${xmlEscape(davHref(path, collection))}</D:href>` +
+  return `<d:response><d:href>${xmlEscape(davHref(mount, path, collection))}</d:href>` +
     (found.length > 0 || missing.length === 0 ? propstat(found, 200, 'OK') : '') +
     (missing.length > 0 ? propstat(missing, 404, 'Not Found') : '') +
-    '</D:response>';
+    '</d:response>';
 }
 
 /** The first page of a collection's children, which a PROPFIND reads before it answers, so a refusal is its status. */
-export const firstPage = (vfs: NodeVFS, access: Access, path: string): Promise<NodeChildEntry[]> => vfs.children(access, path, { page: { limit: PAGE } });
+export const firstPage = (vfs: NodeVFS, access: Access, at: string): Promise<NodeChildEntry[]> => vfs.children(access, at, { page: { limit: PAGE } });
 
 /**
- * The multistatus for `node` at `path` and, after it, the children in `first` and every page that
- * follows it, read and written one at a time.
+ * The multistatus for `node` at the mount's `path` and, after it, the children in `first` and every
+ * page that follows it, read and written one at a time; at the mount's top, what is placed there last.
  */
-export function propfindBody(vfs: NodeVFS, access: Access, path: string, node: Node, request: PropRequest, first?: NodeChildEntry[]): ReadableStream<Uint8Array> {
+export function propfindBody(
+  vfs: NodeVFS,
+  access: Access,
+  mount: DavMount,
+  path: string,
+  node: Node,
+  request: PropRequest,
+  first?: NodeChildEntry[],
+): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
+  const at = treePath(mount, path);
+  const placed = path === '/' ? mount.placed : [];
+  const hidden = new Set(placed.flatMap(({ name, aliases }) => [name, ...aliases]));
   let page = first;
   let started = false;
 
   const responses = async (entries: NodeChildEntry[]): Promise<string> => {
     const parts: string[] = [];
     for (const child of entries) {
-      const childPath = join(path, child.name);
-      const shown = child.node.props.softlink ? await vfs.get(access, childPath).catch(() => undefined) : child.node;
-      if (shown) parts.push(propResponse(childPath, shown, request));
+      if (hidden.has(child.name)) continue;
+      const shown = child.node.props.softlink ? await vfs.get(access, join(at, child.name)).catch(() => undefined) : child.node;
+      if (shown) parts.push(propResponse(mount, join(path, child.name), shown, request));
+    }
+    return parts.join('');
+  };
+
+  const placedResponses = async (): Promise<string> => {
+    const parts: string[] = [];
+    for (const folder of placed) {
+      const shown = await vfs.get(access, folder.at).catch(() => undefined);
+      if (shown) parts.push(propResponse(mount, `/${folder.name}`, shown, request));
     }
     return parts.join('');
   };
@@ -117,7 +151,7 @@ export function propfindBody(vfs: NodeVFS, access: Access, path: string, node: N
     async pull(controller) {
       if (!started) {
         started = true;
-        controller.enqueue(encoder.encode(MULTISTATUS_OPEN + propResponse(path, node, request)));
+        controller.enqueue(encoder.encode(MULTISTATUS_OPEN + propResponse(mount, path, node, request)));
         return;
       }
       if (!page) {
@@ -127,11 +161,12 @@ export function propfindBody(vfs: NodeVFS, access: Access, path: string, node: N
       }
       const entries = page;
       try {
-        controller.enqueue(encoder.encode(await responses(entries)));
-        page = entries.length < PAGE ? undefined : await vfs.children(access, path, { page: { limit: PAGE, after: entries[entries.length - 1].name } });
+        const last = entries.length < PAGE;
+        controller.enqueue(encoder.encode(await responses(entries) + (last ? await placedResponses() : '')));
+        page = last ? undefined : await vfs.children(access, at, { page: { limit: PAGE, after: entries[entries.length - 1].name } });
       } catch (error) {
         // The status went out with the first part; an error now can only end the listing short.
-        logger.warn('PROPFIND listing ended early', { path, error: error instanceof Error ? error.message : String(error) });
+        logger.warn('PROPFIND listing ended early', { path: at, error: error instanceof Error ? error.message : String(error) });
         page = undefined;
       }
     },

@@ -42,3 +42,19 @@ export const formatDate = (at: When, options: Intl.DateTimeFormatOptions = DATE)
 
 /** A time of day, like `toLocaleTimeString`: 13:26:00 in `sv-SE`. */
 export const formatTime = (at: When, options: Intl.DateTimeFormatOptions = TIME): string => write(at, options);
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A day in a sentence: `11 Nov`, and the year too when it is not this one. */
+export const shortDate = (at: number, now = Date.now()): string =>
+  formatDate(at, {
+    day: 'numeric',
+    month: 'short',
+    ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}),
+  });
+
+/** How long ago something was, to the day: `today`, `yesterday`, `3 days ago`, `on 11 Nov`. */
+export const dayAgo = (at: number, now = Date.now()): string => {
+  const days = Math.floor((now - at) / DAY_MS);
+  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? `${days} days ago` : `on ${shortDate(at, now)}`;
+};

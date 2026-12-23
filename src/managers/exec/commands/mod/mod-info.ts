@@ -86,6 +86,12 @@ export const modInfo = async (cmd: Command): CmdReturn => {
       for (const [service, range] of services) await cmd.write(`  ${service} ${range}\n`);
     }
 
+    const optional = Object.entries(manifest.optionalServices ?? {});
+    if (optional.length > 0) {
+      await cmd.write(`\nOptional services:\n`);
+      for (const [service, does] of optional) await cmd.write(`  ${service}: ${does}\n`);
+    }
+
     // The public interface: what another module may import, and under which specifier.
     const exported = Object.entries(manifest.exports ?? {});
     if (exported.length > 0) {

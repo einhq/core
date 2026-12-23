@@ -1,5 +1,6 @@
-import { Badge, Box, Card, Stack, Text, Tooltip } from '@mantine/core';
+import { Anchor, Badge, Box, Card, Stack, Text, Tooltip } from '@mantine/core';
 import type { HealthAnswer } from '@ein/api';
+import { Link } from 'react-router-dom';
 
 type Props = {
   health?: HealthAnswer | null;
@@ -27,7 +28,8 @@ export function HealthBadge({ health }: Props) {
 }
 
 /**
- * Every `health` check that is not fine, with its reason: what decided a verdict other than
+ * Every `health` check that is not fine, with its reason and a link to the documentation it points
+ * to: what decided a verdict other than
  * healthy. Nothing at all while every check is fine or the answer is not in, so the card takes
  * room only when it has something to say; `health` in a shell lists every check.
  */
@@ -50,7 +52,15 @@ export function HealthSummary({ health }: Props) {
             style={{ borderLeft: `3px solid var(--mantine-color-${check.state === 'fail' ? 'red' : 'yellow'}-6)` }}
           >
             <Text size='sm' fw={500} title={check.service ? `reported by the ${check.service} service` : undefined}>{check.name}</Text>
-            <Text size='sm' c='dimmed' style={{ overflowWrap: 'anywhere' }}>{check.reason}</Text>
+            <Text size='sm' c='dimmed' style={{ overflowWrap: 'anywhere' }}>
+              {check.reason}
+              {check.docs && (
+                <>
+                  {' '}
+                  <Anchor component={Link} to={check.docs} size='sm'>Read more</Anchor>
+                </>
+              )}
+            </Text>
           </Box>
         ))}
       </Stack>

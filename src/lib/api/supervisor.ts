@@ -12,25 +12,41 @@ export type ServiceWanted = {
 
 /** What an update of a service would install that it does not run. */
 export type ServiceAvailable = {
-  /** The newer release, for a service with releases; none for the language model's other image. */
+  /** The newer release, for a service with releases; none for the other image of the language model or the address lookup server. */
   version?: string;
   /** The image: `ghcr.io/einhq/ems:0.4.9`. */
   image: string;
 };
 
+/** The region whose map a service holds, for one that is installed with a region: the address lookup server. */
+export type ServiceRegion = {
+  /** One as it is written: `europe/sweden`. */
+  example: string;
+  /** The page that names every region. */
+  source: string;
+  /** What installing it with a region costs in time and memory. */
+  note: string;
+  /** The region it has, or had when it was last installed. */
+  name?: string;
+};
+
 /** One service beside EiN. */
 export type SupervisedService = {
-  /** Its name in the installation: core, db, ems, llm, devices, supervisor, or one a module names. */
+  /** Its name in the installation: core, db, ems, llm, devices, nominatim, supervisor, or one a module names. */
   name: string;
   /** What it is, as a sentence names it: `the media service`. */
   title: string;
-  /** Installed on request (the media service, the language model, the devices sidecar), not always. */
+  /** Installed on request (the media service, the language model, the devices sidecar, the address lookup server), not always. */
   optional: boolean;
   installed: boolean;
   /** What it is given beyond an ordinary container, which installing it says first. */
   gives: string[];
   /** What installing it fetches. */
   size?: string;
+  /** The region it is installed with, for a service that needs one. */
+  region?: ServiceRegion;
+  /** What it is busy with while it runs but does not answer yet, as the import of its map. */
+  note?: string;
   /** The line of its image it runs at, which a supervisor from before releases says. */
   line?: string;
   wanted?: ServiceWanted;
@@ -55,7 +71,7 @@ export type SupervisedService = {
 /** An install or update the supervisor runs, or the last one it ran. */
 export type SupervisorJob = {
   id: string;
-  /** The options of the setup.sh it runs: `--ems`, `--only core,db`. */
+  /** The options of the setup.sh it runs: `--ems`, `--nominatim europe/sweden`, `--only core,db`. */
   args: string[];
   /** Who asked: a user's name, or the supervisor itself for a nightly or a module's update. */
   by: string;

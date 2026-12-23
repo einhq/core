@@ -1,5 +1,6 @@
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { getMimeFromBuffer } from '../../lib/media/mod.ts';
+import { type Content, contentBytes } from '../content.ts';
 import { ensureResource, type ResourceMode, type ResourceOptions } from '../types.ts';
 import { MemoryBlobHandle } from './memory-blob-handle.ts';
 import type { BlobIO, BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
@@ -37,8 +38,8 @@ export class MemoryBlobRegistry implements BlobRegistryIf {
     return rh;
   }
 
-  async replace(id: string, data: Uint8Array, _opts: ResourceOptions): Promise<void> {
-    this.blobs.set(id, data.slice());
+  async replace(id: string, content: Content, _opts: ResourceOptions): Promise<void> {
+    this.blobs.set(id, await contentBytes(content));
   }
 
   async exists(id: string): Promise<boolean> {

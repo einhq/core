@@ -8,7 +8,7 @@ import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInSettings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings } from './rename.ts';
 import { endSessionsOf } from './sessions.ts';
 
 export const userRename = async (cmd: Command): CmdReturn => {
@@ -61,8 +61,11 @@ export const userRename = async (cmd: Command): CmdReturn => {
     const settings = await renameInSettings(cmd, 'user', from, to);
     if (own) settings.push(...await renameInSettings(cmd, 'group', from, to));
     const modules = own ? await renameInModuleGroups(cmd, from, to) : [];
+    // The group first, so that what the account's name is kept in is where the group's new name says.
+    const withGroup = own ? await renameInModules(cmd, 'group', from, to) : undefined;
+    const followed = (await renameInModules(cmd, 'user', from, to)).filter((command) => withGroup?.includes(command) ?? true);
 
-    if (cmd.json) await cmd.writeJSON({ from, username: to, uid, relinked, settings, modules } satisfies UserRenamed);
+    if (cmd.json) await cmd.writeJSON({ from, username: to, uid, relinked, settings, modules, followed } satisfies UserRenamed);
     else await cmd.write(`User '${from}' is '${to}' now, and signs in with it; ${relinked} link(s) followed\n`);
 
     // Last, since the caller may be the account itself: its open shells have its old home as theirs.
@@ -78,7 +81,7 @@ userRename.spec = {
   admin: true,
   effect: 'write' as const,
   description:
-    "Change an account's username: its home, its own group, its memberships, the links to them and the settings that name it follow, what it owns and made stays its own, and its open sessions end",
+    "Change an account's username: its home, its own group, its memberships, the links to them, the settings that name it and what modules keep by its name follow, what it owns and made stays its own, and its open sessions end",
   args: [
     { name: 'username', type: 'user' as const, description: 'the account' },
     { name: 'new-username', type: 'string' as const, description: 'its new username, which no account or group has' },

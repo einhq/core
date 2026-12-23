@@ -5,16 +5,21 @@
  * p (print) and d (delete), with addressing (line N, $, /regex/, ranges, and !
  * negation), -n (suppress auto-print), -e SCRIPT (repeatable), and ; / newline
  * separated commands. FILE args are read from the VFS; stdin is used if none, and for `-`.
+ * -i[SUFFIX] / --in-place[=SUFFIX] edits each FILE in place instead, as a stream of its own, and
+ * with a SUFFIX keeps the original beside it under its name and the suffix. As in GNU sed, the
+ * suffix is attached: `-ie` keeps a backup ending in `e`, it is not `-i -e`. An option not listed
+ * here is refused.
  *
  * Patterns are compiled as JavaScript RegExp (ERE-like, same as `grep`), which is a
  * deliberate deviation from GNU sed's default BRE: (, ), +, ?, | are special without
  * backslashes. -E / -r are accepted as no-ops.
  *
- * Not supported: a/i/c (append/insert/change), y transliterate (use `tr`), q, -i
- * in-place edit, w/r file I/O, labels/branches, hold space, and BRE emulation.
+ * Not supported: a/i/c (append/insert/change), y transliterate (use `tr`), q,
+ * w/r file I/O, labels/branches, hold space, and BRE emulation.
  */
 
-import { parseArgs } from '../../../../lib/args/mod.ts';
+import { basename, dirname, join, resolve } from '@std/path';
+import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import { operands } from '../../input.ts';
 import { signalExitCode } from '../../signal.ts';
@@ -317,53 +322,18 @@ function isActive(c: ScriptCommand, lineNo: number, line: string, lastLineNo: nu
   return c.negate ? !active : active;
 }
 
-export const sed = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, {
-    boolean: ['n', 'E', 'r'],
-    string: ['e'],
-    collect: ['e'],
-  });
-
-  const eScripts = flags.e as string[];
-  let scriptText: string;
-  let filePaths: string[];
-  if (eScripts.length > 0) {
-    scriptText = eScripts.join('\n');
-    filePaths = flags._.map(String);
-  } else {
-    if (flags._.length === 0) {
-      await cmd.writeError('sed: no script specified\n');
-      return 2;
-    }
-    scriptText = String(flags._[0]);
-    filePaths = flags._.slice(1).map(String);
-  }
-
-  let commands: ScriptCommand[];
-  try {
-    commands = parseScript(scriptText);
-  } catch (error) {
-    await cmd.writeError(`sed: ${(error as Error).message}\n`);
-    return 2;
-  }
-
-  // The FILEs are one stream of lines; each file's last line ends with it, newline or not.
-  const inputs = operands(cmd, filePaths, { stopAtError: true });
-  const lines: string[] = [];
-  for await (const input of inputs) {
-    for await (const line of input.lines()) lines.push(line);
-  }
-  if (cmd.interrupted) return signalExitCode(cmd.signal ?? 'SIGINT');
-  if (inputs.failed) return 2;
+/** Run the script over one stream of lines: the lines it prints, and whether the last of them came from the last line read. */
+function runScript(commands: ScriptCommand[], lines: string[], suppress: boolean): { output: string[]; endsWithLast: boolean } {
+  for (const c of commands) c.inRange = false;
   const lastLineNo = lines.length;
-
-  const suppress = flags.n;
   const output: string[] = [];
+  let beforeLast = 0;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const lineNo = idx + 1;
     let pattern = lines[idx];
     let deleted = false;
+    beforeLast = output.length;
 
     for (const c of commands) {
       if (!isActive(c, lineNo, pattern, lastLineNo)) continue;
@@ -383,7 +353,145 @@ export const sed = async (cmd: Command): CmdReturn => {
     if (!deleted && !suppress) output.push(pattern);
   }
 
-  for (const line of output) {
+  return { output, endsWithLast: output.length > beforeLast };
+}
+
+/** The script run over a file's whole text. A last line without a newline is printed without one. */
+function editText(commands: ScriptCommand[], text: string, suppress: boolean): string {
+  const lines = text.split('\n');
+  const unterminated = lines.at(-1) !== '';
+  if (!unterminated) lines.pop();
+  const { output, endsWithLast } = runScript(commands, lines, suppress);
+  if (output.length === 0) return '';
+  return output.join('\n') + (unterminated && endsWithLast ? '' : '\n');
+}
+
+type SedOptions = {
+  suppress: boolean;
+  /** The -e scripts, in order. */
+  scripts: string[];
+  /** Given by -i: the backup suffix, or `''` for no backup. */
+  inPlace?: string;
+  operands: string[];
+};
+
+/** Read sed's arguments. Throws on an option it does not have, naming it. */
+function parseOptions(argv: string[]): SedOptions {
+  const opts: SedOptions = { suppress: false, scripts: [], operands: [] };
+  const args = [...argv];
+  const script = (attached: string | undefined, option: string) => {
+    const text = attached ?? args.shift();
+    if (text === undefined) throw new Error(`option '${option}' requires an argument`);
+    opts.scripts.push(text);
+  };
+
+  while (args.length > 0) {
+    const arg = args.shift()!;
+    if (arg === '--') {
+      opts.operands.push(...args);
+      break;
+    }
+    if (!arg.startsWith('-') || arg === '-') {
+      opts.operands.push(arg);
+      continue;
+    }
+
+    if (arg.startsWith('--')) {
+      const [, name, value] = /^(--[^=]*)(?:=([^]*))?$/.exec(arg)!;
+      if (name === '--in-place') opts.inPlace = value ?? '';
+      else if (name === '--expression') script(value, name);
+      else if (value === undefined && (name === '--quiet' || name === '--silent')) opts.suppress = true;
+      else if (value !== undefined || name !== '--regexp-extended') throw new Error(`unknown option '${arg}'`);
+      continue;
+    }
+
+    // Short options, bundled; -e and -i take what is left of the word.
+    for (let i = 1; i < arg.length; i++) {
+      const rest = arg.slice(i + 1);
+      if (arg[i] === 'n') opts.suppress = true;
+      else if (arg[i] === 'e') {
+        script(rest || undefined, '-e');
+        break;
+      } else if (arg[i] === 'i') {
+        opts.inPlace = rest;
+        break;
+      } else if (arg[i] !== 'E' && arg[i] !== 'r') throw new Error(`unknown option '-${arg[i]}'`);
+    }
+  }
+
+  if (opts.inPlace && /[/*]/.test(opts.inPlace)) throw new Error(`backup suffix '${opts.inPlace}' cannot hold '/' or '*'`);
+  return opts;
+}
+
+/** Edit one FILE in place, first copying it to its name and `suffix` when there is one. */
+async function editFile(cmd: Command, file: string, commands: ScriptCommand[], suppress: boolean, suffix: string): Promise<void> {
+  if (file === '-') throw new Error('stdin cannot be edited in place');
+  const { vfs } = cmd.sys;
+  const path = resolve(cmd.cwd, file);
+
+  await vfs.rewrite(cmd.access, path, async (text) => {
+    // Bytes that are not UTF-8 arrive as U+FFFD, and writing the text back would lose them.
+    if (text.includes('\uFFFD')) throw new Error('not edited, as it is not all UTF-8 text');
+    const edited = editText(commands, text, suppress);
+
+    if (suffix) {
+      const folder = dirname(path);
+      const name = basename(path) + suffix;
+      const backup = join(folder, name);
+      if (await vfs.exists(cmd.access, backup, { follow: false }) && (await vfs.get(cmd.access, backup, { follow: false })).type !== NODE_TYPE_FILE) {
+        throw new Error(`cannot keep the original as '${name}', which is not a file`);
+      }
+      // Through a softlink, the content of its target.
+      const { absPath } = await vfs.resolvePath(cmd.access, path);
+      await vfs.copy(cmd.access, absPath, folder, name, { overwrite: true });
+    }
+    return edited;
+  });
+}
+
+export const sed = async (cmd: Command): CmdReturn => {
+  let opts: SedOptions;
+  let commands: ScriptCommand[];
+  let files: string[];
+  try {
+    opts = parseOptions(cmd.args);
+    files = opts.operands;
+    if (opts.scripts.length === 0) {
+      if (files.length === 0) throw new Error('no script specified');
+      opts.scripts.push(files[0]);
+      files = files.slice(1);
+    }
+    commands = parseScript(opts.scripts.join('\n'));
+    if (opts.inPlace !== undefined && files.length === 0) throw new Error('-i needs a file to edit');
+  } catch (error) {
+    await cmd.writeError(`sed: ${(error as Error).message}\n`);
+    return 2;
+  }
+
+  if (opts.inPlace !== undefined) {
+    let exitCode = 0;
+    for (const file of files) {
+      if (cmd.interrupted) return signalExitCode(cmd.signal ?? 'SIGINT');
+      try {
+        await editFile(cmd, file, commands, opts.suppress, opts.inPlace);
+      } catch (error) {
+        await cmd.writeError(`sed: ${file}: ${error instanceof Error ? error.message : String(error)}\n`);
+        exitCode = 2;
+      }
+    }
+    return exitCode;
+  }
+
+  // The FILEs are one stream of lines; each file's last line ends with it, newline or not.
+  const inputs = operands(cmd, files, { stopAtError: true });
+  const lines: string[] = [];
+  for await (const input of inputs) {
+    for await (const line of input.lines()) lines.push(line);
+  }
+  if (cmd.interrupted) return signalExitCode(cmd.signal ?? 'SIGINT');
+  if (inputs.failed) return 2;
+
+  for (const line of runScript(commands, lines, opts.suppress).output) {
     await cmd.write(`${line}\n`);
   }
 
@@ -413,5 +521,16 @@ sed.spec = {
     { name: 'e', type: 'string' as const, description: 'add the script to the commands to be executed (repeatable)' },
     { name: 'E', type: 'bool' as const, description: 'use extended regular expressions (patterns are JS regex)' },
     { name: 'r', type: 'bool' as const, description: 'alias for -E' },
+    {
+      name: 'i',
+      type: 'bool' as const,
+      writes: true,
+      description: 'edit each FILE in place instead of printing it; a suffix attached to it (-i.bak) keeps the original under its name and that suffix',
+    },
+  ],
+  examples: [
+    "sed -n '/christmas/p' ~/notes.md",
+    "sed -i 's/Exempel/Exempelsson/g' ~/notes.md",
+    "sed -i.bak '/^#/d' ~/list.txt",
   ],
 };

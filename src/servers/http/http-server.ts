@@ -21,6 +21,7 @@ import { handlePostArchive } from './handlers/post-archive.ts';
 import { handlePostChecksums } from './handlers/post-checksums.ts';
 import { handlePostFile } from './handlers/post-file.ts';
 import { handlePutFile } from './handlers/put-file.ts';
+import { handleNextcloud, isNextcloudPath } from './nextcloud/handler.ts';
 import { isCrossOrigin } from './same-origin.ts';
 import { carriesSessionCookie } from './session.ts';
 import { SocketGrants } from './socket-grants.ts';
@@ -130,6 +131,8 @@ export async function startHttpServer(config: HttpServerConfig): Promise<void> {
         return await uploads.handle(req, url, clientAddress(req.headers, info.remoteAddr));
       } else if (isDavPath(url.pathname)) {
         return await handleDav({ ...config, signIns: davSignIns, downloads }, req, url, info.remoteAddr);
+      } else if (isNextcloudPath(url.pathname)) {
+        return await handleNextcloud({ ...config, signIns: davSignIns, downloads }, req, url, info.remoteAddr);
       } else if (url.pathname === '/archive' && req.method === 'POST') {
         return await handlePostArchive(config, req, archiveTickets, clientAddress(req.headers, info.remoteAddr));
       } else if (url.pathname === '/checksums' && req.method === 'POST') {

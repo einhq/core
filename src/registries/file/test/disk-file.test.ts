@@ -131,8 +131,45 @@ Deno.test('DiskFileRegistry: replace keeps the mode, follows a symlink, reaches 
       await Deno.chmod(`${root}/closed`, 0o755);
     }
 
+    // Removed while its new content comes, a file stays removed
+    await Deno.writeTextFile(`${root}/gone`, 'old');
+    const removing = async function* () {
+      yield new TextEncoder().encode('new');
+      await Deno.remove(`${root}/gone`);
+    };
+    await assertRejects(() => registry.replace('/gone', ReadableStream.from(removing()), {}), Deno.errors.NotFound);
+    await assertRejects(() => Deno.lstat(`${root}/gone`), Deno.errors.NotFound);
+
     const names = (await Array.fromAsync(Deno.readDir(root))).map((entry) => entry.name).filter((name) => name.endsWith('.tmp'));
     assertEquals(names, []);
+  } finally {
+    await registry.dispose();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test('DiskFileRegistry: the content replacing a bucketed file collects in a folder of its own, which init clears of what a stop left', async () => {
+  const root = await Deno.makeTempDir({ prefix: 'mrx-disk-replacing-' });
+  const registry = new DiskFileRegistry({ rootPath: root });
+  await registry.init();
+  const folder = `${root}/.ein-replacing`;
+  const names = async (path: string) => (await Array.fromAsync(Deno.readDir(path))).map((entry) => entry.name).sort();
+
+  try {
+    await registry.replace('photo01', new TextEncoder().encode('old'), {});
+    let during: string[] = [];
+    const watching = async function* () {
+      yield new TextEncoder().encode('new');
+      during = await names(folder);
+    };
+    await registry.replace('photo01', ReadableStream.from(watching()), {});
+    assertEquals([during.length, await names(folder), await names(`${root}/01`)], [1, [], ['photo01']]);
+    assertEquals(await Array.fromAsync(await registry.list()), ['photo01']);
+
+    await Deno.writeTextFile(`${folder}/${during[0]}`, 'cut sho');
+    await Deno.writeTextFile(`${folder}/notes.txt`, 'not a replacement');
+    await new DiskFileRegistry({ rootPath: root }).init();
+    assertEquals(await names(folder), ['notes.txt']);
   } finally {
     await registry.dispose();
     await Deno.remove(root, { recursive: true });

@@ -1,3 +1,4 @@
+import type { Content } from '../content.ts';
 import { RegistryIf, ResourceOptions } from '../types.ts';
 
 /** Synchronous get/set IO pair used by in-memory handles. */
@@ -31,9 +32,10 @@ export type FileTier = 'disk' | 'volatile' | 'db';
 
 export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {
   /**
-   * Put `data` in place of what `id` holds, creating it when it is not there. The change is one
-   * step: whoever reads meanwhile gets the content before or after, and a stop part-way leaves
-   * the one or the other. An SFTP server's file is written in place instead.
+   * Put `content` in place of what `id` holds, creating it when it is not there. The change is one
+   * step, once all of it has come: whoever reads meanwhile gets the content before or after, and a
+   * stream that breaks off or a stop part-way leaves the one or the other. An SFTP server's file is
+   * written in place instead, as it comes.
    */
-  replace(id: string, data: Uint8Array, opts: ResourceOptions): Promise<void>;
+  replace(id: string, content: Content, opts: ResourceOptions): Promise<void>;
 }

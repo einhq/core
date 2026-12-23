@@ -47,13 +47,14 @@ export const kindRest = (workers: Pick<PoolWorkerInfo, 'name' | 'kinds' | 'resti
   return { restingUntil: Math.min(...rests.map((rest) => rest!.until)), ...(names.length ? { restingIn: names } : {}) };
 };
 
-/** The newest refusal of `kind` among the workers that offer it — see `PoolKindThroughput.refusal`. */
-export const kindRefusal = (workers: Pick<PoolWorkerInfo, 'kinds' | 'refused'>[], kind: string): Pick<PoolKindThroughput, 'refusal'> => {
+/** The newest refusal of `kind` among the workers that offer it, and whether its reason names EMS — see `PoolKindThroughput.refusal`. */
+export const kindRefusal = (workers: Pick<PoolWorkerInfo, 'kinds' | 'refused'>[], kind: string): Pick<PoolKindThroughput, 'refusal' | 'refusedByEms'> => {
   const refusals = workers
     .filter((worker) => worker.kinds.length === 0 || worker.kinds.includes(kind))
     .flatMap((worker) => worker.refused[kind] ? [worker.refused[kind]] : []);
   if (refusals.length === 0) return {};
-  return { refusal: refusals.reduce((newest, refusal) => refusal.at > newest.at ? refusal : newest) };
+  const refusal = refusals.reduce((newest, each) => each.at > newest.at ? each : newest);
+  return { refusal, refusedByEms: /\bems\b/i.test(refusal.reason) };
 };
 
 const poolThroughput = (

@@ -60,7 +60,7 @@ Deno.test({
     await t.step("a group's help lists only the subcommands the reader may run", async () => {
       const help = await alice!.execString('service --help', { json: false });
       assertStringIncludes(help, 'list');
-      assertEquals(/^\s+stop\s*$/m.test(help), false);
+      assertEquals(/^\s+stop\b/m.test(help), false);
     });
 
     await t.step("a user cannot change their account, which is the administrator's, but their home is theirs", async () => {

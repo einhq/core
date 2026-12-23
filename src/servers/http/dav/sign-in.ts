@@ -7,6 +7,10 @@
  * pair that passed is kept for an hour under a keyed hash of it, never as it was sent. Each request
  * that finds it reads the account and its password's hash again, so a password set, an account
  * disabled or one deleted counts from the next request; only the account's groups wait for the hour.
+ *
+ * An app password (`app-password`) signs in in the same place. It costs no hash and no guess finds
+ * one, so it is read again with every request and stays out of the throttle: a phone whose password
+ * was taken back asks on for days, and must not hold back the household it shares an address with.
  */
 
 import { encodeHex } from '@std/encoding/hex';
@@ -14,13 +18,15 @@ import { decodeBase64 } from '@std/encoding';
 import { join } from '@std/path';
 import { ulid } from '@std/ulid';
 import { type Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
-import { accountPasswordHash, passwordSignIn, SignInFailedError } from '../../../lib/auth/account-password.ts';
+import { accountPasswordHash, AUTHENTICATION_FAILED, passwordSignIn, SignInFailedError } from '../../../lib/auth/account-password.ts';
+import { appPasswordId, checkAppPassword, touchAppPassword } from '../../../lib/auth/app-password.ts';
+import { accountByLoginName } from '../../../lib/auth/email.ts';
 import { userAccess } from '../../../lib/auth/member-gids.ts';
 import { addressBucket } from '../../../lib/auth/sign-in-throttle.ts';
 import { homePath, USERS_PATH } from '../../../lib/paths.ts';
 import { createLogger } from '../../../managers/logger/mod.ts';
 import { type NodeVFS, recordAccess } from '../../../vfs/mod.ts';
-import { isUserNode, loginRefusal } from '../../../vfs/types/user.ts';
+import { type AppUploads, isUserNode, loginRefusal } from '../../../vfs/types/user.ts';
 
 const logger = createLogger('dav-sign-in');
 
@@ -41,10 +47,13 @@ const FAILURE_LOG_MS = 60_000;
 /** The challenge a request without a usable sign-in is answered with. */
 const CHALLENGE = 'Basic realm="EiN", charset="UTF-8"';
 
-/** Who a WebDAV request acts as. */
-export type DavUser = { username: string; home: string; access: Access };
+/** Who a WebDAV request acts as, and the app password it signed in with, when it was one. */
+export type DavUser = { username: string; home: string; access: Access; app?: { id: string; uploads?: AppUploads } };
 
 type Verified = { username: string; uid: number; passwordHash: string; access: Access; at: number };
+
+/** The access an app password was last given, and the account it is of. */
+type AppAccess = { uid: number; access: Access; at: number };
 
 /** `Authorization: Basic …` as the login and password it carries; undefined when it carries none. */
 function basicCredentials(header: string | null): { login: string; password: string } | undefined {
@@ -80,6 +89,7 @@ export class DavSignIns {
   readonly #key = crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   readonly #verified = new Map<string, Verified>();
   readonly #checking = new Map<string, Promise<Verified | SignInFailedError>>();
+  readonly #apps = new Map<string, AppAccess>();
   readonly #failuresLogged = new Map<string, number>();
 
   constructor(
@@ -92,6 +102,8 @@ export class DavSignIns {
   async signIn(headers: Headers, from: string | undefined): Promise<DavUser | Response> {
     const credentials = basicCredentials(headers.get('authorization'));
     if (!credentials) return unauthorized('sign in with your username and password');
+    const appId = appPasswordId(credentials.password);
+    if (appId !== undefined) return await this.#appSignIn(credentials.login, credentials.password, appId, from);
 
     const key = await this.#keyOf(credentials.login, credentials.password);
     const kept = this.#verified.get(key);
@@ -113,6 +125,36 @@ export class DavSignIns {
       this.#verified.set(key, outcome);
     }
     return { username: outcome.username, home: homePath(outcome.username), access: outcome.access };
+  }
+
+  /** Who the app password `password` signs in as, or the 401 to answer it with. */
+  async #appSignIn(login: string, password: string, id: string, from: string | undefined): Promise<DavUser | Response> {
+    const account = await accountByLoginName(this.vfs, login);
+    const entry = account && await checkAppPassword(this.vfs, account.userPath, password);
+    const refusal = account && entry ? loginRefusal(account.userNode.attrs) : AUTHENTICATION_FAILED;
+    if (!account || !entry || refusal) {
+      this.#apps.delete(id);
+      const error = new SignInFailedError(refusal ?? AUTHENTICATION_FAILED, account?.userNode.attrs.uid);
+      await this.#logFailure(error, from, 'token');
+      return unauthorized(error.message);
+    }
+
+    const { uid } = account.userNode.attrs;
+    let known = this.#apps.get(id);
+    if (!known || known.uid !== uid || this.now() - known.at >= VERIFIED_FOR_MS) {
+      const access = { ...await userAccess(this.vfs, ADMIN_ACCESS, account.username, account.userNode), sid: `dav-${ulid()}` };
+      known = { uid, access, at: this.now() };
+      if (this.#apps.size >= MAX_KEPT) this.#apps.delete(this.#apps.keys().next().value!);
+      this.#apps.set(id, known);
+      await recordAccess(this.vfs, { event: 'sign-in', uid, sid: access.sid, from, via: 'dav', method: 'token' });
+    }
+    await touchAppPassword(this.vfs, account.userPath, entry, from, this.now());
+    return {
+      username: account.username,
+      home: homePath(account.username),
+      access: known.access,
+      app: { id, ...(entry.attrs.uploads ? { uploads: entry.attrs.uploads } : {}) },
+    };
   }
 
   async #keyOf(login: string, password: string): Promise<string> {
@@ -143,7 +185,7 @@ export class DavSignIns {
     }
   }
 
-  async #logFailure(error: SignInFailedError, from: string | undefined): Promise<void> {
+  async #logFailure(error: SignInFailedError, from: string | undefined, method: 'password' | 'token' = 'password'): Promise<void> {
     const now = this.now();
     // The throttle's wait is in its message; without the number one reason stays one.
     const key = `${from === undefined ? '' : addressBucket(from)}\0${error.uid ?? ''}\0${error.message.replace(/\d+/g, '#')}`;
@@ -154,6 +196,6 @@ export class DavSignIns {
       while (this.#failuresLogged.size >= MAX_KEPT) this.#failuresLogged.delete(this.#failuresLogged.keys().next().value!);
     }
     this.#failuresLogged.set(key, now);
-    await recordAccess(this.vfs, { event: 'sign-in-failed', uid: error.uid, reason: error.message, from, via: 'dav', method: 'password' });
+    await recordAccess(this.vfs, { event: 'sign-in-failed', uid: error.uid, reason: error.message, from, via: 'dav', method });
   }
 }

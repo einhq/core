@@ -106,7 +106,7 @@ Deno.test('health', async (t) => {
       reason: 'detect-faces: ems: faces.detect model worker is not answering (ConnectionRefusedError) (model_unavailable)',
     };
     const resting = assessHealth({
-      pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal })])],
+      pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal, refusedByEms: true })])],
       work: work({ completedLastHour: 12 }),
       attention: calm,
       services: [],
@@ -115,7 +115,13 @@ Deno.test('health', async (t) => {
     // Instances finished in the last hour: the engine drains, if this kind does not.
     assertEquals(resting.verdict, 'catching-up');
     assertEquals(resting.checks, [{ name: 'kind faces', state: 'ok', reason: '40 waiting: EMS could not run it just now, and it is tried again on its own in 1m30s' }]);
-    const handedBack = assessHealth({ pools: [pool([kind('faces', { ready: 40, refusal })], [worker()])], work: work(), attention: calm, services: [], modules: [] }, NOW);
+    const handedBack = assessHealth({
+      pools: [pool([kind('faces', { ready: 40, refusal, refusedByEms: true })], [worker()])],
+      work: work(),
+      attention: calm,
+      services: [],
+      modules: [],
+    }, NOW);
     assertEquals(handedBack.checks[0].reason, '40 waiting: EMS could not run it just now, and it is tried again on its own');
   });
 
@@ -126,7 +132,7 @@ Deno.test('health', async (t) => {
       reason: 'detect-faces: ems: faces.detect model worker is not answering (ConnectionRefusedError) (model_unavailable)',
     };
     const answer = assessHealth({
-      pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal })])],
+      pools: [pool([kind('faces', { ready: 40, restingUntil: NOW + 90_000, refusal, refusedByEms: true })])],
       work: work(),
       attention: calm,
       services: [],
@@ -139,6 +145,20 @@ Deno.test('health', async (t) => {
     }]);
   });
 
+  await t.step('a kind another service turned away does not name EMS', () => {
+    const refused = (since: number) => ({ at: NOW - 60_000, since, reason: 'geocode-position: nominatim returned 503' });
+    const reasonOf = (since: number) =>
+      assessHealth({
+        pools: [pool([kind('geocode', { ready: 40, restingUntil: NOW + 90_000, refusal: refused(since), refusedByEms: false })])],
+        work: work(),
+        attention: calm,
+        services: [],
+        modules: [],
+      }, NOW).checks.map(({ state, reason }) => [state, reason]);
+    assertEquals(reasonOf(NOW - 5 * 60_000), [['ok', '40 waiting: the service it asks could not answer just now, and it is tried again on its own in 1m30s']]);
+    assertEquals(reasonOf(NOW - 42 * 60_000), [['warn', '40 waiting: the service it asks has not been able to answer for 42m00s. The Work tab shows why']]);
+  });
+
   await t.step('a refusal older than the longest pause is not what the kind waits on', () => {
     const refusal = {
       at: NOW - 31 * 60_000,
@@ -147,7 +167,7 @@ Deno.test('health', async (t) => {
     };
     const onOcr = worker({ kinds: ['faces', 'ocr'], currentKind: 'ocr', running: { ocr: 1 } });
     const answer = assessHealth({
-      pools: [pool([kind('faces', { ready: 677, oldestReadyAt: NOW - 3 * HOUR, refusal })], [onOcr])],
+      pools: [pool([kind('faces', { ready: 677, oldestReadyAt: NOW - 3 * HOUR, refusal, refusedByEms: true })], [onOcr])],
       work: work(),
       attention: calm,
       services: [],

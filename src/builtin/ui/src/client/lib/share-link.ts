@@ -1,4 +1,4 @@
-import { formatDate } from './datetime.ts';
+import { dayAgo, shortDate } from './datetime.ts';
 
 /**
  * Share links in the browser: the address one is sent as, and which pages a visitor holding one may
@@ -98,14 +98,6 @@ export const LINK_EXPIRIES: { label: string; days: number | null }[] = [
   { label: 'No end date', days: null },
 ];
 
-/** A day as the dialog writes it: `11 Nov`, and the year too when it is not this one. */
-const shortDate = (at: number, now: number): string =>
-  formatDate(at, {
-    day: 'numeric',
-    month: 'short',
-    ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}),
-  });
-
 /** When a link stops working, in the dialog's words. */
 export const expiryText = (expiresAt: number | undefined, now = Date.now()): string => {
   if (expiresAt === undefined) return 'Never expires';
@@ -118,7 +110,5 @@ export const expiryText = (expiresAt: number | undefined, now = Date.now()): str
 /** How often a link was opened and when last, in the dialog's words. */
 export const openedText = (opened: number, lastOpenedAt: number | undefined, now = Date.now()): string => {
   if (opened === 0 || lastOpenedAt === undefined) return 'Not opened yet';
-  const days = Math.floor((now - lastOpenedAt) / DAY_MS);
-  const when = days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? `${days} days ago` : `on ${shortDate(lastOpenedAt, now)}`;
-  return `Opened ${opened === 1 ? 'once' : `${opened} times`}, last ${when}`;
+  return `Opened ${opened === 1 ? 'once' : `${opened} times`}, last ${dayAgo(lastOpenedAt, now)}`;
 };

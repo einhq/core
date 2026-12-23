@@ -13,7 +13,7 @@ import type { RelationAttrs } from '../lib/api/relation.ts';
 import { isAdmin, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
-import { createSha256 } from '../lib/hash/mod.ts';
+import { createSha256, createSha256Stream } from '../lib/hash/mod.ts';
 import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype, MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
 import { GroupId, MODE_STICKY, Ownership, UserId } from '../lib/mode/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
@@ -104,12 +104,16 @@ import {
   compareAggregateKeys,
   compareText,
   type LinkEntry,
+  mergePositionGrids,
   type NodeAggregateQuery,
   type NodeQuery,
   type NodeQueryEntry,
   type ParentLink,
+  type PositionCell,
+  type PositionGridQuery,
   type ResolvedPath,
   validateAggregateExtras,
+  validatePositionGrid,
 } from './query.ts';
 import {
   ChildCountOptions,
@@ -141,6 +145,7 @@ import {
   vfsRoutingKey,
 } from './types.ts';
 import type { IndexDecl } from '../lib/contributions/types.ts';
+import { type Content, contentChunks } from '../registries/content.ts';
 
 /**
  * An administrator that sees hidden nodes passes every check `verifyAccess` makes, so reachability
@@ -399,7 +404,7 @@ export class LocalNodeVFS implements NodeVFS {
   private eventEmitter = new VfsEventEmitter((access, path) => this.pathReachable(access, path));
   private mountSubscriptions: Map<NodeVFS, EventSubscription> = new Map();
   private lockManager = new IdLockManager();
-  /** Held over each `rewrite`, by node id. Not `lockManager`'s: what a rewrite runs may write nodes, this one too. */
+  /** Held over each `rewrite` and `replace`, by node id. Not `lockManager`'s: what a rewrite runs may write nodes, this one too. */
   private rewriteLocks = new IdLockManager();
   /** Mounted into another VFS, which publishes this one's events under their absolute paths. */
   private mounted = false;
@@ -814,20 +819,16 @@ export class LocalNodeVFS implements NodeVFS {
   // ===== Mount Management =====
 
   /**
-   * Throw if the resolved entry lives inside a read-only mount of this vfs.
-   * No-op for local targets (entry.vfs === this) and for targets under
-   * writable mounts. Nested mounts are guarded per-level: each LocalNodeVFS
-   * checks its own mount points using its own absPath namespace.
+   * Throw if the resolved entry lives inside a read-only mount, of this vfs or of one mounted in it,
+   * at any depth: an installation's `/` is itself a mount, and holds the others. No-op for local
+   * targets (entry.vfs === this) and for targets under writable mounts.
    */
   private assertMountWritable(entry: NodeEntry): void {
-    if (entry.vfs === this) return;
-    for (const m of this.mountpoints) {
-      if (!m.options?.readonly) continue;
-      const base = m.point.absPath;
-      const covered = base === '/' ||
-        entry.absPath === base ||
-        entry.absPath.startsWith(base + '/');
-      if (covered) throw new NodeReadonlyError(entry.absPath);
+    let mount = this.mountHolding(entry.vfs);
+    while (mount) {
+      if (mount.options?.readonly) throw new NodeReadonlyError(entry.absPath);
+      if (mount.vfs === entry.vfs || !(mount.vfs instanceof LocalNodeVFS)) return;
+      mount = mount.vfs.mountHolding(entry.vfs);
     }
   }
 
@@ -1558,17 +1559,36 @@ export class LocalNodeVFS implements NodeVFS {
     limit = 100,
     filter?: PositionFilter,
   ): Promise<WithinMatch[]> {
-    const matches: WithinMatch[] = [];
+    // Concatenated, not spread into `push`: a whole map's positions are more arguments than a call takes.
+    let matches: WithinMatch[] = [];
 
     if (this.regs.position) {
-      matches.push(...await this.onlyVisible(access, await this.regs.position.findWithin(bounds, limit, filter), (match) => [match.id]));
+      matches = await this.onlyVisible(access, await this.regs.position.findWithin(bounds, limit, filter), (match) => [match.id]);
     }
 
     for (const mount of this.mountpoints) {
-      matches.push(...await this.throughMount(access, mount, await mount.vfs.findWithin(access, bounds, limit, filter)));
+      matches = matches.concat(await this.throughMount(access, mount, await mount.vfs.findWithin(access, bounds, limit, filter)));
     }
 
     return matches.slice(0, limit);
+  }
+
+  async gridWithin(access: Access, query: PositionGridQuery): Promise<PositionCell[]> {
+    validatePositionGrid(query);
+    return await this.gridEverywhere(access, query, await this.excludedRoots(query.notWithin));
+  }
+
+  private async gridEverywhere(access: Access, query: PositionGridQuery, excluded: Map<NodeVFS, NodeId[]>): Promise<PositionCell[]> {
+    const { notWithin: _notWithin, ...rest } = query;
+    const grids: PositionCell[][] = [];
+    if (this.regs.position && this.store.gridPositions) {
+      grids.push(await this.store.gridPositions({ ...rest, notWithinIds: excluded.get(this), ...readerOf(access) }, this.regs.position));
+    }
+    for (const mount of this.mountpoints) {
+      const counted = mount.vfs instanceof LocalNodeVFS ? await mount.vfs.gridEverywhere(access, query, excluded) : await mount.vfs.gridWithin(access, query);
+      grids.push(await this.throughMount(access, mount, counted));
+    }
+    return mergePositionGrids(grids, query.listUpTo);
   }
 
   async findContaining(
@@ -2885,7 +2905,7 @@ export class LocalNodeVFS implements NodeVFS {
       const scratch = (parent.props.mode & (MODE_STICKY | 0o002)) === (MODE_STICKY | 0o002);
       const gid = scratch ? access.gid : parent.props.gid;
       const props: NodePropsCreate = storedProps({
-        mode: scratch ? 0o700 : modeUnder(parent.props.mode),
+        mode: (scratch ? 0o700 : modeUnder(parent.props.mode)) & ~(access.umask ?? 0),
         uid: scratch ? access.uid : fileOwner ?? access.uid,
         gid,
         ...(!scratch && parent.props.acl?.length ? { acl: parent.props.acl } : {}),
@@ -5099,12 +5119,12 @@ export class LocalNodeVFS implements NodeVFS {
     try {
       await this.writeCopy(access, plan, sourceVfs, destVfs, destParentPath, written);
 
-      // A copy keeps the source's mode less the write bits a create there would not give, the way
-      // `cp` applies the umask: group write only where the destination's group could write the
-      // parent, as in `modeUnder`, and never others' write. A module's `etc/` file checked out
-      // 0664 lands in the 0755 /etc as 0644.
+      // A copy keeps the source's mode less the umask and the write bits a create there would not
+      // give: group write only where the destination's group could write the parent, as in
+      // `modeUnder`, and never others' write. A module's `etc/` file checked out 0664 lands in the
+      // 0755 /etc as 0644.
       const destParent = await destVfs.get(access, destParentPath);
-      const dropped = 0o002 | (destParent.props.mode & 0o020 ? 0 : 0o020);
+      const dropped = 0o002 | (destParent.props.mode & 0o020 ? 0 : 0o020) | (access.umask ?? 0);
 
       // Modes and frozen state go on last, deepest first, once nothing more is written below them.
       for (const entry of [...written].reverse()) {
@@ -5480,6 +5500,46 @@ export class LocalNodeVFS implements NodeVFS {
       hasher.update(bytes);
       await this.describeContent(access, entry.vfsAbsPath, node, bytes.length, hasher.hex(), bytes.subarray(0, MIME_SAMPLE_BYTES));
       return true;
+    });
+  }
+
+  async replace(access: Access, ref: NodeReference, content: Content, opts?: NodeResolveOptions): Promise<void> {
+    const entry = await this.resolveEntry(access, ref, { ...opts, write: true });
+    this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.replace(access, entry, content, opts);
+
+    await this.rewriteLocks.withLocks([entry.id], async () => {
+      const node = await this.store.getNode(entry.id);
+      assertAccess(access, node, 'w');
+      if (node.attrs.frozen) throw new NodeFrozenError(node.id);
+      const reg = this.regs.file;
+      if (node.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(node.type);
+
+      const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
+      const hasher = createSha256Stream();
+      const head = new Uint8Array(MIME_SAMPLE_BYTES);
+      let size = 0;
+      const described = async function* () {
+        for await (const chunk of contentChunks(content)) {
+          if (size < head.length) head.set(chunk.subarray(0, head.length - size), size);
+          size += chunk.length;
+          hasher.update(chunk);
+          yield chunk;
+        }
+      };
+      try {
+        await reg.replace(id, ReadableStream.from(described()), this.tierOpts(node));
+        // Not under the node's lock, which would hold up every write of it while a large file is
+        // copied: one deleted meanwhile takes what was put in for it along.
+        await this.store.getNode(entry.id).catch(async (error) => {
+          if (error instanceof NodeNotFoundError) await reg.delete(id, this.tierOpts(node));
+          throw error;
+        });
+        const sha256 = await hasher.peekHex().catch(() => null);
+        await this.describeContent(access, entry.vfsAbsPath, node, size, sha256, head.subarray(0, Math.min(size, head.length)));
+      } finally {
+        hasher.free();
+      }
     });
   }
 

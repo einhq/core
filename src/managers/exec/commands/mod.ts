@@ -27,6 +27,7 @@ import { userExists } from './auth/user-exists.ts';
 import { userGroups } from './auth/user-groups.ts';
 import { userId } from './auth/user-id.ts';
 import { userInfo } from './auth/user-info.ts';
+import { appPassword, appSignIn } from './auth/app-password.ts';
 import { userInvite, userInviteAccept } from './auth/user-invite.ts';
 import { userList } from './auth/user-list.ts';
 import { userPasswd } from './auth/user-passwd.ts';
@@ -107,6 +108,7 @@ import { awk } from './utils/awk.ts';
 import { fold } from './utils/fold.ts';
 import { base64 } from './utils/base64.ts';
 import { seq } from './utils/seq.ts';
+import { bash, sh } from './utils/sh.ts';
 import { sleep } from './utils/sleep.ts';
 import { sort } from './utils/sort.ts';
 import { tail } from './utils/tail.ts';
@@ -226,6 +228,8 @@ export const COMMAND_NAMES: CmdFunction[] = [
   env,
 
   // User management
+  appPassword,
+  appSignIn,
   user,
   userCreate,
   userDelete,
@@ -324,6 +328,8 @@ export const COMMAND_NAMES: CmdFunction[] = [
   truncate,
   uniq,
   xargs,
+  sh,
+  bash,
   unzip,
   tar,
   gzip,

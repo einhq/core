@@ -14,7 +14,7 @@
 import { type Access, isAdmin, linkLive, showAsParts } from '../../lib/access/mod.ts';
 import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
 import type { NodeId } from '../../vfs/node.ts';
-import type { StoreAggregateQuery, StoreNodeQuery, StoreScope } from '../../vfs/node-store.ts';
+import type { StoreAggregateQuery, StoreNodeQuery, StorePositionGridQuery, StoreScope } from '../../vfs/node-store.ts';
 import {
   assertValidAttrRef,
   type AttrCondition,
@@ -213,8 +213,17 @@ const scopeSql = (scope: SqlScope & { notWithinBy?: AttrRef }, params: ParamList
   return { with: ctes.length > 0 ? `WITH RECURSIVE ${ctes.join(',')}` : '', from, clauses };
 };
 
+/** What each level is in a mode's owner, group and other bits, and the modes of an access list's entry that grant it. */
+const LEVEL_BITS = {
+  r: { owner: 256, group: 32, other: 4, acl: [4, 5, 6, 7] },
+  x: { owner: 64, group: 8, other: 1, acl: [1, 3, 5, 7] },
+} as const;
+
+/** `grantsSql` for read. */
+export const readsSql = (row: string, reader: Access, params: ParamList): string => grantsSql(row, reader, params, 'r');
+
 /**
- * Whether the node row `row` grants `reader` read, as `verifyAccess` decides it: owner, group and
+ * Whether the node row `row` grants `reader` read or execute, as `verifyAccess` decides it: owner, group and
  * other bits, then the access list. What a share link grants — its own entries, and the owner,
  * group and entries of the account it shows things as — counts only while `linkLive`, leaving the
  * other bits. An access showing things as a group reads a row only where both its parts do
@@ -224,12 +233,13 @@ const scopeSql = (scope: SqlScope & { notWithinBy?: AttrRef }, params: ParamList
  * The access list is asked with one jsonpath test rather than a subquery over its elements: a
  * correlated subquery keeps an aggregate over the whole table from running in parallel workers.
  */
-export const readsSql = (row: string, reader: Access, params: ParamList): string => {
+const grantsSql = (row: string, reader: Access, params: ParamList, level: 'r' | 'x'): string => {
+  const bits = LEVEL_BITS[level];
   const parts = showAsParts(reader);
-  if (parts) return `(${readsSql(row, parts.own, params)} AND ${readsSql(row, parts.group, params)})`;
+  if (parts) return `(${grantsSql(row, parts.own, params, level)} AND ${grantsSql(row, parts.group, params, level)})`;
   const shown = reader.seesHidden === true ? '' : ` AND ${row}.mode & ${MODE_HIDDEN} = 0`;
   if (isAdmin(reader)) return shown === '' ? 'TRUE' : `(${shown.slice(5)})`;
-  if (reader.link !== undefined && !linkLive(reader)) return `(${row}.mode & 4 <> 0${shown})`;
+  if (reader.link !== undefined && !linkLive(reader)) return `(${row}.mode & ${bits.other} <> 0${shown})`;
   const uid = params.bind(reader.uid);
   const gids = params.bind(reader.gids);
   const uids = [...new Set([reader.uid, ...(reader.link?.uid !== undefined ? [reader.link.uid] : [])])];
@@ -238,11 +248,11 @@ export const readsSql = (row: string, reader: Access, params: ParamList): string
     ...reader.gids.map((gid) => `@.gid == ${Math.trunc(gid)}`),
   ];
   const acl = named.length === 0 ? '' : `
-      OR ${row}.acl @? ${params.bind(`$[*] ? ((${named.join(' || ')}) && (@.mode == 4 || @.mode == 5 || @.mode == 6 || @.mode == 7))`)}::jsonpath`;
+      OR ${row}.acl @? ${params.bind(`$[*] ? ((${named.join(' || ')}) && (${bits.acl.map((mode) => `@.mode == ${mode}`).join(' || ')}))`)}::jsonpath`;
   return `((
-      (${row}.uid = ${uid} AND ${row}.mode & 256 <> 0)
-      OR (${row}.gid = ANY(${gids}::int[]) AND ${row}.mode & 32 <> 0)
-      OR ${row}.mode & 4 <> 0${acl})${shown})`;
+      (${row}.uid = ${uid} AND ${row}.mode & ${bits.owner} <> 0)
+      OR (${row}.gid = ANY(${gids}::int[]) AND ${row}.mode & ${bits.group} <> 0)
+      OR ${row}.mode & ${bits.other} <> 0${acl})${shown})`;
 };
 
 /** `typed`: the one type of `types` is matched on the attrs row's own `node_type`. */
@@ -544,3 +554,92 @@ export const buildUpwalkSql = (ids: NodeId[], roots: NodeId[], stops: NodeId[], 
   `,
   values: [ids, roots, stops],
 });
+
+/**
+ * A position grid (`NodeStore.gridPositions`) in one statement. `within` writes the registry's
+ * `SELECT` of the positions in the box (`PositionRegistryIf.withinSql`).
+ *
+ * `owned` is each position with each of its owners, read once: by the walk that finds the owners
+ * within `notWithinIds`, and by the count. The walk goes up from the owners' parents, once per
+ * distinct parent, as `buildUpwalkSql`'s does: thousands of pictures lie in a few hundred folders,
+ * where the trees left out may hold far more nodes than the box has positions. `OFFSET 0` keeps each
+ * step of it a lookup by index: the planner takes every position's owner for a folder of its own,
+ * and would read the whole nodes table for them. `NOT IN` and `IS TRUE` keep the two membership
+ * tests hashed: for a reader the planner expects a handful of rows, and would join them by
+ * comparing every position with every folder.
+ */
+export const buildPositionGridSql = (
+  query: StorePositionGridQuery,
+  within: (bind: (value: unknown) => string) => string,
+  tables: TreeTables & { attrs: string },
+  admitted?: number[],
+): SqlQuery => {
+  const params = new ParamList();
+  const { reader } = query;
+  const judged = (query.where?.length ?? 0) > 0;
+  const scoped = (query.notWithinIds?.length ?? 0) > 0;
+  const from = `(${within((value) => params.bind(value))}) p`;
+
+  const columns = ['p.id', 'p.lat', 'p.lng', 'l.parent_id AS owner'];
+  const joins: string[] = [];
+  const clauses: string[] = [];
+  if (reader !== undefined) {
+    joins.push(`JOIN ${tables.nodes} n ON n.id = p.id`, `JOIN ${tables.nodes} o ON o.id = l.parent_id`);
+    clauses.push(...readerClauses(reader, admitted, params), `o.reach = ANY(${params.bind(admitted)}::int[])`, grantsSql('o', reader, params, 'x'));
+    if (judged) clauses.push(readsSql('o', reader, params));
+  }
+  if (judged) {
+    joins.push(`JOIN ${tables.attrs} a ON a.node_id = l.parent_id`);
+    columns.push(`(${query.where!.map((cond) => conditionSql(cond, params, 'a.attributes')).join(' AND ')}) AS met`);
+    columns.push(`${query.firstBy === undefined ? 'NULL::text' : attrTextExpr(query.firstBy, 'a.attributes')} AS first`);
+  }
+  if (query.ownerIds !== undefined) {
+    clauses.push(`p.id IN (SELECT w.child_id FROM ${tables.hierarchy} w WHERE w.parent_id = ANY(${params.bind(query.ownerIds)}::varchar[]))`);
+  }
+
+  let walk = '';
+  let listed = '';
+  if (scoped) {
+    const roots = `${params.bind(query.notWithinIds)}::varchar[]`;
+    columns.push('h.parent_id AS at');
+    joins.push(`LEFT JOIN ${tables.hierarchy} h ON h.child_id = l.parent_id`);
+    walk = `,
+    up(start, at, depth) AS (
+      SELECT DISTINCT at, at, 1 FROM owned WHERE at IS NOT NULL
+      UNION ALL
+      SELECT up.start, above.parent_id, up.depth + 1
+      FROM up
+      CROSS JOIN LATERAL (
+        SELECT h.parent_id FROM ${tables.hierarchy} h JOIN ${tables.nodes} c ON c.id = h.child_id
+        WHERE h.child_id = up.at AND c.type <> 'file' AND c.softlink IS NULL
+        OFFSET 0
+      ) above
+      WHERE up.at <> ALL(${roots}) AND up.depth < ${MAX_PATH_DEPTH}
+    )`;
+    listed = `WHERE owner NOT IN (SELECT owner FROM owned WHERE (at IN (SELECT start FROM up WHERE at = ANY(${roots}))) IS TRUE)`;
+  }
+
+  const cell = `${params.bind(query.cell)}::float8`;
+  const ids = query.listUpTo === undefined ? '' : `,
+      CASE WHEN SUM(COUNT(*)) OVER () <= ${params.bind(query.listUpTo)}::bigint THEN array_agg(id::text) END AS ids`;
+  const text = `
+    WITH RECURSIVE owned AS MATERIALIZED (
+      SELECT ${columns.join(', ')}
+      FROM ${from}
+      JOIN ${tables.hierarchy} l ON l.child_id = p.id
+      ${joins.join('\n      ')}
+      ${clauses.length > 0 ? `WHERE ${clauses.join('\n        AND ')}` : ''}
+    )${walk}
+    SELECT floor(lng / ${cell}) AS x, floor(lat / ${cell}) AS y, AVG(lat) AS lat, AVG(lng) AS lng, COUNT(*) AS count,
+      MIN(id COLLATE "C") AS id${ids}
+    FROM (
+      SELECT DISTINCT ON (id) id, lat, lng${judged ? ', met' : ''}
+      FROM owned
+      ${listed}
+      ORDER BY id${judged ? ', first COLLATE "C" ASC NULLS LAST' : ''}, owner COLLATE "C"
+    ) counted
+    ${judged ? 'WHERE met' : ''}
+    GROUP BY 1, 2
+  `;
+  return { text, values: params.values };
+};

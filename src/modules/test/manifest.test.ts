@@ -129,6 +129,13 @@ Deno.test('services validation', async (t) => {
     assertEquals(checkServices(mod('m', { services: { 'Media Service': '^0.4.0' } })).errors.length, 1);
     assertEquals(checkServices(mod('m', { services: ['ems'] as unknown as Record<string, string> })).errors.length, 1);
   });
+
+  await t.step('an optional service says what it does for the module', () => {
+    assertEquals(checkServices(mod('m', { optionalServices: { nominatim: 'Looks addresses up here.' } })).errors, []);
+    assertEquals(checkServices(mod('m', { optionalServices: { nominatim: '' } })).errors.length, 1);
+    assertEquals(checkServices(mod('m', { optionalServices: { 'Address Server': 'Looks addresses up here.' } })).errors.length, 1);
+    assertEquals(checkServices(mod('m', { optionalServices: ['nominatim'] as unknown as Record<string, string> })).errors.length, 1);
+  });
 });
 
 Deno.test('module UI validation', async (t) => {

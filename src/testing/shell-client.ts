@@ -30,6 +30,9 @@ export type ExecOptions = {
 /** Deno's `WebSocket`, which takes the handshake's headers; the DOM's declaration hides the option. */
 const WebSocketWithHeaders = WebSocket as unknown as new (url: string, options: { headers: HeadersInit }) => WebSocket;
 
+/** Milliseconds to connect: a bound on a server that never answers, not on one slowed by a loaded machine. */
+const CONNECT_TIMEOUT_MS = 30_000;
+
 export class ShellClient {
   private ws: WebSocket;
   private requestId = 0;
@@ -62,7 +65,7 @@ export class ShellClient {
       const timeout = setTimeout(() => {
         ws.close();
         reject(new Error('WebSocket connection timeout'));
-      }, 5000);
+      }, CONNECT_TIMEOUT_MS);
 
       ws.onopen = () => {
         clearTimeout(timeout);

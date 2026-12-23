@@ -239,8 +239,8 @@ deviceForget.spec = {
 };
 
 /**
- * The key that lets the device itself write to `/file/dev/<device>` and its endpoints without
- * signing in, and the URL a phone or a tracker is given: its track's (`/file/dev/<phone>/position`)
+ * The key that lets the device itself report to `/file/dev/<device>`, its logs and its tracks without
+ * signing in, never write a control, and the URL a phone or a tracker is given: its track's (`/file/dev/<phone>/position`)
  * when it has one, else the device's, which a webhook posts to. Shown, made new (the old one stops
  * working) or taken away, for whoever may change the device.
  */
@@ -293,7 +293,7 @@ deviceKey.spec = {
   name: 'device-key',
   effect: 'write' as const,
   description:
-    "The key that lets a device write to /file/dev/<device> and its endpoints without signing in, and the URL a phone or tracker is given (its track's, /file/dev/<device>/position): shown, made new (--new) or taken away (--off)",
+    "The key that lets a device report to /file/dev/<device>, its logs and its tracks without signing in, never write a control, and the URL a phone or tracker is given (its track's, /file/dev/<device>/position): shown, made new (--new) or taken away (--off)",
   args: [{ name: 'device', type: 'string' as const, description: "the device's name" }],
   flags: [
     { name: 'new', type: 'bool' as const, description: 'make a new key; a URL given out before stops working' },

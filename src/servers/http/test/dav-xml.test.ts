@@ -73,6 +73,6 @@ Deno.test('a propfind names at most a hundred properties', () => {
 Deno.test('what goes out is escaped, and what XML cannot carry is replaced', () => {
   assertEquals(xmlEscape(`a<b>&"c"'d'`), 'a&lt;b&gt;&amp;&quot;c&quot;&apos;d&apos;');
   assertEquals(xmlEscape('tab\there\u0001bell\uD800'), 'tab\there�bell�');
-  assertEquals(propElement({ ns: 'DAV:', name: 'getetag' }, '"x"'), '<D:getetag>"x"</D:getetag>');
+  assertEquals(propElement({ ns: 'DAV:', name: 'getetag' }, '"x"'), '<d:getetag>"x"</d:getetag>');
   assertEquals(propElement({ ns: 'urn:example:x', name: 'colour' }), '<colour xmlns="urn:example:x"/>');
 });

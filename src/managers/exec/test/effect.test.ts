@@ -1,6 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { judgeLine } from '../effect.ts';
 import type { CmdSpec } from '../types.ts';
+import { sed } from '../commands/utils/sed.ts';
 import { xargs } from '../commands/utils/xargs.ts';
 
 const SPECS: Record<string, CmdSpec> = {
@@ -44,6 +45,7 @@ const SPECS: Record<string, CmdSpec> = {
     words: [{ word: '-delete', writes: true }, { word: '-exec', runs: [';', '+'] }],
   },
   xargs: xargs.spec,
+  sed: sed.spec,
 };
 const specOf = (name: string) => SPECS[name];
 const effect = async (line: string) => (await judgeLine(line, specOf)).effect;
@@ -156,4 +158,14 @@ Deno.test('a subcommand writes only with the values that do; a dry run of a writ
   assertEquals(await effect('media-scan -n /archive'), 'read');
   // A dry run does not excuse a redirection.
   assertEquals(await effect('person-fixup --dry-run > /x'), 'write');
+});
+
+Deno.test('a value attached to a short flag names no flags, and leaves the next word to be judged', async () => {
+  assertEquals(await effect("sed 's/a/b/' /a"), 'read');
+  assertEquals(await effect("sed -ne's/i/j/p' /a"), 'read');
+  assertEquals(await effect('sed -e -i /a'), 'read');
+  assertEquals((await judgeLine('sed -es/a/b/ -i /a', specOf)).reasons, ['sed -i changes something']);
+  for (const line of ["sed -i 's/a/b/' /a", "sed -Ei 's/a/b/' /a", "sed -i.bak 's/a/b/' /a", "sed 's/a/b/' --in-place /a"]) {
+    assertEquals(await effect(line), 'write', line);
+  }
 });

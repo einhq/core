@@ -33,13 +33,13 @@ import { fmtAge, fmtEta, HOUR, MINUTE } from './lib.ts';
 const STALLED_AFTER_MS = HOUR;
 
 /**
- * How long after the last step of a kind EMS turned away the kind still waits for EMS: a turned
+ * How long after the last step of a kind EMS, or another service, turned away the kind still waits for it: a turned
  * away job is tried again after its own pause, which is at most `TEMPORARY_PAUSE_MAX_MS`. A refusal
  * older than that is not what the kind waits on now.
  */
 const REFUSAL_CURRENT_MS = TEMPORARY_PAUSE_MAX_MS + MINUTE;
 
-/** How long EMS may turn a kind away, with none of it done, before that is a warning and not a pause that ends. */
+/** How long a service may turn a kind away, with none of it done, before that is a warning and not a pause that ends. */
 const UNAVAILABLE_WARN_MS = 30 * MINUTE;
 
 /** How many quiet steps a check names; the rest are counted. */
@@ -65,6 +65,9 @@ const isCheck = (value: unknown): value is HealthCheck => {
   return typeof check?.name === 'string' && typeof check.reason === 'string' && ['ok', 'warn', 'fail'].includes(check.state);
 };
 
+/** A check's documentation route, when it names a page of the documentation and nothing else. */
+const docsOf = ({ docs }: HealthCheck): Pick<HealthCheck, 'docs'> => typeof docs === 'string' && docs.startsWith('/docs/') ? { docs } : {};
+
 const isGauge = (value: unknown): value is Gauge => {
   const gauge = value as Gauge;
   return typeof gauge?.label === 'string' && typeof gauge.value === 'string' && (gauge.percent === undefined || typeof gauge.percent === 'number');
@@ -89,7 +92,7 @@ export const serviceChecks = async (cmd: Command): Promise<HealthCheck[]> =>
   (await askServices(cmd, 'checkCommand')).flatMap(({ service, answer }) =>
     answer === null
       ? [{ name: service, state: 'warn' as const, reason: 'its check did not answer', service }]
-      : answer.filter(isCheck).map((check) => ({ name: check.name, state: check.state, reason: check.reason, service }))
+      : answer.filter(isCheck).map((check) => ({ name: check.name, state: check.state, reason: check.reason, ...docsOf(check), service }))
   );
 
 /** The gauges running services draw beside the host's: ems's card memory, say. */
@@ -125,12 +128,15 @@ const kindCheck = (kind: PoolKindThroughput, workers: PoolWorkerInfo[], now: num
   if (refusal && now - refusal.since >= UNAVAILABLE_WARN_MS) {
     return {
       state: 'warn',
-      reason: `${left} waiting: EMS has not been able to run it for ${fmtAge(now - refusal.since)}. See EMS on the Services tab; the Work tab shows what it answered`,
+      reason: kind.refusedByEms
+        ? `${left} waiting: EMS has not been able to run it for ${fmtAge(now - refusal.since)}. See EMS on the Services tab; the Work tab shows what it answered`
+        : `${left} waiting: the service it asks has not been able to answer for ${fmtAge(now - refusal.since)}. The Work tab shows why`,
     };
   }
   if (refusal || kind.restingUntil !== undefined) {
     const next = kind.restingUntil !== undefined ? ` in ${fmtAge(kind.restingUntil - now)}` : '';
-    return { state: 'ok', reason: `${left} waiting: EMS could not run it just now, and it is tried again on its own${next}` };
+    const why = kind.refusedByEms === false ? 'the service it asks could not answer just now' : 'EMS could not run it just now';
+    return { state: 'ok', reason: `${left} waiting: ${why}, and it is tried again on its own${next}` };
   }
   if (kind.claimed > 0) return { state: 'ok', reason: `${left} waiting${waited}` };
 

@@ -31,7 +31,9 @@ Deno.test("a kind's refusal is the newest among the workers that offer it", () =
   });
   const models = refused(['faces', 'ocr'], { ocr: 2_000, faces: 500 });
   const laptop = refused(['faces'], { faces: 1_000 });
-  assertEquals(kindRefusal([models, laptop], 'faces'), { refusal: { at: 1_000, since: 1_000, reason: 'at 1000' } });
-  assertEquals(kindRefusal([models, laptop], 'ocr'), { refusal: { at: 2_000, since: 2_000, reason: 'at 2000' } });
+  assertEquals(kindRefusal([models, laptop], 'faces'), { refusal: { at: 1_000, since: 1_000, reason: 'at 1000' }, refusedByEms: false });
+  assertEquals(kindRefusal([models, laptop], 'ocr'), { refusal: { at: 2_000, since: 2_000, reason: 'at 2000' }, refusedByEms: false });
   assertEquals(kindRefusal([laptop], 'ocr'), {});
+  const reason = 'detect-faces: face detection failed: ems laptop: faces.detect busy (busy)';
+  assertEquals(kindRefusal([{ kinds: ['faces'], refused: { faces: { at: 1, since: 1, reason } } }], 'faces').refusedByEms, true);
 });

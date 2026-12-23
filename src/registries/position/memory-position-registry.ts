@@ -33,8 +33,8 @@ type MemoryPositionEntry = {
 
 /** Whether `filter` keeps an entry. */
 const kept = (entry: MemoryPositionEntry, filter?: PositionFilter): boolean => {
-  const types = filter?.ownerTypes;
-  return types === undefined || (entry.owners ?? []).some((type) => types.includes(type));
+  const owned = (types: string[]) => (entry.owners ?? []).some((type) => types.includes(type));
+  return (filter?.ownerTypes === undefined || owned(filter.ownerTypes)) && (filter?.notOwnerTypes === undefined || !owned(filter.notOwnerTypes));
 };
 
 export class MemoryPositionRegistry implements PositionRegistryIf {

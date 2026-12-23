@@ -1,7 +1,6 @@
 import { basename, dirname, join, resolve } from '@std/path';
 import type { MvAnswer } from '../../../../lib/api/node.ts';
 import { collectUnknownFlags, parseArgs, reportUnknownFlags } from '../../../../lib/args/mod.ts';
-import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -40,14 +39,14 @@ export const mv = async (cmd: Command): CmdReturn => {
   // it is a file: a file named as DEST is the one the move replaces.
   const into = destExists && dest.type !== NODE_TYPE_FILE;
 
-  // A trailing slash names a directory: one that must exist (a softlink to one counts), never a
-  // file, though a file can hold children.
+  // A trailing slash names a place to move into: one that must exist (a softlink to one counts),
+  // never a file, though a file can hold children.
   if (destArg.endsWith('/') && destPath !== '/') {
     if (!destExists) {
       await cmd.writeError(`mv: cannot move to '${destArg}': No such file or directory\n`);
       return 1;
     }
-    if (dest.type !== NODE_TYPE_DIRECTORY) {
+    if (!into) {
       await cmd.writeError(`mv: cannot move to '${destArg}': Not a directory\n`);
       return 1;
     }

@@ -130,26 +130,26 @@ Deno.test({
       const res = await dav('PROPFIND', '/dav/home/anna/phone/', { headers: { depth: '1' }, body: PROPFIND_ETAG });
       assertEquals(res.status, 207);
       const xml = await res.text();
-      assertStringIncludes(xml, '<D:href>/dav/home/anna/phone/</D:href>');
-      assertStringIncludes(xml, '<D:href>/dav/home/anna/phone/PXL_0001.png</D:href>');
-      assertStringIncludes(xml, `<D:getetag>"${sha}"</D:getetag>`);
-      assertStringIncludes(xml, `<D:getcontentlength>${PNG_BYTES.length}</D:getcontentlength>`);
+      assertStringIncludes(xml, '<d:href>/dav/home/anna/phone/</d:href>');
+      assertStringIncludes(xml, '<d:href>/dav/home/anna/phone/PXL_0001.png</d:href>');
+      assertStringIncludes(xml, `<d:getetag>"${sha}"</d:getetag>`);
+      assertStringIncludes(xml, `<d:getcontentlength>${PNG_BYTES.length}</d:getcontentlength>`);
       assertStringIncludes(xml, '<colour xmlns="urn:example:x"/>');
       assertStringIncludes(xml, 'HTTP/1.1 404 Not Found');
       assertEquals(xml.includes('tacitpart'), false);
 
       const self = await dav('PROPFIND', '/dav/home/anna/phone/', { headers: { depth: '0' } });
       const selfXml = await self.text();
-      assertEquals(selfXml.match(/<D:response>/g)?.length, 1);
-      assertStringIncludes(selfXml, '<D:resourcetype><D:collection/></D:resourcetype>');
+      assertEquals(selfXml.match(/<d:response>/g)?.length, 1);
+      assertStringIncludes(selfXml, '<d:resourcetype><d:collection/></d:resourcetype>');
 
       const deep = await dav('PROPFIND', '/dav/home/anna/', { headers: { depth: 'infinity' } });
       const deepXml = await deep.text();
-      assertStringIncludes(deepXml, '<D:href>/dav/home/anna/phone/</D:href>');
+      assertStringIncludes(deepXml, '<d:href>/dav/home/anna/phone/</d:href>');
       assertEquals(deepXml.includes('PXL_0001.png'), false, 'one level, whatever the depth asked');
 
       const names = await dav('PROPFIND', '/dav/home/anna/phone/PXL_0001.png', { body: '<propfind xmlns="DAV:"><propname/></propfind>' });
-      assertStringIncludes(await names.text(), '<D:getetag/>');
+      assertStringIncludes(await names.text(), '<d:getetag/>');
     });
 
     await t.step('an upload is frozen: a PUT over it is refused, and If-None-Match stops one', async () => {
@@ -187,7 +187,7 @@ Deno.test({
       assertEquals(second.headers.get('x-oc-mtime'), 'accepted');
 
       const props = await dav('PROPFIND', '/dav/home/anna/notes.txt', { headers: { depth: '0' } });
-      assertStringIncludes(await props.text(), `<D:getlastmodified>${new Date(1600000000 * 1000).toUTCString()}</D:getlastmodified>`);
+      assertStringIncludes(await props.text(), `<d:getlastmodified>${new Date(1600000000 * 1000).toUTCString()}</d:getlastmodified>`);
 
       const get = await dav('GET', '/dav/home/anna/notes.txt');
       assertEquals(await get.text(), 'second');
@@ -303,7 +303,7 @@ Deno.test({
     await t.step('PROPPATCH sets a file time, all or nothing', async () => {
       const set = (props: string) =>
         dav('PROPPATCH', '/dav/home/anna/phone/PXL_0001.png', {
-          body: `<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:"><D:set><D:prop>${props}</D:prop></D:set></D:propertyupdate>`,
+          body: `<d:propertyupdate xmlns:d="DAV:" xmlns:Z="urn:schemas-microsoft-com:"><d:set><d:prop>${props}</d:prop></d:set></d:propertyupdate>`,
         });
       const time = 'Sat, 05 Jul 2025 10:00:00 GMT';
       const ok = await set(`<Z:Win32LastModifiedTime>${time}</Z:Win32LastModifiedTime>`);
@@ -311,7 +311,7 @@ Deno.test({
       assertStringIncludes(await ok.text(), 'HTTP/1.1 200 OK');
       assertEquals((await vfs.get(ADMIN_ACCESS, '/home/anna/phone/PXL_0001.png')).attrs.writtenAt, new Date(time).toISOString());
 
-      const mixed = await set('<Z:Win32LastModifiedTime>Sun, 06 Jul 2025 10:00:00 GMT</Z:Win32LastModifiedTime><D:displayname>other</D:displayname>');
+      const mixed = await set('<Z:Win32LastModifiedTime>Sun, 06 Jul 2025 10:00:00 GMT</Z:Win32LastModifiedTime><d:displayname>other</d:displayname>');
       const xml = await mixed.text();
       assertStringIncludes(xml, 'HTTP/1.1 403 Forbidden');
       assertStringIncludes(xml, 'HTTP/1.1 424 Failed Dependency');
@@ -326,25 +326,25 @@ Deno.test({
         Array.from({ length: 600 }, (_, i) => ({ type: 'file', name: `f${String(i).padStart(4, '0')}.txt`, attrs: { size: 0 } })),
       );
       const many = await dav('PROPFIND', '/dav/home/anna/many/', { headers: { depth: '1' } });
-      assertEquals((await many.text()).match(/<D:response>/g)?.length, 601);
+      assertEquals((await many.text()).match(/<d:response>/g)?.length, 601);
 
       const link = (name: string, target: string) =>
         vfs.create(ADMIN_ACCESS, NODE_TYPE_SOFTLINK, '/home/anna', name, { props: { uid: 4101, gid: 4101, mode: 0o777, softlink: target } });
       await link('camera', '/home/anna/phone');
       await link('gone', '/home/anna/nothing-here');
       const home = await (await dav('PROPFIND', '/dav/home/anna/', { headers: { depth: '1' } })).text();
-      assertStringIncludes(home, '<D:href>/dav/home/anna/camera/</D:href>');
+      assertStringIncludes(home, '<d:href>/dav/home/anna/camera/</d:href>');
       assertEquals(home.includes('/dav/home/anna/gone'), false);
     });
 
     await t.step('only a hash goes out as an ETag, and a stream typed as a page goes out as text', async () => {
       // `sha256` is an attr a member may set: written into an answer as it is, it would be markup.
       await vfs.update(ADMIN_ACCESS, '/home/anna/phone/PXL_0001.png', {
-        attrs: { sha256: '"</D:getetag></D:prop></D:propstat></D:response><D:response><D:href>/dav/forged' },
+        attrs: { sha256: '"</d:getetag></d:prop></d:propstat></d:response><d:response><d:href>/dav/forged' },
       });
       const listing = await (await dav('PROPFIND', '/dav/home/anna/phone/', { headers: { depth: '1' } })).text();
       assertEquals(listing.includes('forged'), false);
-      assertEquals(listing.match(/<D:response>/g)?.length, (listing.match(/<\/D:response>/g) ?? []).length);
+      assertEquals(listing.match(/<d:response>/g)?.length, (listing.match(/<\/d:response>/g) ?? []).length);
       await vfs.update(ADMIN_ACCESS, '/home/anna/phone/PXL_0001.png', { attrs: { sha256: sha } });
 
       await vfs.create(ADMIN_ACCESS, 'stream', '/home/anna', 'live.html', { props: { uid: 4101, gid: 4101, mode: 0o644 }, attrs: { mimetype: 'text/html' } });

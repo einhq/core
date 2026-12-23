@@ -13,6 +13,7 @@ import { Buffer } from 'node:buffer';
 import type { Pool } from 'pg';
 import { migrate } from '../../lib/pg/mod.ts';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
+import { type Content, contentChunks } from '../content.ts';
 import { ensureResource, type ResourceMode, type ResourceOptions } from '../types.ts';
 import { PgBlobHandle } from './pg-blob-handle.ts';
 import type { BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
@@ -115,8 +116,9 @@ export class PgBlobRegistry implements BlobRegistryIf {
   /**
    * Empties and writes the object in one transaction. A reader's statement sees it as it was before
    * or after; one that reads content longer than a chunk takes several, and may see some of each.
+   * The transaction, and a connection, are held until the last of a stream has come.
    */
-  async replace(id: string, data: Uint8Array, _opts: ResourceOptions): Promise<void> {
+  async replace(id: string, content: Content, _opts: ResourceOptions): Promise<void> {
     await this.locks.withLocks([id], async () => {
       await this.make(id);
       const client = await this.config.pool.connect();
@@ -124,7 +126,11 @@ export class PgBlobRegistry implements BlobRegistryIf {
         await client.query('BEGIN');
         const { rows: [{ loid }] } = await client.query(`SELECT loid FROM ${this.lobTable} WHERE node_id = $1`, [id]);
         await client.query('SELECT lo_truncate64(lo_open($1, $2), 0)', [loid, INV_WRITE]);
-        await client.query('SELECT lo_put($1, 0, $2)', [loid, Buffer.from(data)]);
+        let at = 0;
+        for await (const chunk of contentChunks(content)) {
+          await client.query('SELECT lo_put($1, $2, $3)', [loid, at, Buffer.from(chunk)]);
+          at += chunk.length;
+        }
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});

@@ -9,11 +9,13 @@
  *
  * A device cannot sign in, so it carries its key (`device-key`): `Authorization: Bearer <key>`, or
  * `key=` in the query for a client that only takes a URL. The key opens the device's own folder for
- * these writes and nothing else; they are made as the device's owner, and its driver is told they
- * were the device's. A phone paired with the EiN app (`device-app`) carries the app's token the same
- * way instead, and its writes are made as the account the app was paired as. Without a key a write
- * is the signed-in session's, as every `/file` write is. A GET without a key is a read, which
- * `get-file` answers.
+ * what the device reports and nothing else: its input, its logs and its tracks, never a control,
+ * which operates the device and has its driver read files as the writer. What it reports is kept as
+ * the device's owner, and its driver is told it was the device's and handed no account's access. A
+ * phone paired with the EiN app (`device-app`) carries the app's token the same way instead, and its
+ * writes, to a control too, are made as the account the app was paired as. Without a key a write is
+ * the signed-in session's, as every `/file` write is. A GET without a key is a read, which `get-file`
+ * answers.
  *
  * A refused key is answered 403 and logged with the client's address, the same for a device that
  * has none and one that does not exist.
@@ -95,12 +97,13 @@ export async function handleDevWrite(config: HttpServerConfig, req: Request, url
   if (req.method !== 'GET' && req.method !== 'PUT' && req.method !== 'POST') return undefined;
 
   let access: Access;
+  let byDevice = false;
   let responseHeaders: HeadersInit = {};
+  const refuse = (reason: string, said = 'Forbidden') => {
+    logger.warn('device write refused', { reason, device: target.device, from: clientAddress(req.headers, remoteAddr) });
+    return new Response(said, { status: 403 });
+  };
   if (key) {
-    const refuse = (reason: string) => {
-      logger.warn('device write refused', { reason, device: target.device, from: clientAddress(req.headers, remoteAddr) });
-      return new Response('Forbidden', { status: 403 });
-    };
     if (appTokenDevice(key) !== undefined) {
       const app = await findAppToken(config.vfs, key);
       if (!app || app.device !== target.device) return refuse('not the app token of this device');
@@ -114,6 +117,7 @@ export async function handleDevWrite(config: HttpServerConfig, req: Request, url
       const owner = await accessOfUid(config.vfs, device.props.uid);
       if (!owner) return refuse("the device's owner has no active account");
       access = owner;
+      byDevice = true;
     }
   } else {
     const session = await getSession(config, req.headers, { create: false });
@@ -146,12 +150,15 @@ export async function handleDevWrite(config: HttpServerConfig, req: Request, url
       return new Response(`${basename(target.path)} is a ${node.type}, not an endpoint`, { status: 400, headers: responseHeaders });
     }
     // Refused before the body is read, so a write nobody may make costs nothing to send.
+    if (byDevice && node.type === NODE_TYPE_CONTROL) {
+      return refuse(`the device key does not write its control ${target.endpoint}`, "a device's key writes what the device reports, never a control: sign in to write it");
+    }
     if (shownAs !== null && node.type !== NODE_TYPE_CONTROL) return new Response('as= is for a signed-in write to a control', { status: 400, headers: responseHeaders });
     assertAccess(own, node, 'w');
     const bytes = reading ? new Uint8Array(0) : await readBody(req, node.type === 'track' ? TRACK_BODY_LIMIT : BODY_LIMIT);
 
     if (!target.endpoint) {
-      const answer = await config.devices.input(access, target.path, { bytes, contentType, query: query.toString(), by });
+      const answer = await config.devices.input(access, target.path, { bytes, contentType, query: query.toString(), by, byDevice });
       return json(answer, 200, responseHeaders);
     }
 

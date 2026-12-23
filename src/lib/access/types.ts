@@ -68,6 +68,11 @@ export type Access = {
    * listener is told the link (`SocketPeer.link`).
    */
   viaLink?: string;
+  /**
+   * The permission bits a node this access creates goes without, when its creator names no mode:
+   * a shell's `umask`, once one is set.
+   */
+  umask?: number;
 };
 
 /** What a run's writes are recorded as coming from besides its account: the run, its cause, and in whose name it creates. */

@@ -58,6 +58,13 @@ export type ModuleManifest = {
   services?: Record<string, string>;
 
   /**
+   * Services beside EiN this module works without and does more with, as name -> what the service
+   * does for it, in a sentence: `{ "nominatim": "Looks addresses up on this machine." }`. Settings
+   * offers to install one, and nothing says it is missing.
+   */
+  optionalServices?: Record<string, string>;
+
+  /**
    * Settings this module owns, registered into the live option table at `mod setup`
    * and dropped again at `mod remove`.
    *
@@ -156,7 +163,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
  * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.20';
+export const MODULE_API_VERSION = '0.16.27';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

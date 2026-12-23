@@ -8,14 +8,33 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # A commit whose checks have passed, on a session's branch say, is not checked again when main
+      # or a tag gets it: this run then ends here, and its success is the commit's status. Only a
+      # success found counts, so a commit no run has passed, or whose statuses cannot be read, is
+      # checked. GitHub keeps no such statuses, so there every push is.
+      - name: Look for a pass of this commit
+        id: before
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          passes=$(curl -fsS --retry 3 -H "Authorization: token $TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses?limit=50" |
+            jq '[.[] | select(.context == "test / test (push)" and .status == "success")] | length') || passes=0
+          echo "$GITHUB_SHA: ${passes:-0} earlier passes"
+          if [ "${passes:-0}" -gt 0 ]; then echo passed=true >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.before.outputs.passed != 'true'
       - name: Install Deno
+        if: steps.before.outputs.passed != 'true'
         uses: ./.github/actions/deno
       - name: Format
+        if: steps.before.outputs.passed != 'true'
         run: deno fmt --check
       - name: Lint
+        if: steps.before.outputs.passed != 'true'
         run: deno task lint
       - name: Type-check
+        if: steps.before.outputs.passed != 'true'
         run: deno task check
       - name: Test
+        if: steps.before.outputs.passed != 'true'
         run: deno task test

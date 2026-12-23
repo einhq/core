@@ -16,7 +16,7 @@
  */
 
 import { basename, dirname, join } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID, DEVICES_GROUPNAME } from '../../lib/access/constants.ts';
+import { ADMIN_ACCESS, ADMIN_GID, DEVICES_GROUPNAME, GUEST_ACCESS } from '../../lib/access/constants.ts';
 import type { Access } from '../../lib/access/types.ts';
 import {
   type ControlAnswer,
@@ -30,7 +30,7 @@ import {
 } from '../../lib/api/devices.ts';
 import { createLogger } from '../logger/mod.ts';
 import { groupGid } from '../../lib/auth/member-gids.ts';
-import { withoutHidden } from '../../lib/auth/hidden.ts';
+import { screenAccess } from '../../lib/auth/screen-access.ts';
 import { readTail } from '../../lib/metrics/read.ts';
 import { DEV_PATH, DEV_RESERVED_NAMES, DEVICE_SECRET_NAME, devicePath, USERS_PATH } from '../../lib/paths.ts';
 import { endAppSessions } from './app-tokens.ts';
@@ -179,7 +179,12 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   // showing things as a group (`Access.showAs`) is judged as that account, and its driver is handed
   // the access as it is, so what the device is given to show is read as the group sees it.
 
-  async input(access: Access, path: string, raw: { bytes: Uint8Array; contentType?: string; query?: string; by?: string }): Promise<DriverAnswer> {
+  /**
+   * `raw` written to the device at `path` as `access`, read by its driver. What its device's key wrote
+   * says so with `byDevice`: the key grants the write alone, so the driver is handed the guest's
+   * access, which reads only what anyone reads without signing in.
+   */
+  async input(access: Access, path: string, raw: { bytes: Uint8Array; contentType?: string; query?: string; by?: string; byDevice?: boolean }): Promise<DriverAnswer> {
     const own = withoutShowAs(access);
     const node = await this.sys.vfs.get<DeviceNodeAttrs>(own, path);
     if (node.type !== NODE_TYPE_DEVICE || dirname(path) !== DEV_PATH) throw new DeviceError(`${path}: not a device`);
@@ -192,7 +197,16 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     if (!driver.input) throw new DeviceError(`${device}'s driver ${name} takes nothing written to the device`);
     const by = raw.by ?? await this.nameOf(access.uid);
     try {
-      return await driver.input({ device, path, attrs: node.attrs, bytes: raw.bytes, contentType: raw.contentType, query: raw.query, by, access }) ?? {};
+      return await driver.input({
+        device,
+        path,
+        attrs: node.attrs,
+        bytes: raw.bytes,
+        contentType: raw.contentType,
+        query: raw.query,
+        by,
+        access: raw.byDevice ? GUEST_ACCESS : access,
+      }) ?? {};
     } catch (error) {
       throw error instanceof DeviceError ? error : new DeviceError(`${device}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -276,8 +290,9 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   // ===== Tickets for a device to read a file with =====
 
   async fileTicket(access: Access, path: string): Promise<string> {
-    // A device is seen by whoever is in the room, so it reads without seeing hidden nodes.
-    const screen = withoutHidden(access);
+    // Whoever holds the ticket reads the file, so it is never the administrator's.
+    const screen = screenAccess(access);
+    if (!screen) throw new DeviceError(`${path}: a file is never given to a device as the administrator; give it as a member`);
     const node = await this.sys.vfs.get(screen, path);
     if (node.type !== NODE_TYPE_FILE && node.type !== NODE_TYPE_STREAM) throw new DeviceError(`${path}: not a file or a stream`);
     assertAccess(screen, node, 'r');
@@ -302,9 +317,9 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   pageSignIn(access: Access, route: string): string {
     if (!isOwnPath(route)) throw new DeviceError(`${route}: a page is a path of this server`);
     // Whoever opens the page reads what its access reads, so it is never the administrator's.
-    if (access.uid === ADMIN_UID || access.gids.includes(ADMIN_GID)) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member`);
-    // A screen is seen by whoever is in the room, so the page reads without seeing hidden nodes.
-    return `${PAGE_PREFIX}${this.pageTickets.issue(withoutHidden(access), route)}`;
+    const screen = screenAccess(access);
+    if (!screen) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member`);
+    return `${PAGE_PREFIX}${this.pageTickets.issue(screen, route)}`;
   }
 
   /** What a page ticket opens, once; undefined when it has run out or was taken. */
@@ -521,12 +536,7 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   /** Keep `values` as the device's secrets, in place of those it had: the administrator's alone. */
   async setSecret(device: string, values: Record<string, string>): Promise<void> {
     await this.sys.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_FILE, devicePath(device), DEVICE_SECRET_NAME, { props: { mode: 0o600 } });
-    const handle = await this.sys.vfs.open(ADMIN_ACCESS, join(devicePath(device), DEVICE_SECRET_NAME), { mode: 'w' });
-    try {
-      await handle.write(new TextEncoder().encode(JSON.stringify(values)));
-    } finally {
-      await handle.close();
-    }
+    await this.sys.vfs.rewrite(ADMIN_ACCESS, join(devicePath(device), DEVICE_SECRET_NAME), () => JSON.stringify(values));
   }
 
   // ===== Within =====

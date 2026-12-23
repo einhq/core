@@ -29,7 +29,7 @@ Deno.test({
       await cmd.shouldSucceed('echo a sailboat > /check/closed/inner/boat.txt');
       await cmd.shouldSucceed('echo a lighthouse > /check/granted/light.txt');
       await cmd.shouldSucceed('ln /check/closed/inner/boat.txt /check/open/boat.txt');
-      await cmd.shouldSucceed('acl /check/granted --add-user anna:rx');
+      await cmd.shouldSucceed('acl -m u:anna:rx /check/granted');
     });
 
     await t.step('stored reach agrees with the walk, and names nobody unknown', async () => {

@@ -6,7 +6,7 @@ import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInSettings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings } from './rename.ts';
 
 export const groupRename = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
@@ -36,8 +36,9 @@ export const groupRename = async (cmd: Command): CmdReturn => {
     if (title === from) await cmd.sys.vfs.update<GroupAttrs>(cmd.access, join(cmd.env.GROUPS_PATH, to), { attrs: { title: to } });
     const settings = await renameInSettings(cmd, 'group', from, to);
     const modules = await renameInModuleGroups(cmd, from, to);
+    const followed = await renameInModules(cmd, 'group', from, to);
 
-    if (cmd.json) await cmd.writeJSON({ from, groupname: to, gid, relinked, settings, modules } satisfies GroupRenamed);
+    if (cmd.json) await cmd.writeJSON({ from, groupname: to, gid, relinked, settings, modules, followed } satisfies GroupRenamed);
     else await cmd.write(`Group '${from}' is '${to}' now; ${relinked} link(s) followed\n`);
     return 0;
   } catch (error) {
@@ -50,7 +51,7 @@ groupRename.spec = {
   admin: true,
   effect: 'write' as const,
   description:
-    "Change a group's name: its home, its members, the links into them, the settings that name it and the modules kept to it follow, and what is shared with it stays shared with it",
+    "Change a group's name: its home, its members, the links into them, the settings that name it, the modules kept to it and what modules keep by its name follow, and what is shared with it stays shared with it",
   args: [
     { name: 'groupname', type: 'group' as const, description: 'the group' },
     { name: 'new-name', type: 'string' as const, description: 'its new name, which no group or account has' },

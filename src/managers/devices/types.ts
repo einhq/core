@@ -27,7 +27,7 @@ export type DriverInput = {
   query?: string;
   /** Who wrote it: an account's name, or `device:<name>` for a write made with the device's key. */
   by: string;
-  /** The writer's access, for what the driver reads on the writer's behalf. */
+  /** The writer's access, for what the driver reads on the writer's behalf; the guest's for a write made with the device's key. */
   access: Access;
 };
 
@@ -111,10 +111,11 @@ export interface ModuleDevices {
   /**
    * A ticket for a device on the network, which cannot sign in, to read the file or stream `path`
    * with as `access` would: `/file<path>?ticket=<ticket>` answers that path, and no other, to whoever
-   * presents it. It runs out a few minutes after it was made unless it is renewed. Throws when
-   * `access` cannot read it without seeing hidden nodes (`hidden`): what a device shows is seen by
-   * whoever is in the room, so nothing hidden ever goes to one. An access showing things as a
-   * group (`Access.showAs`) reads so with the ticket too.
+   * presents it. It runs out a few minutes after it was made unless it is renewed. Never made as the
+   * administrator, nor as a member of its group, and an elevated sign-in reads as its account alone
+   * (`screenAccess`). Throws when `access` cannot read it without seeing hidden nodes (`hidden`):
+   * what a device shows is seen by whoever is in the room, so nothing hidden ever goes to one. An
+   * access showing things as a group (`Access.showAs`) reads so with the ticket too.
    */
   fileTicket(access: Access, path: string): Promise<string>;
   /** Keep a file ticket from running out for a few minutes more; false when it already has. */

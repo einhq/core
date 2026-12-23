@@ -29,9 +29,20 @@ type PositionRegistryConfig = {
   name: string;
 };
 
-/** The condition `filter` adds to a search, its value taking parameter `$index`; nothing without one. */
-const ownersClause = (filter: PositionFilter | undefined, index: number): { sql: string; params: unknown[] } =>
-  filter?.ownerTypes === undefined ? { sql: '', params: [] } : { sql: `AND owner_types && $${index}::text[]`, params: [filter.ownerTypes] };
+type Bind = (value: unknown) => string;
+
+/** The conditions `filter` adds to a search, their values handed to `bind`; nothing without one. */
+const ownersClause = (filter: PositionFilter | undefined, bind: Bind): string => {
+  const keep = filter?.ownerTypes === undefined ? '' : `AND owner_types && ${bind(filter.ownerTypes)}::text[]`;
+  const drop = filter?.notOwnerTypes === undefined ? '' : `AND NOT (COALESCE(owner_types, '{}') && ${bind(filter.notOwnerTypes)}::text[])`;
+  return `${keep} ${drop}`;
+};
+
+/** A statement's values after the first ones in `values`, and the `bind` that adds to them. */
+const binding = (values: unknown[]): { values: unknown[]; bind: Bind } => ({
+  values,
+  bind: (value) => `$${values.push(value)}`,
+});
 
 export class PositionRegistry implements PositionRegistryIf {
   private tableName: string;
@@ -264,7 +275,7 @@ export class PositionRegistry implements PositionRegistryIf {
     const client = await this.pool.connect();
 
     try {
-      const owners = ownersClause(filter, 5);
+      const { values, bind } = binding([lng, lat, radiusMeters, limit]);
       const result = await client.query<NearbyMatch>(
         `
         SELECT
@@ -273,11 +284,11 @@ export class PositionRegistry implements PositionRegistryIf {
         FROM ${this.tableName}
         WHERE geog IS NOT NULL
           AND ST_DWithin(geog, ST_Point($1, $2)::geography, $3)
-          ${owners.sql}
+          ${ownersClause(filter, bind)}
         ORDER BY distance
         LIMIT $4
         `,
-        [lng, lat, radiusMeters, limit, ...owners.params],
+        values,
       );
 
       return result.rows.map((row) => ({
@@ -297,21 +308,8 @@ export class PositionRegistry implements PositionRegistryIf {
     const client = await this.pool.connect();
 
     try {
-      const owners = ownersClause(filter, 6);
-      const result = await client.query<WithinMatch>(
-        `
-        SELECT
-          id::text,
-          ST_Y(geog::geometry) AS lat,
-          ST_X(geog::geometry) AS lng
-        FROM ${this.tableName}
-        WHERE geog IS NOT NULL
-          AND geog::geometry && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-          ${owners.sql}
-        LIMIT $5
-        `,
-        [bounds.west, bounds.south, bounds.east, bounds.north, limit, ...owners.params],
-      );
+      const { values, bind } = binding([]);
+      const result = await client.query<WithinMatch>(`${this.withinSql(bounds, filter, bind)} LIMIT ${bind(limit)}`, values);
 
       return result.rows.map((row) => ({
         id: row.id,
@@ -323,6 +321,19 @@ export class PositionRegistry implements PositionRegistryIf {
     }
   }
 
+  withinSql(bounds: GeoBounds, filter: PositionFilter | undefined, bind: Bind): string {
+    const edges = [bounds.west, bounds.south, bounds.east, bounds.north].map(bind);
+    return `
+        SELECT
+          id,
+          ST_Y(geog::geometry) AS lat,
+          ST_X(geog::geometry) AS lng
+        FROM ${this.tableName}
+        WHERE geog IS NOT NULL
+          AND geog::geometry && ST_MakeEnvelope(${edges.join(', ')}, 4326)
+          ${ownersClause(filter, bind)}`;
+  }
+
   /**
    * Find positions whose shape contains a point: polygon coverage, or point
    * within radius of the center for polygon-less positions.
@@ -331,7 +342,7 @@ export class PositionRegistry implements PositionRegistryIf {
     const client = await this.pool.connect();
 
     try {
-      const owners = ownersClause(filter, 4);
+      const { values, bind } = binding([lng, lat, limit]);
       const result = await client.query<NearbyMatch>(
         `
         SELECT
@@ -341,11 +352,11 @@ export class PositionRegistry implements PositionRegistryIf {
         WHERE ((polygon IS NOT NULL AND ST_Covers(polygon, ST_Point($1, $2)::geography))
            OR (polygon IS NULL AND geog IS NOT NULL AND radius > 0
                AND ST_DWithin(geog, ST_Point($1, $2)::geography, radius)))
-          ${owners.sql}
+          ${ownersClause(filter, bind)}
         ORDER BY distance
         LIMIT $3
         `,
-        [lng, lat, limit, ...owners.params],
+        values,
       );
 
       return result.rows.map((row) => ({

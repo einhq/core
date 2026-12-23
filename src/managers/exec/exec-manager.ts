@@ -1,24 +1,20 @@
 import { ulid } from '@std/ulid';
-import { type Access, ADMIN_ACCESS, isAdmin, isGuest, isVisitor, verifyAccess } from '../../lib/access/mod.ts';
+import { type Access, isAdmin, isGuest, isVisitor } from '../../lib/access/mod.ts';
 import { guestMayBrowse } from '../../lib/config/mod.ts';
 import { Deferred, deferred } from '../../lib/async/mod.ts';
 import { JSONObject } from '../../types.ts';
-import { NodeType } from '../../vfs/mod.ts';
-import { NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
-import { NODE_TYPE_FILE } from '../../vfs/types/file.ts';
+import { commandSpec } from '../../lib/commands/catalogue.ts';
+import { type Node } from '../../vfs/mod.ts';
+import { type CommandAttrs, NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
 import { commandVariables } from '../shell/variables.ts';
 import { Cmd, NoTerminalError } from './cmd.ts';
 import { Command } from './command.ts';
 import { callWrites } from './effect.ts';
+import { listCommands } from './commands/completion/lib/utils.ts';
 import { COMMAND_NAMES } from './commands/mod.ts';
 import { ExecutionManager, ExecutionManagerConfig, RunningCommand, SignalOpts } from './execution-manager.ts';
 import { SIGKILL_EXIT_CODE, Signal, signalExitCode } from './signal.ts';
 import { CmdFunction, CmdOpts, CmdSpec, CmdState, scriptRunOf } from './types.ts';
-
-const EXECUTABLE_NODE_TYPES: NodeType[] = [
-  NODE_TYPE_COMMAND,
-  NODE_TYPE_FILE,
-];
 
 export class ExecManager implements ExecutionManager {
   private commands: CmdFunction[] = [];
@@ -324,6 +320,30 @@ export class ExecManager implements ExecutionManager {
     return args[0] === '-h' || args[0] === '--help';
   }
 
+  /** The group's subcommands the caller may run, each with what its spec says it does. */
+  private async listSubcommands(cmd: Command): Promise<{ name: string; description?: string }[]> {
+    if (!cmd.env.PATH) return [];
+
+    const prefix = `${cmd.name}-`;
+    const found = new Map<string, Awaited<ReturnType<typeof listCommands>>[number]>();
+    // The first directory holding a name is the one the shell runs
+    for (const entry of await listCommands(cmd)) {
+      if (entry.name.startsWith(prefix) && !entry.name.startsWith(`${prefix}_`) && !found.has(entry.name)) {
+        found.set(entry.name, entry);
+      }
+    }
+
+    const subcommands = await Promise.all([...found.values()].map(async (entry) => {
+      // A command node carries its spec; a script is asked for the one it declares
+      const spec = entry.node.type === NODE_TYPE_COMMAND ? (entry.node as Node<CommandAttrs>).attrs : await commandSpec(cmd, entry);
+      // The group refuses to run a daemon
+      if (spec?.daemon) return [];
+      return [{ name: entry.name.slice(prefix.length), description: spec?.description }];
+    }));
+
+    return subcommands.flat();
+  }
+
   private async formatHelp(cmd: Command, opts: CmdSpec): Promise<string> {
     const lines: string[] = [];
 
@@ -350,34 +370,12 @@ export class ExecManager implements ExecutionManager {
       if (args[0].type === 'subcommand') {
         lines.push('Subcommands:');
 
-        if (!cmd.env.PATH) {
-          lines.push('    -');
-        }
+        const subcommands = await this.listSubcommands(cmd);
+        if (subcommands.length === 0) lines.push('    -');
 
-        const entries = (await Promise.all(
-          [...new Set(cmd.env.PATH.split(':').filter(Boolean))].map(async (path) => {
-            try {
-              return await cmd.sys.vfs.children(ADMIN_ACCESS, path);
-            } catch {
-              return [];
-            }
-          }),
-        )).flat();
-
-        const names = entries
-          .filter((e) => EXECUTABLE_NODE_TYPES.includes(e.node.type))
-          .filter((e) => verifyAccess(cmd.access, e.node.props, 'x'))
-          .map((e) => e.name)
-          .filter((name) => name.startsWith(`${cmd.name}-`))
-          .map((name) => name.replace(`${cmd.name}-`, ''))
-          .filter((name) => !name.startsWith('_'));
-
-        names.sort((a: string, b: string) => a.localeCompare(b));
-
-        const maxLen = Math.max(...names.map((name) => name.length));
-        for (const name of names) {
-          const padded = `${name}`.padEnd(maxLen + 4);
-          lines.push(`  ${padded}`);
+        const maxLen = Math.max(0, ...subcommands.map(({ name }) => name.length));
+        for (const { name, description } of subcommands) {
+          lines.push(description ? `  ${name.padEnd(maxLen + 4)}${description}` : `  ${name}`);
         }
         lines.push('');
 

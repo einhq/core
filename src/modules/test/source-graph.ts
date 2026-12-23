@@ -8,7 +8,7 @@
  * does not know shows up as a false "unused", never as a hidden one.
  */
 
-import { walk } from '@std/fs/walk';
+import { exists, walk } from '@std/fs';
 import { parse as parseJsonc } from '@std/jsonc';
 import { dirname, join, relative, resolve } from '@std/path';
 import { isPackageTarget, mapSpecifier, resolveModuleSpecifier } from '../resolve.ts';
@@ -75,6 +75,9 @@ const withoutComments = (source: string): string => {
   return out;
 };
 
+/** How a module's source names a file of its own `lib/` by its path in EiN's tree. */
+const OWN_LIB = '${LIB}/';
+
 /** What one file imports from another: the names, or every export (`*`) for a namespace or dynamic import. */
 type Use = { spec: string; names: string[] | '*' };
 
@@ -133,6 +136,8 @@ export const usesIn = (raw: string): Use[] => {
   for (const m of source.matchAll(/\bimport\s*\(\s*(['"])([^'"]+)\1/g)) add(m[2], '*');
   for (const m of source.matchAll(/(?:^|[\s;])import\s+(['"])([^'"]+)\1/gm)) add(m[2], []);
   for (const m of source.matchAll(/new\s+URL\(\s*(['"])([^'"\s]+)\1\s*,\s*import\.meta\.url/g)) add(m[2], '*');
+  // `${LIB}/x.ts`: code a module reads from its own lib/ in EiN's tree, to run it in a worker
+  for (const m of source.matchAll(/`(\$\{LIB\}\/[\w./-]+\.tsx?)`/g)) uses.push({ spec: m[1], names: '*' });
 
   return uses;
 };
@@ -173,6 +178,17 @@ const filesUnder = async (dir: string): Promise<string[]> => {
   return out;
 };
 
+/** The programs a module installs on a machine by themselves: the `main.ts` beside an `install.sh` in one of its folders. */
+const installedPrograms = async (dir: string): Promise<string[]> => {
+  const out: string[] = [];
+  for await (const { name, isDirectory } of Deno.readDir(dir)) {
+    if (!isDirectory) continue;
+    const program = join(dir, name, 'main.ts');
+    if (await exists(join(dir, name, 'install.sh')) && await exists(program)) out.push(program);
+  }
+  return out;
+};
+
 export type SourceGraph = {
   /** Every `.ts`/`.tsx` the suite checks, absolute. */
   sources: string[];
@@ -190,8 +206,9 @@ export type SourceGraph = {
  * Walk the import graph out from the entry points: `src/main.ts`, the shell's client and its
  * service worker, every
  * file in a module's `bin/`, `services/` and `etc/`, and in its `sidecar/` (the source of an image
- * that runs beside EiN), a manifest's `exports`, `ui.routes` and `ui.workers`, and the files
- * `deno.jsonc` tasks name.
+ * that runs beside EiN), the `main.ts` beside an `install.sh` in one of its folders (a program
+ * installed on a machine of its own), a manifest's `exports`, `ui.routes` and `ui.workers`, and the
+ * files `deno.jsonc` tasks name.
  */
 export const sourceGraph = async (): Promise<SourceGraph> => {
   const core = await readJsonc<{ imports: Record<string, string>; tasks: Record<string, string> }>(join(REPO_ROOT, 'deno.jsonc'));
@@ -214,6 +231,7 @@ export const sourceGraph = async (): Promise<SourceGraph> => {
     if (Object.hasOwn(lent, spec)) return lent[spec];
     const module = owner(from);
     if (module) {
+      if (spec.startsWith(OWN_LIB)) return join(module.dir, 'lib', spec.slice(OWN_LIB.length));
       const resolution = resolveModuleSpecifier(spec, module.manifest, lookup);
       if (resolution.kind === 'import') return isPackageTarget(resolution.target) ? undefined : resolve(module.dir, resolution.target);
       if (resolution.kind === 'export') return resolve(moduleSourceDir(resolution.module), resolution.target);
@@ -227,6 +245,7 @@ export const sourceGraph = async (): Promise<SourceGraph> => {
   entries.add(join(UI_SOURCE_DIR, 'src', 'client', 'sw', 'sw.ts'));
   for (const { manifest, dir } of manifests.values()) {
     for (const sub of ['bin', 'services', 'etc', 'sidecar']) for (const path of await filesUnder(join(dir, sub))) entries.add(path);
+    for (const path of await installedPrograms(dir)) entries.add(path);
     for (const target of [...Object.values(manifest.ui?.routes ?? {}), ...Object.values(manifest.ui?.workers ?? {})]) entries.add(resolve(dir, target));
   }
   for (const task of Object.values(core.tasks)) {

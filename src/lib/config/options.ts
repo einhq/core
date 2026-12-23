@@ -292,6 +292,17 @@ export const CORE_OPTIONS: ConfigOption[] = [
     group: 'Users and access',
     emptyMeans: 'the address EiN is opened at',
   },
+  {
+    key: 'CFG_PHONE_UPLOADS',
+    scope: 'system',
+    type: 'string',
+    default: '',
+    label: "Phones' upload folder",
+    description:
+      "The command that answers where the photos of a phone signing in with Nextcloud's app go, called with what the phone is called. Empty leaves them in a folder of the app's own in the account's home. Archive sets its staging categories here when it is installed.",
+    group: 'Users and access',
+    emptyMeans: "the app's own folder in the home",
+  },
 
   /* Search — which command does a job only one may do. A module names itself in its own
      `etc/config` (linked as /etc/config.d/<module>); a value set here wins over it. */
@@ -425,7 +436,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     default: '',
     label: 'Supervisor',
     description:
-      "The address of the supervisor beside EiN, which installs the services modules talk to — the media service, the language model, the devices sidecar — when the administrator asks, and updates them and EiN itself. setup.sh sets it in an installation from GitHub's einhq.",
+      "The address of the supervisor beside EiN, which installs the services modules talk to — the media service, the language model, the devices sidecar, the address lookup server — when the administrator asks, and updates them and EiN itself. setup.sh sets it in an installation from GitHub's einhq.",
     group: 'Modules',
     emptyMeans: 'none: the services are installed and updated on the machine, with setup.sh',
   },

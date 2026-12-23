@@ -13,6 +13,7 @@ import { shq } from '../../../lib/shquote.ts';
 import { execCommand } from '../../../signals/shell-client.ts';
 import { notify } from '../../../signals/notify.ts';
 import { AccountAvatar } from './AccountAvatar.tsx';
+import { AppPasswords } from './AppPasswords.tsx';
 import { Checklist, type ChecklistItem } from './Checklist.tsx';
 import { asSentence, DeleteConfirm, Done, Note, PanelHeader, PanelSection, useInlineConfirm } from './PanelParts.tsx';
 import { RenameSection } from './RenameSection.tsx';
@@ -47,7 +48,7 @@ const SessionDot = () => <Box component='span' w={6} h={6} bg='var(--mantine-col
 
 /**
  * One account, edited in place: its profile and username, its groups and primary group, its password and a
- * link to choose one with, where it is signed in now, and disabling or deleting it. The administrator is never disabled, renamed or
+ * link to choose one with, the phones and apps it let in, where it is signed in now, and disabling or deleting it. The administrator is never disabled, renamed or
  * deleted; the guest is shown only, since it has no password and its groups give it nothing.
  */
 export function UserPanel({ user, users, groups, sessions, run, passwordError, onDeleted, onRenamed, onOpenPermissions }: UserPanelProps) {
@@ -110,6 +111,12 @@ export function UserPanel({ user, users, groups, sessions, run, passwordError, o
       <Divider />
       <InviteSection user={user} />
       <Divider />
+      {user.role !== 'administrator' && (
+        <>
+          <AppPasswords key={user.username} username={user.username} />
+          <Divider />
+        </>
+      )}
       <SignInSection user={user} users={users} groups={groups} sessions={open} run={run} onDeleted={onDeleted} />
     </Stack>
   );

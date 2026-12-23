@@ -4,8 +4,9 @@
  */
 
 import { ulid } from '@std/ulid/ulid';
-import { type Access, ADMIN_GID, ADMIN_UID, verifyAccess } from '../../lib/access/mod.ts';
+import { type Access, type AccessLevel, ADMIN_GID, ADMIN_UID, verifyAccess } from '../../lib/access/mod.ts';
 import { GroupId, Ownership, UserId } from '../../lib/mode/mod.ts';
+import type { PositionRegistryIf } from '../../registries/position/types.ts';
 import {
   accessLogMatches,
   type AccessLogPurge,
@@ -44,6 +45,7 @@ import {
   pageChildEntries,
   type ParentLink,
   passesChanged,
+  type PositionCell,
   projectAttrText,
   ReachClasses,
   type ReachGraph,
@@ -51,10 +53,12 @@ import {
   refreshReach,
   type ReleasedOwner,
   runAggregate,
+  runPositionGrid,
   runQuery,
   type StoreAggregateQuery,
   type StoredPath,
   type StoreNodeQuery,
+  type StorePositionGridQuery,
   type StoreScope,
   type Transaction,
 } from '../../vfs/mod.ts';
@@ -606,11 +610,33 @@ export class InMemoryStore implements NodeStore {
     return runAggregate(this.readable(this.scoped({ withinId, notWithinIds }, notWithinBy), reader), rest);
   }
 
+  async gridPositions(query: StorePositionGridQuery, positions: PositionRegistryIf, _tx?: Transaction): Promise<PositionCell[]> {
+    const { bounds, filter, ownerIds, notWithinIds, reader, ...rest } = query;
+    const points = await positions.findWithin(bounds, Infinity, filter);
+    const links = await this.getParentLinksMany(points.map((point) => point.id));
+    const excluded = notWithinIds?.length ? this.membersOf(notWithinIds) : undefined;
+    const wanted = ownerIds && new Set(ownerIds);
+    const nodesOf = (ids: NodeId[]) => ids.flatMap((id) => this.nodes.get(id) ?? []);
+
+    return runPositionGrid(points, rest, (id) => {
+      const parents = [...new Set((links.get(id) ?? []).map((link) => link.parentId))];
+      if (wanted && !parents.some((parent) => wanted.has(parent))) return [];
+      if ([...this.granting(nodesOf([id]), reader, 'r')].length === 0) return [];
+      const open = this.granting(nodesOf(parents.filter((parent) => !excluded?.has(parent))), reader, 'x');
+      return [...(rest.where?.length ? this.granting(open, reader, 'r') : open)];
+    });
+  }
+
   /** Of `nodes`, those `reader` may read and reach; all of them without a reader. */
   private readable(nodes: Iterable<Node>, reader: Access | undefined): Iterable<Node> {
+    return this.granting(nodes, reader, 'r');
+  }
+
+  /** Of `nodes`, those `reader` may reach and that grant it `level`; all of them without a reader. */
+  private granting(nodes: Iterable<Node>, reader: Access | undefined, level: AccessLevel): Iterable<Node> {
     if (reader === undefined) return nodes;
     const admitted = this.classes.admitted(reader);
-    return [...nodes].filter((node) => admitted.has(this.reach.get(node.id)!) && verifyAccess(reader, node.props, 'r'));
+    return [...nodes].filter((node) => admitted.has(this.reach.get(node.id)!) && verifyAccess(reader, node.props, level));
   }
 
   async countWithin(rootId: NodeId, cap: number, _tx?: Transaction): Promise<number> {

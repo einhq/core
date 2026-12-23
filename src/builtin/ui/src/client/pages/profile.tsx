@@ -7,6 +7,7 @@ import { changePassword, currentUser, updateUser } from '@ein/ui/signals';
 import { type CSSProperties, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { groupName } from '../components/Layout/ShowAsDialog.tsx';
+import { AppPasswords } from '../components/Settings/Accounts/AppPasswords.tsx';
 
 const TABS = ['account', 'preferences', 'security'];
 
@@ -72,7 +73,12 @@ export default function ProfilePage() {
           </Tabs.Panel>
 
           <Tabs.Panel value='security'>
-            <PasswordForm />
+            <Stack gap='md'>
+              <PasswordForm />
+              <Card withBorder maw={560}>
+                <AppPasswords />
+              </Card>
+            </Stack>
           </Tabs.Panel>
         </fieldset>
       </Container>
