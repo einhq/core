@@ -333,6 +333,12 @@ export class SystemTestHarness {
         // the rendition table: what the module's commands read from /etc.
         await copyEtcFiles(vfs, name);
       }
+      // A module's `/etc/bashrc` has the servers' shells take their settings from the files, so
+      // the test's are written there, as 10_config.sh writes the container's.
+      if (modules.length > 0) {
+        const { code, stderr } = await shell.runAndCapture('config publish');
+        if (code !== 0) throw new Error(`config publish failed: ${stderr}`);
+      }
 
       await this.createUser(vfs, 'admin', ADMIN_PASSWORD, ADMIN_UID, ADMIN_GID);
     }

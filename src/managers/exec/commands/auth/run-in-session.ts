@@ -7,7 +7,8 @@ import type { Command } from '../../command.ts';
 
 /**
  * Run the command line `line` as `access`, in a shell of its own on a session made for it
- * (`/sessions/<name>-<uuid>`) and removed after, with `env` as its environment: what it prints is
+ * (`/sessions/<name>-<uuid>`) and removed after, with `env` as its environment, but for the
+ * settings, which come from the files: what it prints is
  * the caller's output, and interrupting the caller interrupts the line. Returns its exit code.
  */
 export const runInSession = async (cmd: Command, access: Access, line: string, opts: { name: string; env: Record<string, string> }): Promise<number> => {
@@ -29,6 +30,7 @@ export const runInSession = async (cmd: Command, access: Access, line: string, o
     sessionPath,
     origin: 'system',
     env: opts.env,
+    settingsFromFiles: true,
   });
   try {
     await shell.open();

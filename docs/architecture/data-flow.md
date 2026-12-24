@@ -299,6 +299,15 @@ the run at the new path (`removePriorInstance`). A trigger job already claimed w
 not changed by a re-add: the engine notes the announcement and enqueues it again once that job
 has ended (`enqueueAfterClaimed`), which on an engine with nothing queued is the usual case.
 
+**Work waiting in a renamed folder follows it.** Renaming or moving a folder is an event of the
+folder alone: nothing announces the files under it at their new paths, and their runs hold the old
+ones. A run records its node's id (`triggerNodeId`), so when the advance finds that the path no
+longer leads to that node, it looks the node up (`subjectPath`), announces it again where it is now
+(`announceAgain`) and cancels the run, which the new one replaces and starts over. Paths in the
+event's data that moved along are rewritten (`eventAt`). The node is not announced when it is
+deleted or in a trash, nor where the pipeline's triggers do not take it: `takesPlace` reads their
+`nodePath`, `unless` and `wants`. `pipeline rerun` and `pipeline heal` find a moved node the same way.
+
 `CFG_PIPELINE_ENTRY_ADMISSION_PERCENT` optionally reserves a percentage of these claims for
 definitions declaring `options.entryPoint`. It uses fractional credit rather than a burst, so
 60 produces three reserved probes in each five-claim window while entry work exists. A reserved
@@ -415,7 +424,10 @@ like work in flight and are not, and both once held a slot permanently:
   neither is orphaned. A `waiting` one has no owner yet and only needs its job
   re-added; a `running` one was claimed by a worker that has since died with its job,
   and the worker-side staleness check drops any job whose step is not `waiting`, so
-  that one goes back to `pending` and is pooled afresh. **A missing job is exactly the
+  that one goes back to `pending` and is pooled afresh. The write holds only while the step
+  is still `running` on the attempt the advance read: a worker writes the step's end and then
+  drops the job, so a run that ends during an advance also shows as `running` with no job,
+  and its result stands. **A missing job is exactly the
   case a lease cannot cover** — nothing holds a lease, so no sweep is ever coming.
 - An instance whose steps were never written (see the empty-steps guard below). Past a
   five-minute grace window that is a creation that died between the two writes, not one

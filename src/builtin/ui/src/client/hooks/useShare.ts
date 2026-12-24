@@ -22,8 +22,8 @@ type UseShareResult = {
   revision: number;
   loading: boolean;
   error: Error | null;
-  /** Send a draft; resolves with the counts so the caller can report them. */
-  save: (draft: ShareDraft, opts?: ShareSaveOptions) => Promise<AccessSetResult>;
+  /** Send a draft; resolves with the counts so the caller can report them. `at` is where the node is by now, when it was moved. */
+  save: (draft: ShareDraft, opts?: ShareSaveOptions, at?: string) => Promise<AccessSetResult>;
   /** Make a link; without an expiry it works for the server's default time. */
   /** `as`: the account a display link shows the node as (`share-link create --as`). */
   /** `opens`: the page the link opens and whether its sockets are joined (`--page`, `--sockets`). */
@@ -35,7 +35,7 @@ type UseShareResult = {
   /** Share every node below this one that has its own access as this one is, those not listed too. */
   shareAllLikeThis: () => Promise<AccessSetResult>;
   /** Share this node as `reference` is, and let changes from above reach it again. */
-  shareLike: (reference: string) => Promise<AccessSetResult>;
+  shareLike: (reference: string, at?: string) => Promise<AccessSetResult>;
 };
 
 /**
@@ -77,9 +77,9 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
     setInfo((current) => current && { ...current, links: fresh.links, exceptions: fresh.exceptions, exceptionCount: fresh.exceptionCount });
   }, [path]);
 
-  const save = useCallback(async (draft: ShareDraft, opts?: ShareSaveOptions) => {
-    if (!path) throw new Error('no node to share');
-    const result = await execCommand<AccessSetResult>(buildShareCommand(path, draft, opts));
+  const save = useCallback(async (draft: ShareDraft, opts?: ShareSaveOptions, at = path) => {
+    if (!at) throw new Error('no node to share');
+    const result = await execCommand<AccessSetResult>(buildShareCommand(at, draft, opts));
     await fetchInfo();
     return result;
   }, [path, fetchInfo]);
@@ -116,9 +116,9 @@ export function useShare(path: string | undefined, enabled = true): UseShareResu
     return result;
   }, [path, refreshParts]);
 
-  const shareLike = useCallback(async (reference: string) => {
-    if (!path) throw new Error('no node to share');
-    const result = await execCommand<AccessSetResult>(buildReferenceCommand([path], reference));
+  const shareLike = useCallback(async (reference: string, at = path) => {
+    if (!at) throw new Error('no node to share');
+    const result = await execCommand<AccessSetResult>(buildReferenceCommand([at], reference));
     await fetchInfo();
     return result;
   }, [path, fetchInfo]);

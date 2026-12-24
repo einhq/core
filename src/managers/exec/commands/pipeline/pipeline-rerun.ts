@@ -1,5 +1,5 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { createInstanceFromDef, instancesRoot, resolveInstance } from './lib.ts';
+import { createInstanceAgain, instancesRoot, resolveInstance } from './lib.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
@@ -22,8 +22,8 @@ export const pipelineRerun = async (cmd: Command): CmdReturn => {
       exitCode = 1;
       continue;
     }
-    // createInstanceFromDef removes any prior instance for this (pipeline,
-    // triggerPath) — including the one being rerun — and creates a fresh one
+    // createInstanceAgain removes any prior instance for this (pipeline,
+    // node) — including the one being rerun — and creates a fresh one
     // from the current definition. The engine advances it on the created event.
     // The run's variables come along, so rerunning a forced transcode stays
     // forced; if the definition has since dropped one, the rerun says so.
@@ -32,15 +32,7 @@ export const pipelineRerun = async (cmd: Command): CmdReturn => {
     // rerun cannot rebuild: a domain-triggered instance's steps read the fact's
     // fields as `$EVENT_*`, and the fact is long gone by the time anyone reruns.
     try {
-      const created = await createInstanceFromDef(
-        cmd,
-        found.name,
-        found.attrs.triggerPath,
-        found.attrs.vars,
-        found.attrs.triggerEvent,
-        found.attrs.priority,
-        { triggerWrite: found.attrs.triggerWrite },
-      );
+      const created = await createInstanceAgain(cmd, found.name, found.attrs);
       newIds.push(created.id);
       for (const eventVar of created.missingEventVars) missingEventVars.add(eventVar);
     } catch (error) {

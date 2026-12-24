@@ -108,6 +108,25 @@ Deno.test({
       assertEquals((await attrsOf(failed)).healAttempts, undefined);
     });
 
+    await t.step('a run whose folder was renamed since is run again where its node is now', async () => {
+      await client.exec('rm /tmp/heal-ok');
+      await client.exec('mkdir /work/box && mknode -t file --as "name=c.bin" /work/box/c.bin');
+      const { id } = await client.execJson<{ id: string }>('pipeline start healing /work/box/c.bin');
+      await waitFor(async () => (await attrsOf(id)).status === 'failed', 'the instance fails');
+      await client.exec('mv /work/box /work/crate && mkfile /tmp/heal-ok');
+
+      const report = await heal('--now --apply');
+      assertEquals(report.rerun, [`healing/${id}`]);
+      await waitFor(async () => (await attrsOf(id)).status === 'completed', 'the rerun completes');
+      assertEquals((await attrsOf(id)).triggerPath, '/work/crate/c.bin');
+
+      await client.exec('mv /work/crate /work/chest');
+      assertEquals((await client.exec(`pipeline rerun healing/${id}`)).success, true);
+      await waitFor(async () => (await attrsOf(id)).status === 'completed', 'the second rerun completes');
+      assertEquals((await attrsOf(id)).triggerPath, '/work/chest/c.bin');
+      assertEquals((await client.exec(`pipeline remove healing/${id}`)).success, true);
+    });
+
     await t.step('a failure on the input is not run again', async () => {
       await client.exec(
         `mknode -t directory --as 'pipelineName=healing' --as 'triggerPath=/work/b.bin' --as 'status=failed' --an 'startedAt=1' --an 'completedAt=1' ${dir}/undecodable`,

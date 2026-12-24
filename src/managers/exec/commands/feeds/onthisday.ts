@@ -4,6 +4,7 @@
  */
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { OnThisDayEntry } from '../../../../lib/api/feeds.ts';
+import { systemDay } from '../../../../lib/datetime/mod.ts';
 import { count, entryBase, gather, gatheredFailure } from '../../../../lib/feeds/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -16,7 +17,7 @@ const readOnThisDay = (raw: Record<string, unknown>, source: string): OnThisDayE
 export const onthisday = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { string: ['limit'] });
 
-  const monthDay = (flags._[0] as string | undefined) ?? new Date().toISOString().slice(5, 10);
+  const monthDay = (flags._[0] as string | undefined) ?? systemDay().slice(5);
   // 2000 was a leap year, so 02-29 is a day to ask about and 02-30 is not.
   if (!/^\d{2}-\d{2}$/.test(monthDay) || new Date(`2000-${monthDay}T00:00:00Z`).toISOString().slice(5, 10) !== monthDay) {
     await cmd.writeError(`onthisday: expected the day as MM-DD, got '${monthDay}'\n`);
@@ -50,7 +51,7 @@ onthisday.spec = {
   effect: 'read' as const,
   description: 'What the archive has from a calendar day (MM-DD, default today) in earlier years, from every onthisday-* command on PATH',
   args: [
-    { name: 'day', type: 'string' as const, description: 'day as MM-DD (default today, UTC)', optional: true },
+    { name: 'day', type: 'string' as const, description: "day as MM-DD (default today in EiN's time zone)", optional: true },
   ],
   flags: [
     { name: 'limit', type: 'string' as const, description: `entries returned across all providers, or all of them (default ${DEFAULT_LIMIT})` },

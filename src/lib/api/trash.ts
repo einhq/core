@@ -10,7 +10,7 @@ export type TrashEntry = {
   id: string;
   /** The trashed node's own name; a batch's label, or its id when it has none. */
   name: string;
-  /** Where it was when it was trashed, and where `trash restore` puts it back; empty for a batch. */
+  /** Where it was when it was trashed; `trash restore` puts it back there, or where its folder is now. Empty for a batch. */
   origPath: string;
   /** Where it is now, inside the trash; it opens there as before. A batch's is its directory. */
   path: string;

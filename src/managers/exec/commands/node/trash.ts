@@ -4,7 +4,7 @@
  *
  *   trash put [--batch [<id>]] [--label <text>] <path>...      move nodes into the trash
  *   trash list                                                what is in it, newest first
- *   trash restore <id | batch | batch/entry>... [--limit n]   put entries back where they were
+ *   trash restore <id | batch | batch/entry>... [--limit n]   put entries back in the folder they were in
  *   trash empty [<id>...] [--older-than <days>] [--all]
  *
  * `empty --all` (an administrator's) empties every user's trash, which is what the trash-purger
@@ -76,7 +76,17 @@ async function readTrash(cmd: Command, trashPath: string): Promise<TrashEntry[]>
 }
 
 /** One entry to restore: the id it is restored by, its directory, the node in it and where that came from. */
-type Restorable = { id: string; dir: string; name?: string; origPath: string };
+type Restorable = { id: string; dir: string; name?: string; origPath: string; origParentId?: string };
+
+/** `entries` with the path each goes back to: in the folder it came from, where that is now, else where it was. */
+async function returnPaths(cmd: Command, entries: Restorable[]): Promise<Restorable[]> {
+  const folders = [...new Set(entries.flatMap((entry) => entry.origParentId ?? []))];
+  const now = folders.length > 0 ? await cmd.sys.vfs.resolveIdPaths(cmd.access, folders) : new Map<string, string[]>();
+  return entries.map((entry) => {
+    const paths = now.get(entry.origParentId ?? '') ?? [];
+    return paths.length === 0 || paths.includes(dirname(entry.origPath)) ? entry : { ...entry, origPath: join(paths[0], basename(entry.origPath)) };
+  });
+}
 
 /**
  * The entry directory of each of `entries` as a VFS entry, by its directory's path: the
@@ -95,8 +105,8 @@ async function entryDirs(cmd: Command, entries: Restorable[]): Promise<Map<strin
 }
 
 /**
- * Move each of `entries` back to where it came from, under its old name or a numbered one beside
- * it, in one `renameMany`; a name taken while it moved is chosen again. The entry directories left
+ * Move each of `entries` back to where it came from (`returnPaths`), under its old name or a numbered
+ * one beside it, in one `renameMany`; a name taken while it moved is chosen again. The entry directories left
  * empty are removed in one `unlinkMany`.
  */
 async function restoreEntries(cmd: Command, entries: Restorable[]): Promise<{ restored: TrashRestoreResult['restored']; failed: string[] }> {
@@ -105,10 +115,13 @@ async function restoreEntries(cmd: Command, entries: Restorable[]): Promise<{ re
   const failed: string[] = [];
   const emptied: string[] = [];
 
-  let pending = entries.filter((entry) => {
-    if (entry.name === undefined) emptied.push(entry.dir);
-    return entry.name !== undefined;
-  });
+  let pending = await returnPaths(
+    cmd,
+    entries.filter((entry) => {
+      if (entry.name === undefined) emptied.push(entry.dir);
+      return entry.name !== undefined;
+    }),
+  );
   const dirs = await entryDirs(cmd, pending);
   const directory = directories(vfs, cmd.access);
   for (let round = 0; pending.length > 0; round++) {
@@ -219,7 +232,13 @@ export const trash = async (cmd: Command): CmdReturn => {
           const page = await vfs.children<EntryAttrs>(cmd.access, topPath, { childLinks: true, ...(limit !== undefined ? { page: { limit } } : {}) });
           for (const entry of page) {
             if (entry.node.type !== NODE_TYPE_DIRECTORY) continue;
-            entries.push({ id: `${top}/${entry.name}`, dir: join(topPath, entry.name), name: entry.children?.[0]?.name, origPath: entry.node.attrs.origPath ?? '' });
+            entries.push({
+              id: `${top}/${entry.name}`,
+              dir: join(topPath, entry.name),
+              name: entry.children?.[0]?.name,
+              origPath: entry.node.attrs.origPath ?? '',
+              origParentId: entry.node.attrs.origParentId,
+            });
           }
           batches.add(topPath);
           continue;
@@ -230,7 +249,7 @@ export const trash = async (cmd: Command): CmdReturn => {
         if (!entry?.attrs.origPath) return await fail(`${ref}: not in the trash`);
         const [inside] = await vfs.children(cmd.access, dir);
         if (!inside) return await fail(`${ref}: not in the trash`);
-        entries.push({ id: ref, dir, name: inside.name, origPath: entry.attrs.origPath });
+        entries.push({ id: ref, dir, name: inside.name, origPath: entry.attrs.origPath, origParentId: entry.attrs.origParentId });
         if (inner !== undefined) batches.add(topPath);
       }
 

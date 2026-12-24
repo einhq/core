@@ -5,7 +5,7 @@
  */
 
 import { join } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID } from '../access/constants.ts';
+import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID } from '../access/constants.ts';
 import type { Access } from '../access/types.ts';
 import { isVisitor } from '../access/verify-access.ts';
 import type { GroupId } from '../mode/types.ts';
@@ -24,7 +24,8 @@ export const showAsGroup = (access: Access, gid: GroupId): Access => {
 
 /**
  * `access` showing things as the group `groupname` sees them. The account must be signed in and in
- * the group, as of `access`. The administrators' group, which sees everything, is not shown as, and
+ * the group, as of `access`; the administrator's account, which reads what any group may, need not be.
+ * The administrators' group, which sees everything, is not shown as, and
  * nothing hidden is shown (`MODE_HIDDEN`). An access that already shows things as a group shows them as no other.
  */
 export const showAsGroupNamed = async (vfs: ModuleVFS, access: Access, groupname: string): Promise<Access> => {
@@ -37,6 +38,6 @@ export const showAsGroupNamed = async (vfs: ModuleVFS, access: Access, groupname
     throw new ShowAsError(`this already shows things as another group, so not as '${groupname}'`);
   }
   if (gid === ADMIN_GID) throw new ShowAsError(`'${groupname}' sees everything: show things as one of your other groups`);
-  if (!access.gids.includes(gid)) throw new ShowAsError(`you are not in the group '${groupname}'`);
+  if (access.uid !== ADMIN_UID && !access.gids.includes(gid)) throw new ShowAsError(`you are not in the group '${groupname}'`);
   return showAsGroup(access, gid);
 };

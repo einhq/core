@@ -435,6 +435,18 @@ group of its own, the group first. A module that keeps usernames, group names or
 exit code says whether it did, and what it writes on stderr is passed on to whoever renames, a line
 for each thing that is theirs to change by hand (`warnings` in the rename's answer); it finds nothing left to do when run again.
 
+Nor does what follows a moved node. A softlink is re-pointed with the move; a path in a file's text is
+not. The `path-follower` service hears of every node that is moved, whatever moved it, and through
+`path-moved` runs every `moved-*` command on `PATH` as the administrator, one after the other:
+`moved-<x> -`, with a line of JSON on stdin for each move in the order they were made,
+`{"from": "/archive/albums/Sommar_2020", "to": "/archive/albums/Sommaren_I_Exempelby"}`; or by hand
+`moved-<x> <from> <to>`. A module that keeps whole paths in its files writes the new ones there.
+`readPathMoves(cmd)` reads either form and `followMoves(vfs, paths, moves)` answers which of the paths
+it keeps have moved, and where to (`@ein/client`): one under a moved folder has, one that leads
+somewhere still has not. What a module could not or should not change it says on stderr, which goes to the
+service's log. One that fails is run again with the same moves, twice at most, so it finds nothing
+left to do where it was done. A node put in a trash or taken out of one is no move here, as for links.
+
 Nor do the home page's sections. `news`, `events` and `onthisday` each ask every command on `PATH`
 named after them with a dash, under `JSON_OUTPUT=1`: `news-<x> --limit <n>`,
 `events-<x> --today <YYYY-MM-DD> --days-ahead <a> --days-past <p> --limit <n>` and

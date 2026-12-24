@@ -218,7 +218,7 @@ export {
   wallClockOf,
   withOffset,
 } from '../lib/capture-time/mod.ts';
-export { SYSTEM_TIME_ZONE } from '../lib/datetime/mod.ts';
+export { SYSTEM_TIME_ZONE, systemDay } from '../lib/datetime/mod.ts';
 
 /* Media predicates that are core's to define (mimetype tables live in src/lib/media) */
 export { isRawExtension, isRawMimetype, RAW_IMAGE_MIMETYPES, refineMimeByName } from '../lib/media/raw.ts';
@@ -236,6 +236,9 @@ export { haversineMeters } from '../lib/geo/distance.ts';
 
 /* Node comments, read by aggregate commands like media-details */
 export { type CommentEntry, readComments } from '../lib/comments/mod.ts';
+
+/* What a `moved-<x>` command does: read the moves it is run with, and find the paths they took along */
+export { followMoves, type PathMove, readPathMoves } from '../lib/path-moves/mod.ts';
 
 /* What a `members-<type>` command answers `members` and `search --under` with */
 export type { ContainerListing, ContainerMember } from '../lib/containers/types.ts';

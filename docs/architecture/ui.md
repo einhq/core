@@ -328,7 +328,18 @@ closes it, so the page never changes out of sight beneath it; a replace that kee
 leaves it be. Beside the page it is no part of history. The kit's
 `CommandForm` is what the `new` routes are built with: fields (`FormFields`: text, textarea, number,
 select, timezone, checkbox, coordinates with a map), a command made from them, and a page to open
-when it has run; as a page it heads itself with the handle's title.
+when it has run; as a page it heads itself with the handle's title. A form with more to it than a
+command draws its own fields in `RouteForm`, which `CommandForm` is made of.
+
+**What makes something and what edits it are the same dialog**: `DetailsAndAccess` has the kind's own
+fields under a Details tab and who has access to it under an Access tab, in the dialog's header
+(`DialogTabs`, the header's tab row, which the content fills). The kind's fields are one component for
+both (`AlbumFields`, `PersonFields`, `CameraFields`, `LocationFields`). Under Access an edit dialog has
+`NodeAccessFields` over `useNodeAccess`, saved last with `saveAndClose` since the node may get another
+owner by it, and a form that makes something has `NewAccessFields` over `useNewAccess`, which reads what
+it gets by itself (`access-info <folder> --new <type>`, with `--inherit` for what takes its folder's
+group and access list) and gives it another only when one was chosen. `CommandForm` takes `access` and
+does both.
 
 **Every dialog is a `Dialog`** ([components/Surface/Dialog.tsx](../../src/builtin/ui/src/client/components/Surface/Dialog.tsx)),
 the route dialog's frame as much as a page's own: a header band over the einstein-hat field (`HatField`)
@@ -677,11 +688,11 @@ cover the avatar stands in (the page's fallback, or a location's map).
 The title, metadata, page actions and any page-level controls sit in that band. The controls
 row under the title is for what the page shows — an album's match badge, sort and media-kind
 filter, which on a page with tabs stand at the right end of the tabs' row instead — and the actions are the header's corner, given as `PageActions` and laid out the same on
-every page (`EntityDetail/HeaderActions.tsx`): Upload, Access and Edit as buttons, in that order,
+every page (`EntityDetail/HeaderActions.tsx`): Upload and Edit as buttons, in that order,
 then ⋮ with the page's own items and Move to trash last. Where the header is 520 px or narrower
 the buttons fold into ⋮ as its first group, so the corner is ⋮ alone. Edit is a dialog on every page (`AlbumEditModal`, `PersonEditModal`,
-`LocationEditModal`, `DeviceEditModal`), and an album, person, location and device each offer
-Access, Edit, Add event (`EventModal`, `person-add-event` on the node) and Move to trash. An
+`LocationEditModal`, `DeviceEditModal`), who has access to it on a tab of it; a page without one, as a device's is for someone who may not edit it, has an Access button instead (`PageActions.access`). An album, person and location each offer
+Edit, Add event (`EventModal`, `person-add-event` on the node) and Move to trash. An
 album in a series shows the albums before and after it above its dates and title, each with its cover and
 name (`AlbumSeriesLinks`, read by `useAlbumSeries` from `album info`), and its Edit dialog picks
 them.

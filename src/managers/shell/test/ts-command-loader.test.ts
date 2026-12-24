@@ -6,7 +6,7 @@
  */
 
 import { MOD_PATH } from '../../../lib/paths.ts';
-import { assertEquals, assertNotEquals, assertRejects, assertStrictEquals, assertStringIncludes } from '@std/assert';
+import { assertEquals, assertNotEquals, assertRejects, assertStrictEquals, assertStringIncludes, assertThrows } from '@std/assert';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { createTestVfs } from '../../../testing/mod.ts';
 import type { FileAttrs } from '../../../vfs/types/file.ts';
@@ -101,8 +101,8 @@ Deno.test('#!ts specifier rewriting', async (t) => {
       `import { shared } from '@other/shared';`,
       `import { local } from '../lib/local.ts';`,
       `import type { Local } from '../types/local.ts';`,
-      `import type { Command } from '@ein/client';`,
-      `export default Object.assign(() => 0, { spec: { name: 'demo-cmd' } });`,
+      `import { parseArgs } from '@ein/client';`,
+      `export default Object.assign(() => [join, thing, shared, local, parseArgs], { spec: { name: 'demo-cmd' } });`,
     ].join('\n') + '\n',
   );
 
@@ -168,9 +168,57 @@ Deno.test('#!ts specifier rewriting', async (t) => {
     assertStringIncludes(await read(match![1]), 'export const local = 1');
   });
 
-  await t.step('a type-only import is left as written', () => {
-    // It is erased before the module runs, so nothing resolves it.
-    assertStringIncludes(staged, `import type { Local } from '../types/local.ts'`);
+  await t.step('a type-only import is erased', () => {
+    assertEquals(staged.includes('types/local.ts'), false, staged);
+  });
+
+  await t.step('a copy is JavaScript', async () => {
+    // Deno keeps a file in its cache folder for every TypeScript URL it imports, for good.
+    const { url } = await stageUrl(`${MOD_PATH}/demo/bin/demo-cmd`);
+    assertEquals((await fetch(url)).headers.get('content-type'), 'application/javascript');
+  });
+
+  await t.step('a type imported without saying so is not asked of the module that has it', async () => {
+    await write(vfs, `${MOD_PATH}/demo/lib/unmarked.ts`, `export type Unmarked = number;\nexport const value = 1;\n`);
+    await write(
+      vfs,
+      `${MOD_PATH}/demo/bin/unmarked-cmd`,
+      `#!ts\nimport { Unmarked, value } from '../lib/unmarked.ts';\nconst it: Unmarked = value;\nexport default it;\n`,
+    );
+    assertEquals((await import((await stageUrl(`${MOD_PATH}/demo/bin/unmarked-cmd`)).url)).default, 1);
+  });
+
+  await t.step('a stack trace has the lines and columns of the source', async () => {
+    // The shebang's line is not part of the copy.
+    await write(
+      vfs,
+      `${MOD_PATH}/demo/bin/throw-cmd`,
+      `#!ts\nenum Reason { None, Some }\ninterface Gone {\n  a: string;\n}\n\nexport default (): Gone => {\n  throw new Error(String(Reason.Some));\n};\n`,
+    );
+    const { default: run } = await import((await stageUrl(`${MOD_PATH}/demo/bin/throw-cmd`)).url);
+    const error = assertThrows(run, Error, '1');
+    assertStringIncludes(error.stack!, ':7:9)');
+  });
+
+  await t.step('a command with decorators runs, wherever they are', async () => {
+    await write(
+      vfs,
+      `${MOD_PATH}/demo/bin/decorated-cmd`,
+      `#!ts\nconst twice = (fn: () => number, _: unknown) => () => fn() * 2;\nclass Two { @twice get(): number { return 1; } }\nexport default new Two().get();\n`,
+    );
+    await write(
+      vfs,
+      `${MOD_PATH}/demo/bin/decorated-expression-cmd`,
+      `#!ts\nconst mark = (it: unknown, _: unknown) => it;\nconst make = () => @mark class { n: number = 3; };\nexport default new (make())().n;\n`,
+    );
+    assertEquals((await import((await stageUrl(`${MOD_PATH}/demo/bin/decorated-expression-cmd`)).url)).default, 3);
+    assertEquals((await import((await stageUrl(`${MOD_PATH}/demo/bin/decorated-cmd`)).url)).default, 2);
+  });
+
+  await t.step('a syntax error is reported with its place in the copy', async () => {
+    await write(vfs, `${MOD_PATH}/demo/bin/broken-cmd`, `#!ts\nconst fine: number = 1;\nexport default (;\n`);
+    const { url } = await stageUrl(`${MOD_PATH}/demo/bin/broken-cmd`);
+    await assertRejects(() => import(url), Error, `${url}:2:`);
   });
 
   await t.step('a value import after a type alias without a semicolon is still staged', async () => {
@@ -234,7 +282,7 @@ Deno.test('#!ts specifier rewriting', async (t) => {
   });
 
   await t.step('a command outside the modules path stages with no import map', async () => {
-    await write(vfs, '/bin-local/loose', `#!ts\nimport { x } from './x.ts';\nexport default 0;\n`);
+    await write(vfs, '/bin-local/loose', `#!ts\nimport { x } from './x.ts';\nexport default x;\n`);
     await write(vfs, '/bin-local/x.ts', `export const x = 1;\n`);
 
     const body = await stage('/bin-local/loose');

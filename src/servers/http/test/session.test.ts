@@ -14,7 +14,8 @@ import { SESSION_ACTIVITY_FLOOR_MS } from '../session.ts';
 import { VISITOR_SOCKETS_PER_ADDRESS } from '../ws/open-sockets.ts';
 import { PATIENCE_MS } from '../../../testing/patience.ts';
 
-const harness = new SystemTestHarness({ ssh: false });
+// The server starts with a lifetime no settings file holds, as after `config unset`: it goes by the files.
+const harness = new SystemTestHarness({ ssh: false, env: { CFG_SESSION_MAX_AGE_SEC: '4321' } });
 
 /**
  * What a browser sends when it navigates. `Sec-Fetch-*` is deliberately absent:

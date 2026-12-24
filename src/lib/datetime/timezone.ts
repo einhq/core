@@ -16,3 +16,6 @@
  * `birthtimeBucket` against `stores/pg/query.ts`'s `to_char`).
  */
 export const SYSTEM_TIME_ZONE: string = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+/** The calendar day, `YYYY-MM-DD`, it is in `SYSTEM_TIME_ZONE` at `at` (epoch milliseconds): today unless given. */
+export const systemDay = (at: number = Date.now()): string => Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(SYSTEM_TIME_ZONE).toPlainDate().toString();

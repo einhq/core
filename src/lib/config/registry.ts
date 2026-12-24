@@ -139,5 +139,16 @@ export const unregisterConfigOptions = (owner: string): string[] => {
 
 export const getConfigOption = (key: string): ConfigOption | undefined => options.get(key);
 
+/**
+ * `env` without its settings: every `CFG_*`, declared or not, and what else the table names.
+ *
+ * For a shell opened from another's environment, a server's or a caller's. `/etc/bashrc` exports
+ * every setting from the files that hold it now, for the account the shell is. The copies in `env`
+ * are what those files held when the other shell read them, for the account that one is: a setting
+ * cleared since is in none of the files, so a copy passed on would outlive the clearing.
+ */
+export const withoutSettings = (env: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith('CFG_') && !getConfigOption(key)));
+
 /** Every known option, ordered by group then label, which is also the UI's order. */
 export const listConfigOptions = (): ConfigOption[] => [...options.values()].sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label));

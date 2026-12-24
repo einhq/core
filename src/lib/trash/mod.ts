@@ -23,7 +23,8 @@ import { NODE_TYPE_DIRECTORY } from '../../vfs/types/directory.ts';
  */
 export const ENTRY_LIMIT = 2_000;
 
-export type EntryAttrs = { origPath?: string; trashedAt?: string };
+/** What an entry says of its node: the path it had, the id of the folder it was in, which a move of the folder keeps, and when it left. */
+export type EntryAttrs = { origPath?: string; origParentId?: string; trashedAt?: string };
 export type BatchAttrs = { batch?: boolean; label?: string; trashedAt?: string };
 
 /**
@@ -159,7 +160,7 @@ export async function trashPut(vfs: NodeVFS, access: Access, home: string, targe
     type: NODE_TYPE_DIRECTORY,
     name: id,
     props: owner,
-    attrs: { origPath: target, trashedAt } satisfies EntryAttrs,
+    attrs: { origPath: target, origParentId: sources.get(target)!.id, trashedAt } satisfies EntryAttrs,
   }));
   if (batchIsNew) {
     const attrs: BatchAttrs = { batch: true, trashedAt, ...(label !== undefined ? { label } : {}) };

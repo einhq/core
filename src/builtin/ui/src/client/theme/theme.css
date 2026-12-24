@@ -960,6 +960,29 @@ html.mrx-page-covered {
   background: rgba(255, 255, 255, .1);
 }
 
+/* Tabs on the header's bottom edge, a line of their own under the title (`DialogTabs`), the selected
+ * one opening into the body. Without any the header is its one line. */
+.mrx-dialog-header .mrx-dialog-tabs:empty {
+  display: none;
+}
+
+.mrx-dialog-header:has(> .mrx-dialog-tabs:not(:empty)) {
+  flex-wrap: wrap;
+  align-content: space-between;
+  row-gap: var(--mantine-spacing-md);
+  padding-bottom: 0;
+}
+
+.mrx-dialog-header .mrx-dialog-tabs {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding-inline: 0;
+}
+
+.mrx-dialog-header .mrx-dialog-tabs .mantine-Tabs-list .mantine-Tabs-tab[data-active] {
+  background: var(--mrx-dialog-ground);
+}
+
 /* A hero band (About's): taller, what it holds standing at its foot. */
 .mrx-dialog-header[data-hero] {
   min-height: 168px;

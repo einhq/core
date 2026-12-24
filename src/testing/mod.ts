@@ -28,6 +28,7 @@ export { createTestContext, type TestContext } from './test-context.ts';
 export { createTestVfs, type TestVfs, type TestVfsOptions } from './test-vfs.ts';
 export { expandModuleDeps } from './module-deps.ts';
 export { createSystemTestContext, type InstanceContext, SystemTestHarness, type SystemTestOptions } from './system-test-harness.ts';
+export { atClock, testInZone } from './clock.ts';
 export { PATIENCE_MS, threadCpuMs } from './patience.ts';
 export { type CommandResult, type ExecOptions, ShellClient } from './shell-client.ts';
 export {

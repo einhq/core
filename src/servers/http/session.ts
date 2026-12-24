@@ -2,7 +2,7 @@ import { basename, dirname, join } from '@std/path';
 import { ulid } from '@std/ulid';
 import { Access, ADMIN_ACCESS, GUEST_ACCESS, GUEST_GID, GUEST_UID, isGuest, storedAccess } from '../../lib/access/mod.ts';
 import { BOOT_ID } from '../../lib/boot-id/mod.ts';
-import { guestMayBrowse, readSettings, secondsSetting } from '../../lib/config/mod.ts';
+import { guestMayBrowse, readSystemSettings, secondsSetting } from '../../lib/config/mod.ts';
 import { sameToken } from '../../lib/token/mod.ts';
 import { type AppSession, appSessionHolds, touchAppToken } from '../../managers/devices/app-tokens.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
@@ -73,7 +73,7 @@ type SessionLifetimes = {
  * or a session created, never on an asset fetch.
  */
 async function sessionLifetimes(config: SessionConfig): Promise<SessionLifetimes> {
-  const settings = await readSettings({ sys: { vfs: config.vfs }, env: config.env }, ADMIN_ACCESS, { user: false });
+  const settings = await readSystemSettings(config.vfs);
   return {
     cookieMaxAgeSec: secondsSetting(settings, 'CFG_SESSION_MAX_AGE_SEC'),
     expiresSec: secondsSetting(settings, 'CFG_SESSION_EXPIRES_SEC'),

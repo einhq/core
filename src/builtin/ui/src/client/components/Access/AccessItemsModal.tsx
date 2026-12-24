@@ -18,7 +18,7 @@ import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
 import { SelectionActionButton } from '../MediaGrid/SelectionActionButton.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
-import { AccessSection } from './AccessModal.tsx';
+import { AccessSection } from './AccessWho.tsx';
 
 /** What the selection is called: photos, videos, or items when it mixes kinds. */
 const nounFor = (items: MediaItem[], count: number): string => {

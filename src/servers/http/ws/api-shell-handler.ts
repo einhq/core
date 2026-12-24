@@ -90,6 +90,7 @@ class ApiShellWebSocketHandler extends BaseWebSocketHandler {
         ...this.config.env,
         JSON_OUTPUT: '1',
       },
+      settingsFromFiles: true,
     });
 
     await this.shell.open();

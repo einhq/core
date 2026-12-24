@@ -16,6 +16,9 @@ export type MvAnswer = {
   failed: { path: string; error: string }[];
 };
 
+/** What `path-moved` answers: the modules whose `moved-*` command ran, by its name after the dash, and what they said, a failure too. */
+export type PathMovedAnswer = { ok: boolean; followed: string[]; warnings: string[] };
+
 /** What `unzip` answers in JSON: what it wrote where, the files it left as they were, and each entry it did not expand. */
 export type UnzipAnswer = {
   ok: boolean;

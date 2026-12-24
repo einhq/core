@@ -10,6 +10,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { createTestContext } from '../../../../testing/mod.ts';
+import type { AccessInfo } from '../../../../lib/api/access.ts';
 import type { ConfigEntry } from '../../../../lib/config/mod.ts';
 import type { UserCreated } from '../../../../lib/api/users.ts';
 import type { ConfigWriteAnswer } from '../../../../lib/api/config.ts';
@@ -300,6 +301,22 @@ Deno.test({
 
         assertEquals((await alice.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_ACCESS')).value, 'private');
         assertEquals((await bob.execJson<ConfigEntry>('config get CFG_USER_DEFAULT_ACCESS')).value, 'default');
+
+        // What something new would get follows it, before it is there.
+        await admin.exec('mkdir -p /share && chmod 777 /share');
+        const alices = await alice.execJson<AccessInfo>('access-info /share --new album');
+        assertEquals([alices.type, alices.default.mode & 0o077, alices.default.uid], ['album', 0, alices.owner.uid]);
+        assertEquals((await bob.exec('config set CFG_USER_DEFAULT_ACCESS everyone')).success, true);
+        const bobs = await bob.execJson<AccessInfo>('access-info /share --new album');
+        assertEquals([bobs.owner.username, bobs.mode & 0o777, bobs.default.mode & 0o007, bobs.canEdit], ['bob', 0o700, 0o005, true]);
+        assertEquals((await bob.exec('config unset CFG_USER_DEFAULT_ACCESS')).success, true);
+
+        // With --inherit it starts as something made there does, whoever that shares it with.
+        const started = await bob.execJson<AccessInfo>('access-info /share --new person --inherit');
+        assertEquals((await bob.exec('mkdir /share/bo')).success, true);
+        const made = await bob.execJson<AccessInfo>('access-info /share/bo');
+        assertEquals([started.owner.uid, started.group.gid, started.mode, started.grants], [made.owner.uid, made.group.gid, made.mode, made.grants]);
+        assertEquals((await bob.exec('access-info /share --inherit')).success, false);
 
         // And it is in alice's environment, not bob's — the login re-source is
         // what puts it there, since both shells opened as guest.

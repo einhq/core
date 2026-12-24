@@ -4,7 +4,7 @@ import type { FormField, FormValues } from '../components/Form/FormFields.tsx';
 import { shq } from '../lib/shquote.ts';
 
 /** The shell's dialog takes its frame from here; as a page, this is its heading. */
-export const handle = { title: 'New Device', icon: 'plug', pattern: 'device', signedIn: true };
+export const handle = { title: 'New Device', icon: 'plug', pattern: 'device', dialogSize: 'lg', signedIn: true };
 
 const FIELDS: FormField[] = [
   { key: 'name', label: 'Name', type: 'text', required: true, placeholder: 'Ruby phone', description: 'What it is called; its address is made from it.' },
@@ -33,7 +33,7 @@ const build = (v: FormValues) => {
   let command = `device-create ${shq(v.name.trim())}`;
   if (v.driver && v.driver !== 'none') command += ` --driver ${shq(v.driver)}`;
   if (v.class) command += ` --class ${shq(v.class)}`;
-  return { command, navigateTo: (answer: unknown) => `/devices/${(answer as DeviceCreated).device}` };
+  return { command, path: (answer: unknown) => (answer as DeviceCreated).path, navigateTo: (answer: unknown) => `/devices/${(answer as DeviceCreated).device}` };
 };
 
 /**
@@ -42,5 +42,5 @@ const build = (v: FormValues) => {
  * where a tracker's key is made.
  */
 export default function NewDevicePage() {
-  return <CommandForm fields={FIELDS} initial={{ driver: 'tracker' }} build={build} submitLabel='Create' />;
+  return <CommandForm fields={FIELDS} initial={{ driver: 'tracker' }} build={build} access={{ type: 'device', folder: '/dev', inherits: true }} />;
 }

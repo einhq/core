@@ -9,6 +9,7 @@ import type { TtyIf } from '../exec/types.ts';
 import { STEP_EXIT_INPUT, STEP_EXIT_TEMPORARY } from '../../lib/step-exit.ts';
 import { refusalReason, stepErrorDetail, stepErrorLogDetail, stepOutputTail } from './step-error.ts';
 import { markOutput, runStep } from './step-run.ts';
+import { subjectIsIntact } from './subject.ts';
 import { isLiveInstance, type PipelineInstanceAttrs, type PipelineStepAttrs, type PoolJobParams, TARGET_MISSING } from './types.ts';
 
 const logger = createLogger('pool-worker');
@@ -1046,15 +1047,6 @@ export class PoolWorker {
     }
   }
 
-  /** Id of the node at `path`, or undefined if nothing is there. */
-  private async subjectNodeId(path: string): Promise<string | undefined> {
-    try {
-      return (await this.vfs.get(ADMIN_ACCESS, path)).id;
-    } catch {
-      return undefined;
-    }
-  }
-
   /** Why this job should be dropped, or undefined if it is still wanted. */
   private async staleReason(stepPath: string, instancePath: string): Promise<string | undefined> {
     let stepAttrs: PipelineStepAttrs;
@@ -1081,7 +1073,7 @@ export class PoolWorker {
       return `instance is ${instanceAttrs.status}`;
     }
 
-    if (!await this.subjectIntact(instanceAttrs)) {
+    if (!await subjectIsIntact(this.vfs, instanceAttrs)) {
       await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, stepPath, {
         attrs: { status: 'skipped', completedAt: Date.now(), error: TARGET_MISSING },
       });
@@ -1089,16 +1081,6 @@ export class PoolWorker {
     }
 
     return undefined;
-  }
-
-  /**
-   * True if the instance's subject node is there and is still the same node. Identity where the
-   * instance recorded it, not just existence: a path can come back as a *different* node — see
-   * `PipelineInstanceAttrs.triggerNodeId`.
-   */
-  private async subjectIntact(instance: PipelineInstanceAttrs): Promise<boolean> {
-    const subjectId = await this.subjectNodeId(instance.triggerPath);
-    return subjectId !== undefined && (instance.triggerNodeId === undefined || subjectId === instance.triggerNodeId);
   }
 
   /** True if the instance at `instancePath` is there and its subject node is not. */
@@ -1110,7 +1092,7 @@ export class PoolWorker {
       return false;
     }
 
-    return !await this.subjectIntact(instance);
+    return !await subjectIsIntact(this.vfs, instance);
   }
 
   /**

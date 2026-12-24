@@ -8,6 +8,7 @@
 
 import { ulid } from '@std/ulid';
 import type { ModuleInstallJob, ModuleInstallResult } from '../lib/api/mod.ts';
+import { withoutSettings } from '../lib/config/mod.ts';
 import { shq } from '../lib/shell-quote/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
 import type { Shell } from '../managers/shell/mod.ts';
@@ -133,7 +134,7 @@ export class InstallJob {
 
 /**
  * Starts installs, one at a time, and keeps the running one or else the last. Its shell is made at
- * the first install, with that caller's environment, and serves every install after it: its
+ * the first install, with that caller's environment, and serves every install after it, each with its own caller's settings: its
  * session is a node of the process's own root, which can be made once.
  */
 class ModuleInstaller {
@@ -149,7 +150,8 @@ class ModuleInstaller {
   }
 
   /**
-   * Start `mod install <args>` for `by`, with the caller's `env` when it is the first. Throws while
+   * Start `mod install <args>` for `by`, with the settings of the caller's `env`, and the rest of it
+   * when it is the first. At boot no file holds the deployment's settings yet: the caller does. Throws while
    * another install runs: the caller follows that one or says so.
    */
   start(args: string[], by: string, env: Record<string, string>): InstallJob {
@@ -169,12 +171,14 @@ class ModuleInstaller {
 
   private async run(job: InstallJob, env: Record<string, string>): Promise<void> {
     this.shell ??= this.sys.shellManager!.createSystemShell(
-      { sessionPath: SESSION_PATH, env },
+      { sessionPath: SESSION_PATH, env, settingsFromFiles: true },
       (text, error) => this.job?.output(text, error),
     );
+    const rest = withoutSettings(env);
+    const settings = Object.entries(env).filter(([key]) => !(key in rest)).map(([key, value]) => `${key}=${shq(value)}`);
     let code = 1;
     try {
-      code = await (await this.shell).run(`${INSTALL_JOB_VAR}=${job.id} JSON_OUTPUT=0 mod install ${job.args.map(shq).join(' ')}`);
+      code = await (await this.shell).run([...settings, `${INSTALL_JOB_VAR}=${job.id}`, 'JSON_OUTPUT=0', 'mod install', ...job.args.map(shq)].join(' '));
     } finally {
       if (job.state === 'running') job.finish(code, job.result);
       logger.info(`mod install ${job.args.join(' ')}: ${job.state}`);

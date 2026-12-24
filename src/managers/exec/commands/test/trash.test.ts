@@ -47,6 +47,21 @@ Deno.test({ name: 'trash', sanitizeResources: false, sanitizeOps: false }, async
       assertEquals(await client.execJson<TrashEntry[]>('trash list'), []);
     });
 
+    await t.step('restore follows the folder an entry was in to where it is now', async () => {
+      await cmd.shouldSucceed('mkdir -p /scratch/lake/files && echo pier > /scratch/lake/files/pier.txt && echo boat > /scratch/lake/files/boat.txt');
+      const put = await client.execJson<TrashPutResult>('trash put --batch /scratch/lake/files/pier.txt');
+      const alone = await client.execJson<TrashPutResult>('trash put /scratch/lake/files/boat.txt');
+      // Another folder is where the first one was.
+      await cmd.shouldSucceed('mv /scratch/lake /scratch/shore && mkdir -p /scratch/lake/files');
+      const back = await client.execJson<TrashRestoreResult>(`trash restore ${put.batch}`);
+      assertEquals(back.restored.map((entry) => entry.path), ['/scratch/shore/files/pier.txt']);
+      // One whose folder is gone goes back to its old path.
+      await cmd.shouldSucceed('rm -r /scratch/shore');
+      const old = await client.execJson<TrashRestoreResult>(`trash restore ${alone.entries[0].id}`);
+      assertEquals(old.restored.map((entry) => entry.path), ['/scratch/lake/files/boat.txt']);
+      await cmd.shouldSucceed('rm -r /scratch/lake');
+    });
+
     await t.step('restore, put and empty refuse what they cannot do, changing nothing', async () => {
       await cmd.shouldFail('trash restore no-such-entry');
       await cmd.shouldFail('trash put /scratch/missing.txt');

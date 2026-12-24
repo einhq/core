@@ -1,6 +1,7 @@
 import { Box, Modal, type ModalProps, useMantineTheme } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type CSSProperties, type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePhone } from '../../hooks/usePhone.ts';
 import { SurfaceContext } from '../../hooks/useSurface.ts';
 import { navigatePage, onPageChange, pageLocation, pageNavigating } from '../../signals/module-ui.ts';
@@ -8,6 +9,7 @@ import { fullscreenPath } from '../../signals/surface.ts';
 import { HatField, type HatPattern, PATTERN_CONTROLS, patternAccent } from '../EntityDetail/HatField.tsx';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
 import { bindScrollbar } from '../Layout/scrollbar.ts';
+import { DIALOGS_KEY, dialogsOf } from './dialog-entry.ts';
 
 /**
  * A dialog's widths, each for a kind of content, so the box is wider than it is tall: `sm` a
@@ -143,13 +145,19 @@ function DialogScrollbar({ body }: { body: HTMLElement | null }) {
   );
 }
 
-/** How many dialogs a history entry holds open, in its state: none for an entry without one. */
-const DIALOGS_KEY = 'dialogs';
+/** Where the dialog's header holds tabs: null until the header is drawn, undefined outside a dialog. */
+const DialogTabsSlot = createContext<HTMLElement | null | undefined>(undefined);
 
-const dialogsOf = (state: unknown): number => {
-  const count = state && typeof state === 'object' ? (state as Record<string, unknown>)[DIALOGS_KEY] : undefined;
-  return typeof count === 'number' ? count : 0;
-};
+/**
+ * A dialog's `Tabs.List`, standing on its header's bottom edge as a page's stands on its header's.
+ * It is drawn by the dialog's content, around which `Tabs` is, so a route shown in the shell's
+ * dialog has it too. Outside a dialog (the same route as a page) the list is where it is written.
+ */
+export function DialogTabs({ children }: { children: ReactNode }) {
+  const slot = useContext(DialogTabsSlot);
+  if (slot === undefined) return <Box mb='md'>{children}</Box>;
+  return slot && createPortal(children, slot);
+}
 
 /**
  * On a phone an open dialog is a history entry, as the drawer is there (`openDrawer`): opening it
@@ -186,7 +194,8 @@ export function useBackCloses(active: boolean, onClose: () => void) {
  * body scrolls, between the two, with the page's kind of scrollbar; a floating dialog has a hairline
  * edge against the dimmed page.
  *
- * With `onSubmit` the body is a form whose actions are still the bar.
+ * With `onSubmit` the body is a form whose actions are still the bar. `DialogTabs` in the body puts
+ * tabs on the header's bottom edge.
  *
  * On a phone it fills the screen, unless `floating`, and its buttons and fields are larger to
  * touch, with 16 px text in a field, which a phone's browser otherwise zooms in on, and Back
@@ -223,6 +232,7 @@ export function Dialog(
   const phone = usePhone();
   const { primaryColor } = useMantineTheme();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null);
   useBackCloses(backCloses && phone && props.opened, props.onClose);
   // A route opened full screen while this dialog is open (the lightbox opened from a grid in it)
   // goes over it: the full-screen frame stands under dialogs (`FullscreenFrame`), so this one steps
@@ -305,22 +315,25 @@ export function Dialog(
             </>
           )}
         <Modal.CloseButton className='mrx-dialog-close' size='lg' />
+        <Box ref={setTabsSlot} className='mrx-header-tabs mrx-dialog-tabs' />
       </Box>
       <Box className='mrx-dialog-frame'>
         <Box ref={setBody} className='mrx-dialog-body' data-bleed={bleed || undefined}>
-          {onSubmit
-            ? (
-              <form
-                className='mrx-dialog-form'
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  onSubmit();
-                }}
-              >
-                {children}
-              </form>
-            )
-            : children}
+          <DialogTabsSlot.Provider value={tabsSlot}>
+            {onSubmit
+              ? (
+                <form
+                  className='mrx-dialog-form'
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onSubmit();
+                  }}
+                >
+                  {children}
+                </form>
+              )
+              : children}
+          </DialogTabsSlot.Provider>
         </Box>
         <DialogScrollbar body={body} />
       </Box>

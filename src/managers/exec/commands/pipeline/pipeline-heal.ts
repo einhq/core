@@ -25,7 +25,7 @@ import type { HealReport } from '../../../../lib/api/pipeline.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../../../pipeline/types.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { createInstanceFromDef, definitionsRoot, instancesRoot } from './lib.ts';
+import { createInstanceAgain, definitionsRoot, instancesRoot } from './lib.ts';
 
 /** How long after its failure an instance is run again, by how many heals it has had. */
 export const HEAL_AFTER_MS = [3_600_000, 6 * 3_600_000, 24 * 3_600_000];
@@ -101,9 +101,8 @@ export const pipelineHeal = async (cmd: Command): CmdReturn => {
       report.rerun.push(label);
       if (!flags.apply) continue;
       try {
-        await createInstanceFromDef(cmd, pipelineName, attrs.triggerPath, attrs.vars, attrs.triggerEvent, attrs.priority, {
+        await createInstanceAgain(cmd, pipelineName, attrs, {
           healAttempts: flags.now ? attrs.healAttempts : (attrs.healAttempts ?? 0) + 1,
-          triggerWrite: attrs.triggerWrite,
           lane: attrs.lane,
         });
       } catch (error) {

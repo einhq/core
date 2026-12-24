@@ -1,5 +1,6 @@
 /**
- * The VFS root layout — every absolute path core and the modules agree on.
+ * The VFS root layout — every absolute path core and the modules agree on — and how a name becomes a
+ * path segment (`slugifyName`).
  *
  * This file is the single source of truth: code imports these rather than
  * spelling a path out, and the init scripts get them as environment variables
@@ -155,6 +156,8 @@ export const SESSIONS_PATH = `${VAR_PATH}/sessions`;
 export const LINKS_PATH = `${VAR_PATH}/links`;
 export const QUEUES_PATH = `${VAR_PATH}/queues`;
 export const PIPELINE_QUEUE_PATH = `${QUEUES_PATH}/pipeline-engine`;
+/** The moves of nodes the `path-follower` service has yet to pass on. */
+export const PATH_FOLLOWER_QUEUE_PATH = `${QUEUES_PATH}/path-follower`;
 export const POOLS_PATH = `${VAR_PATH}/pools`;
 export const PIPELINES_PATH = `${VAR_PATH}/pipelines`;
 export const PIPELINE_DEFINITIONS_PATH = `${PIPELINES_PATH}/definitions`;
@@ -324,3 +327,53 @@ export const NEXT_LINK_NAME = 'next';
 
 /** The softlink children that say something about the node they sit in, rather than file a member in it. */
 export const NON_MEMBER_LINK_NAMES: readonly string[] = [COVER_LINK_NAME, PREVIOUS_LINK_NAME, NEXT_LINK_NAME];
+
+/* ------------------------------------------------------- names as path segments */
+
+/** The letters that do not come apart into a base letter and an accent, and those that read as another. */
+const TRANSLITERATE: Record<string, string> = {
+  ø: 'o',
+  æ: 'ae',
+  œ: 'oe',
+  ß: 'ss',
+  ð: 'd',
+  đ: 'd',
+  þ: 'th',
+  ł: 'l',
+};
+
+const capitalised = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+
+/**
+ * `text` with its letters in ASCII where they have a counterpart there, capitals as capitals: "Åsa Öberg" is
+ * "Asa Oberg", not without its first letters.
+ */
+export const asciiLetters = (text: string): string => {
+  let out = '';
+  for (const letter of text.normalize('NFC')) {
+    const plain = TRANSLITERATE[letter.toLowerCase()];
+    out += plain === undefined ? letter : letter === letter.toLowerCase() ? plain : capitalised(plain);
+  }
+  return out.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+};
+
+/** The apostrophe before a word's short ending (`Jon's`, `don't`, `we'll`), which parts no two words. */
+const ENDING_APOSTROPHE = /(?<=[a-z0-9])['’´](?=[a-z]{1,2}(?![a-z0-9]))/gi;
+
+/** `text` as words of ASCII letters and digits, one underscore between two, or the hyphen that joins them. */
+const joinedWords = (text: string): string =>
+  text
+    .replace(ENDING_APOSTROPHE, '')
+    .replace(/[^A-Za-z0-9-]+/g, '_')
+    .replace(/_*-[-_]*/g, (run) => run === '-' ? '-' : '_')
+    .replace(/^[-_]+|[-_]+$/g, '');
+
+/**
+ * A name as the path segment of what bears it: `Capital_Underscore`, a double name keeping its hyphen
+ * (`Åsa Öberg` -> `Asa_Oberg`, `Karl-Erik Ek` -> `Karl-Erik_Ek`). However the name is capitalised it
+ * gives the same slug, unless `keepCapitals` has a word with a capital in it keep its letters as they
+ * are, for names they tell apart (`Canon EOS 5D` -> `Canon_EOS_5D`). A slug gives itself. Empty when
+ * the name has no letter or digit.
+ */
+export const slugifyName = (name: string, { keepCapitals = false }: { keepCapitals?: boolean } = {}): string =>
+  joinedWords(asciiLetters(keepCapitals ? name : name.toLowerCase())).split(/([-_])/).map((word) => /[A-Z]/.test(word) ? word : capitalised(word)).join('');

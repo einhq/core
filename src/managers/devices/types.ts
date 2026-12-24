@@ -112,8 +112,8 @@ export interface ModuleDevices {
    * A ticket for a device on the network, which cannot sign in, to read the file or stream `path`
    * with as `access` would: `/file<path>?ticket=<ticket>` answers that path, and no other, to whoever
    * presents it. It runs out a few minutes after it was made unless it is renewed. Never made as the
-   * administrator, nor as a member of its group, and an elevated sign-in reads as its account alone
-   * (`screenAccess`). Throws when `access` cannot read it without seeing hidden nodes (`hidden`):
+   * administrator, nor as a member of its group, unless it shows things as a group, and an elevated
+   * sign-in reads as its account alone (`screenAccess`). Throws when `access` cannot read it without seeing hidden nodes (`hidden`):
    * what a device shows is seen by whoever is in the room, so nothing hidden ever goes to one. An
    * access showing things as a group (`Access.showAs`) reads so with the ticket too.
    */
@@ -126,7 +126,8 @@ export interface ModuleDevices {
    * A path for a browser that cannot sign in, the media service's rendering a page for a screen:
    * opened once within a minute, `/__page/<ticket>` signs it in as `access`, read-only as a share
    * link's visitor reads, and sends it to `route` (a path of this server, `/dashboard-wall/Kitchen`).
-   * Never as the administrator, nor as a member of its group, and never seeing hidden nodes:
+   * Never as the administrator, nor as a member of its group, unless `access` shows things as a group
+   * (`screenAccess`), and never seeing hidden nodes:
    * whoever opens the path reads what it reads, so it goes only to the media service the system's
    * settings name, and the screen shows nothing hidden. An access showing things as
    * a group (`Access.showAs`) signs the page in showing them so.

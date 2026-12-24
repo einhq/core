@@ -1,11 +1,14 @@
 import { basename, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, resolveDefaultOwnership, USERS_GID, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, modeUnder, resolveDefaultOwnership, USERS_GID, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { applyAccessPreference } from '../../../../../lib/access/access-preference.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
-import { guestMayBrowse } from '../../../../../lib/config/mod.ts';
-import { accessPreset, isDefaultAccess, isHiddenMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
+import { guestMayBrowse, readSettings } from '../../../../../lib/config/mod.ts';
+import { accessPreset, isDefaultAccess, isHiddenMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner, type Ownership } from '../../../../../lib/mode/mod.ts';
 import { moduleFeatureGroups } from '../../../../../modules/audience.ts';
+import { NODE_TYPE_DEVICE } from '../../../../../vfs/types/device.ts';
+import { newDeviceOwnership } from '../../../../devices/ownership.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { effectiveAccess, readDirectory } from './effective.ts';
@@ -31,8 +34,37 @@ const exceptionsBelow = async (cmd: Command, path: string): Promise<{ shown: Acc
   return { shown, count };
 };
 
+/** The other bits that let everyone with an account read, as the access dialog shows and stores it. */
+const EVERYONE_READS = 0o005;
+
+/**
+ * What the caller's new things get: the system default, with their own preference
+ * (`CFG_USER_DEFAULT_ACCESS`) applied. Private ones stay the caller's.
+ */
+const newDefaults = async (cmd: Command): Promise<Awaited<ReturnType<typeof resolveDefaultOwnership>>> => {
+  const defaults = await resolveDefaultOwnership(cmd, cmd.access);
+  const preference = (await readSettings(cmd, cmd.access)).CFG_USER_DEFAULT_ACCESS;
+  const mode = applyAccessPreference(defaults.mode, preference);
+  if (preference === 'private') return { mode, uid: cmd.access.uid, gid: cmd.access.gid };
+  return { ...defaults, mode: preference === 'everyone' ? mode | EVERYONE_READS : mode };
+};
+
+/** The ownership a node of `type` the caller makes in a folder starts with: theirs alone, or what the folder gives it. */
+const newProps = async (cmd: Command, type: string, folder: Ownership, inherit: boolean): Promise<Ownership> => {
+  if (!inherit) return { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o700, acl: undefined };
+  if (type === NODE_TYPE_DEVICE) return { uid: ADMIN_UID, ...(await newDeviceOwnership(cmd.sys.vfs)) };
+  return { uid: cmd.access.uid, gid: folder.gid, mode: modeUnder(folder.mode), acl: folder.acl };
+};
+
+/**
+ * Who has access to a node, and what a dialog that changes it offers. With `--new <type>` it is
+ * about a node of that type the caller has yet to make in the named folder: theirs alone, with
+ * `default` what their new things get, so its access can be chosen before it is there. With
+ * `--inherit` it starts as a node simply made there does, with the folder's group and access list,
+ * and a device as the devices manager makes it.
+ */
 export const accessInfo = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, { boolean: ['L'] });
+  const flags = parseArgs(cmd.args, { boolean: ['L', 'inherit'], string: ['new'] });
   const path = resolve(cmd.cwd, flags._[0] as string || '.');
   const resolveOpts = { readlink: flags.L };
 
@@ -44,33 +76,37 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
   }
 
   try {
-    const node = await cmd.sys.vfs.get(cmd.access, path, resolveOpts);
+    const found = await cmd.sys.vfs.get(cmd.access, path, resolveOpts);
+    const isNew = flags.new !== undefined;
+    if (isNew && !flags.new) throw new Error('--new takes the type of what is to be made');
+    if (flags.inherit && !isNew) throw new Error('--inherit goes with --new');
+    const node = isNew ? { type: String(flags.new), props: await newProps(cmd, String(flags.new), found.props, flags.inherit) } : found;
     const { groups, users } = await readDirectory(cmd.sys.vfs, cmd.access, cmd.env.GROUPS_PATH, cmd.env.USERS_PATH);
     const canInspectGroupMembers = isAdmin(cmd.access);
 
     // Resolved against the node's owner rather than the caller: "Default" has
     // to mean the same thing to everyone looking at the same node, and an
     // unset owner setting means "whoever made it".
-    const defaults = await resolveDefaultOwnership(cmd, { uid: node.props.uid, gid: node.props.gid, gids: [] });
+    const defaults = isNew ? await newDefaults(cmd) : await resolveDefaultOwnership(cmd, { uid: node.props.uid, gid: node.props.gid, gids: [] });
 
     const owner = users.find((user) => user.uid === node.props.uid);
     // How many of a group's admins edit the node through a grant of `mask` bits that lets the group only view it.
     const adminsThrough = (group: { admins: string[] } | undefined, mode: number, mask: typeof MaskGroup | typeof MaskACL) =>
       group && group.admins.length > 0 && node.props.uid !== ADMIN_UID && levelFromMode(mode, mask) === 'view' ? { admins: group.admins.length } : {};
     const primary = groups.find((group) => group.gid === node.props.gid);
-    const canEdit = verifyAccess(cmd.access, node.props, 'w');
+    const canEdit = verifyAccess(cmd.access, node.type === NODE_TYPE_DEVICE ? node.props : found.props, 'w');
 
     const names = await userNames(cmd.sys.vfs, cmd.env.USERS_PATH);
-    const links: ShareLink[] = (await Promise.all(
+    const links: ShareLink[] = isNew ? [] : (await Promise.all(
       (await allLinks(cmd))
-        .filter((entry) => entry.node.attrs.target === node.id)
+        .filter((entry) => entry.node.attrs.target === found.id)
         .map((entry) => describeLink(cmd.sys.vfs, entry.name, entry.node.attrs, path, canEdit, names)),
     )).sort((a, b) => b.createdAt - a.createdAt);
 
     // Whom a link the caller makes may show the node as: their own account, or for an
     // administrator any account a link may show things as.
     const displayAccounts: AccessInfo['displayAccounts'] = [];
-    if (canEdit) {
+    if (canEdit && !isNew) {
       for (const user of users) {
         if (user.uid !== cmd.access.uid && !isAdmin(cmd.access)) continue;
         const account = await accountNamed(cmd.sys.vfs, user.username);
@@ -86,7 +122,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     }
 
     const featured = canEdit ? await moduleFeatureGroups(cmd.sys.vfs) : new Set<string>();
-    const exceptions = await exceptionsBelow(cmd, path);
+    const exceptions = isNew ? { shown: [], count: 0 } : await exceptionsBelow(cmd, path);
 
     const grants: AccessGrant[] = [];
 
@@ -146,7 +182,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     const info: AccessInfo = {
       path,
       type: node.type,
-      title: titleOf(node, path),
+      title: isNew ? '' : titleOf(found, path),
       owner: {
         uid: node.props.uid,
         username: owner?.username,
@@ -160,7 +196,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       canEdit,
       preset: accessPreset(node.props),
       everyone: levelFromMode(node.props.mode, MaskOther),
-      pinned: isPinned(node),
+      pinned: !isNew && isPinned(found),
       hidden: isHiddenMode(node.props.mode),
       grants,
       default: { ...defaults, active: isDefaultAccess(node.props, defaults) },
@@ -225,6 +261,8 @@ accessInfo.spec = {
     },
   ],
   flags: [
+    { name: 'new', type: 'string' as const, description: 'the access something new of this type would have if you made it in the folder' },
+    { name: 'inherit', type: 'bool' as const, description: 'with --new: start from what the folder gives what is made in it, rather than yours alone' },
     { name: 'L', type: 'bool' as const, description: 'do not follow symbolic links' },
   ],
 };

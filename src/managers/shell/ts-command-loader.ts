@@ -20,8 +20,7 @@
  *     module the owner does not depend on, or a path that module does not export, is an error.
  *   - relative specifiers resolve against the importing file's own directory, and the file they
  *     point at is staged too, recursively.
- *   - a type-only import or re-export is erased before the module runs, so it is left as written
- *     and its target is not staged.
+ *   - a type-only import or re-export is erased from the copy, so its target is not staged.
  *
  * Every file is rewritten with **its own module's** manifest, whichever bin reached it. A
  * provider's internal aliases are therefore its own business — `@archive/people/person`
@@ -33,13 +32,17 @@
  * module's `lib/*.ts` would otherwise have its own bare specifiers resolved by the process map,
  * which is the very thing being avoided.
  *
- * The copies are `blob:` URLs in this process's memory and are never written to disk, so no other
- * process or user can read one, replace one before it is imported, or leave one behind for a
- * later process to pick up. A copy is identified by its VFS path and its rewritten body, which
- * embeds the URLs of everything it imports: an unchanged file keeps its URL, and Deno's module
- * cache, which is keyed by URL, keeps hitting, while an edited lib gives itself and every file
- * that reaches it a URL the process has not imported. Because a body embeds its imports' URLs,
- * value imports cannot form a cycle; one is refused with the files that form it.
+ * The copies are `blob:` URLs in this process's memory, never files, so no other process or user
+ * can replace one before it is imported, or leave one behind for a later process to pick up. A
+ * copy is identified by its VFS path and its rewritten body, which embeds the URLs of everything
+ * it imports: an unchanged file keeps its URL, and Deno's module cache, which is keyed by URL,
+ * keeps hitting, while an edited lib gives itself and every file that reaches it a URL the process
+ * has not imported. Because a body embeds its imports' URLs, value imports cannot form a cycle;
+ * one is refused with the files that form it.
+ *
+ * A copy is staged as JavaScript. Deno writes what it compiles from TypeScript to its cache folder
+ * under the module's URL, and a blob's URL is new in every process, so TypeScript copies would
+ * leave files there that nothing reads again. Of a JavaScript copy it keeps a row in its databases.
  *
  * All of that runs once per bin per process, not once per invocation — see `loadTsCommand`.
  * Editing a *bin* takes effect immediately. **Editing a module's `lib/` or its `mod.json` takes
@@ -55,6 +58,7 @@ import type { Node, NodeVFS } from '../../vfs/mod.ts';
 import type { FileAttrs } from '../../vfs/types/file.ts';
 import { readModJson, resolveModuleSpecifier } from '../../modules/mod.ts';
 import type { ModuleManifest } from '../../modules/mod.ts';
+import { tsToJs } from './ts-to-js.ts';
 
 /**
  * Specifier positions in a module: `from '…'`, a side-effect `import '…'`, and `import('…')`.
@@ -186,7 +190,8 @@ const stageFile = async (ctx: StageContext, vfsPath: string): Promise<string> =>
   const key = `${vfsPath}\0${await hash(rewritten)}`;
   let url = stagedUrls.get(key);
   if (!url) {
-    url = URL.createObjectURL(new Blob([rewritten], { type: 'application/typescript' }));
+    const js = tsToJs(rewritten, vfsPath);
+    url = URL.createObjectURL(new Blob([js ?? rewritten], { type: js === undefined ? 'application/typescript' : 'application/javascript' }));
     stagedUrls.set(key, url);
   }
 

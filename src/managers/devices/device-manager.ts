@@ -16,7 +16,7 @@
  */
 
 import { basename, dirname, join } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID, DEVICES_GROUPNAME, GUEST_ACCESS } from '../../lib/access/constants.ts';
+import { ADMIN_ACCESS, GUEST_ACCESS } from '../../lib/access/constants.ts';
 import type { Access } from '../../lib/access/types.ts';
 import {
   type ControlAnswer,
@@ -29,7 +29,6 @@ import {
   type EndpointType,
 } from '../../lib/api/devices.ts';
 import { createLogger } from '../logger/mod.ts';
-import { groupGid } from '../../lib/auth/member-gids.ts';
 import { screenAccess } from '../../lib/auth/screen-access.ts';
 import { readTail } from '../../lib/metrics/read.ts';
 import { DEV_PATH, DEV_RESERVED_NAMES, DEVICE_SECRET_NAME, devicePath, USERS_PATH } from '../../lib/paths.ts';
@@ -51,6 +50,7 @@ import type { RouterManagerIf } from '../router/mod.ts';
 import { ControlValueError, parseControlValue } from './control-value.ts';
 import { FileTickets } from './file-tickets.ts';
 import { LiveStreams } from './live-streams.ts';
+import { newDeviceOwnership } from './ownership.ts';
 import { type PageTicket, PageTickets } from './page-tickets.ts';
 import { decide, type Published } from './throttle.ts';
 import type { AppendOptions, Driver, DriverAnswer, LiveFormat, LiveOpen, LiveServed, ModuleDevices, ServedFile, ServedFiles } from './types.ts';
@@ -292,7 +292,7 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
   async fileTicket(access: Access, path: string): Promise<string> {
     // Whoever holds the ticket reads the file, so it is never the administrator's.
     const screen = screenAccess(access);
-    if (!screen) throw new DeviceError(`${path}: a file is never given to a device as the administrator; give it as a member`);
+    if (!screen) throw new DeviceError(`${path}: a file is never given to a device as the administrator; give it as a member, or as a group (show-as)`);
     const node = await this.sys.vfs.get(screen, path);
     if (node.type !== NODE_TYPE_FILE && node.type !== NODE_TYPE_STREAM) throw new DeviceError(`${path}: not a file or a stream`);
     assertAccess(screen, node, 'r');
@@ -318,7 +318,7 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
     if (!isOwnPath(route)) throw new DeviceError(`${route}: a page is a path of this server`);
     // Whoever opens the page reads what its access reads, so it is never the administrator's.
     const screen = screenAccess(access);
-    if (!screen) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member`);
+    if (!screen) throw new DeviceError(`${route}: a page is never shown as the administrator; show it as a member, or as a group (show-as)`);
     return `${PAGE_PREFIX}${this.pageTickets.issue(screen, route)}`;
   }
 
@@ -386,11 +386,9 @@ export class DeviceManager implements DeviceSink, ModuleDevices {
       if (changed) await this.sys.vfs.update(access, path, { attrs: changed });
       return path;
     }
-    // A device is the administrator's and the devices group's, who read, switch and share it; anyone
-    // else reads it only once it is shared with them, which its endpoints then are too.
     await this.sys.vfs.create<DeviceNodeAttrs>(access, NODE_TYPE_DEVICE, DEV_PATH, name, {
       attrs: { ...attrs, label: attrs.label || name },
-      props: { mode: 0o770, gid: await groupGid(this.sys.vfs, DEVICES_GROUPNAME) ?? ADMIN_GID },
+      props: await newDeviceOwnership(this.sys.vfs),
     });
     return path;
   }

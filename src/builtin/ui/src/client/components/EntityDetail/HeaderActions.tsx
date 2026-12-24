@@ -44,7 +44,7 @@ export type PageAction = {
 export type PageActions = {
   /** Files into a directory: Upload, and a drop target over the window. */
   upload?: UploadDropzoneProps;
-  /** The node the Access button opens the access dialog for. */
+  /** The node an Access button opens the access dialog for: on a page without an edit dialog, which otherwise has it as a tab (`DetailsAndAccess`). */
   access?: string;
   /** Opens the edit dialog. */
   edit?: () => void;

@@ -16,7 +16,7 @@ import { PG_URL, pgTest } from '../../../testing/gates.ts';
 import { PriorityPool } from '../priority-pool.ts';
 import { runAsBackground } from '../work-class.ts';
 
-const pool = (max: number, reserved: number) => new PriorityPool({ connectionString: PG_URL, max, reserved });
+const pool = (max: number, reserved: number, stuckAfterMs?: number) => new PriorityPool({ connectionString: PG_URL, max, reserved, stuckAfterMs });
 
 /** Resolves once `check` holds, polling the microtask/timer queue. Fails the test by timing out. */
 const until = async (check: () => boolean): Promise<void> => {
@@ -97,6 +97,77 @@ pgTest('background work waits at the gate, not in the driver queue', async () =>
     client.release();
 
     await Promise.all(load);
+  } finally {
+    await pg.end();
+  }
+});
+
+pgTest('slow statements do not open the safety valve: background stays within its cap however long they take', async () => {
+  const pg = pool(3, 1, 50);
+
+  try {
+    // Two statements run for many times the valve's wait, with six more parked behind them.
+    const load = Array.from({ length: 8 }, (_, i) => runAsBackground(() => pg.query('SELECT pg_sleep($1)', [i < 2 ? 1 : 0])));
+    await until(() => pg.poolStats().backgroundGated === 6);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const stats = pg.poolStats();
+    assertEquals(stats.backgroundTimeouts, 0);
+    assertEquals(stats.backgroundInside, 2);
+    assertEquals(stats.waiting, 0);
+    assertEquals((await pg.query('SELECT 1 AS n')).rows[0].n, 1);
+
+    await Promise.all(load);
+    assertEquals(pg.poolStats().backgroundTimeouts, 0);
+  } finally {
+    await pg.end();
+  }
+});
+
+pgTest('a holder that keeps running statements does not open the safety valve between them', async () => {
+  const pg = pool(3, 1, 300);
+
+  try {
+    const slow = runAsBackground(() => pg.query('SELECT pg_sleep(1)'));
+    const busy = await runAsBackground(() => pg.connect());
+    const parked = runAsBackground(() => pg.query('SELECT 1'));
+    await until(() => pg.poolStats().backgroundGated === 1);
+
+    // Idle most of the time, but never for as long as the valve waits.
+    for (let i = 0; i < 8; i++) {
+      await busy.query('SELECT 1');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assertEquals(pg.poolStats().backgroundTimeouts, 0);
+
+    busy.release();
+    await Promise.all([slow, parked]);
+    assertEquals(pg.poolStats().backgroundTimeouts, 0);
+  } finally {
+    await pg.end();
+  }
+});
+
+pgTest('background work holding connections while it waits for more is let past the cap', async () => {
+  const pg = pool(5, 2, 50);
+
+  try {
+    // Every connection background may hold is held, each holder asks for a second, and another
+    // acquisition is parked ahead of them: only the valve can let any of it on.
+    const held = await Promise.all([1, 2, 3].map(() => runAsBackground(() => pg.connect())));
+    const ahead = runAsBackground(() => pg.query('SELECT 1'));
+    const second = held.map((client) =>
+      runAsBackground(async () => {
+        await pg.query('SELECT 1');
+        client.release();
+      })
+    );
+    await until(() => pg.poolStats().backgroundTimeouts > 0);
+    await Promise.all([ahead, ...second]);
+
+    const stats = pg.poolStats();
+    assertEquals(stats.backgroundInside, 0);
+    assertEquals(stats.backgroundGated, 0);
   } finally {
     await pg.end();
   }

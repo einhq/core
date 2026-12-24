@@ -1,4 +1,6 @@
 export * from './useAccessIds.ts';
+export * from './useNewAccess.ts';
+export * from './useNodeAccess.ts';
 export * from './useElementWidth.ts';
 export * from './useSettledInViewport.ts';
 export * from './useLoadMoreSentinel.ts';

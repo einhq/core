@@ -238,7 +238,7 @@ export function NearbyHost() {
       {(stream?.step === 'ready' || stream?.step === 'looking') && (
         <Stack gap='md'>
           <Text>“{shown.title}” is ready. Choose the screen to show it on.</Text>
-          {stream.step === 'ready' && stream.problem && <Text size='sm' c='red'>{stream.problem}</Text>}
+          {stream.step === 'ready' && stream.problem && <Text size='sm' c='red' style={{ overflowWrap: 'anywhere' }}>{stream.problem}</Text>}
           <Button leftSection={<TablerIcon name='cast' size={18} />} loading={stream.step === 'looking'} onClick={() => void chooseScreen()}>
             Choose the screen
           </Button>
@@ -247,7 +247,7 @@ export function NearbyHost() {
       )}
       {stream?.step === 'failed' && (
         <Stack gap='md'>
-          <Text c='red'>{stream.problem}</Text>
+          <Text c='red' style={{ overflowWrap: 'anywhere' }}>{stream.problem}</Text>
           <ShowAsSelect />
           <Button variant='default' leftSection={<TablerIcon name='refresh' size={16} />} onClick={() => void startNearby(shown)}>Try again</Button>
         </Stack>

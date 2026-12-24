@@ -66,6 +66,7 @@ import { NODE_TYPE_DIRECTORY } from '../../vfs/types/directory.ts';
 import { PathCache } from './path-cache.ts';
 import { TreeCache } from './tree-cache.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
+import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
 import {
   attrSortExpr,
   attrTextExpr,
@@ -403,6 +404,7 @@ export class PgStore implements NodeStore {
     await this.learnClasses();
     if (existingRoot) {
       this._rootId = existingRoot;
+      await this.fillStatistics();
       await this.fillReach();
       await this.pruneClasses();
     } else {
@@ -432,6 +434,7 @@ export class PgStore implements NodeStore {
       { name: 'hierarchy vacuumed sooner', run: (conn) => this.vacuumHierarchySooner(conn) },
       { name: 'replaced indexes dropped', run: (conn) => this.dropReplacedIndexes(conn) },
       { name: 'access-list repeats merged', run: (conn) => this.mergeAclRepeats(conn) },
+      { name: 'statistics on the hidden bit', run: (conn) => this.addHiddenStatistics(conn) },
     ];
   }
 
@@ -714,6 +717,17 @@ export class PgStore implements NodeStore {
     await conn.query(`ALTER TABLE ${this.hierarchyTable} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_vacuum_insert_scale_factor = 0.01)`);
   }
 
+  /**
+   * Statistics on the hidden bit, which every read for someone who does not see hidden things
+   * tests (`grantsSql`). Without them the planner takes "not hidden" to hold for one node in two
+   * hundred, where nearly all are, and sorts every row a query matches rather than read the few it
+   * asks for in index order. The expression is the one `grantsSql` emits.
+   */
+  private async addHiddenStatistics(conn: PoolClient): Promise<void> {
+    await conn.query(`CREATE STATISTICS IF NOT EXISTS ${this.nodesTable}_hidden_stats ON ((mode & ${MODE_HIDDEN})) FROM ${this.nodesTable}`);
+    await conn.query(`ANALYZE ${this.nodesTable}`);
+  }
+
   /** The indexes others took the place of. */
   private async dropReplacedIndexes(conn: PoolClient): Promise<void> {
     // By `softlink_c_idx`: one in the default collation cannot serve a path prefix as a range.
@@ -748,6 +762,38 @@ export class PgStore implements NodeStore {
       )
       UPDATE ${this.nodesTable} n SET acl = m.acl FROM merged m WHERE n.id = m.id
     `);
+  }
+
+  /**
+   * Analyzes the nodes or the attrs when a statistics object on them has no statistics, as in a
+   * database loaded from a dump: `pg_restore` makes the indexes and the statistics objects after it
+   * has loaded the rows, and an autovacuum's ANALYZE between the two comes again only once a tenth
+   * of the rows have changed. Until then the planner takes `IS NOT NULL` on any attr to hold for
+   * nearly every row and `IS NULL` for one in two hundred, and reads the whole table where an index
+   * holds the few rows asked for. The one ANALYZE fills the indexes' own statistics too. The store
+   * works without, so a failure is logged and the next start tries again.
+   */
+  private async fillStatistics(): Promise<void> {
+    for (const table of [this.nodesTable, this.attrsTable]) {
+      const empty = await this.runParameterized({
+        text: `
+          SELECT 1 FROM pg_statistic_ext s
+          JOIN pg_namespace n ON n.oid = s.stxnamespace
+          WHERE s.stxrelid = $1::regclass
+            AND NOT EXISTS (SELECT 1 FROM pg_stats_ext f WHERE f.statistics_schemaname = n.nspname AND f.statistics_name = s.stxname)
+          LIMIT 1
+        `,
+        values: [table],
+      });
+      if (empty.length === 0) continue;
+      const started = Date.now();
+      try {
+        await this.pool.query(`ANALYZE ${table}`);
+        logger.info('statistics filled', { table, ms: Date.now() - started });
+      } catch (error) {
+        logger.warn('statistics not filled, queries may be slow', { table, error: String(error) });
+      }
+    }
   }
 
   /**

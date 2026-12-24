@@ -1,6 +1,7 @@
 import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { accessOfUid } from '../../../../lib/auth/member-gids.ts';
+import { withoutSettings } from '../../../../lib/config/mod.ts';
 import { USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { isUserNode } from '../../../../vfs/types/user.ts';
@@ -40,8 +41,7 @@ export const runas = async (cmd: Command): CmdReturn => {
   const line = words.length === 1 ? words[0] : words.map(shq).join(' ');
   // The settings are read again from the files for the account the shell runs as, as a service's
   // shell's are: the caller's own would be the administrator's.
-  const env = Object.fromEntries(Object.entries(cmd.launchEnv).filter(([key]) => !key.startsWith('CFG_')));
-  return await runInSession(cmd, access, line, { name: 'runas', env });
+  return await runInSession(cmd, access, line, { name: 'runas', env: withoutSettings(cmd.launchEnv) });
 };
 
 runas.spec = {

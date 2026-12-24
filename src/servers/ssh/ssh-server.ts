@@ -385,6 +385,7 @@ export class SSHServer {
             USER: user.username,
             HOME: homePath(user.username),
           },
+          settingsFromFiles: true,
           rows,
           cols,
         });
@@ -465,6 +466,7 @@ export class SSHServer {
             USER: user.username,
             HOME: homePath(user.username),
           },
+          settingsFromFiles: true,
         });
         await cmdShell.open();
         timer.mark('open');

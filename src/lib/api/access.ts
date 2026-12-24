@@ -2,6 +2,7 @@ import type { GroupId, UserId } from './ids.ts';
 import type { GroupRole } from './users.ts';
 
 export type AccessInfo = {
+  /** Where the node is; for one that is yet to be made (`access-info --new`), the folder it goes in. */
   path: string;
   type: string;
   /** What a page calls the node: its title, its name, or the last part of its path. */
@@ -30,7 +31,8 @@ export type AccessInfo = {
   /**
    * The system default, resolved against the node's owner, and whether this node is
    * already on it. Sent with the rest so the dialog can offer "Default" without
-   * a second round trip.
+   * a second round trip. For a node yet to be made, what the caller's new things
+   * get: their own preference applied too.
    */
   default: { mode: number; uid: UserId; gid: GroupId; ownerName?: string; groupName?: string; active: boolean };
   effective: EffectiveEntry[];

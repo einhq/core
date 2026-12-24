@@ -1,0 +1,5 @@
+{
+  "description": "Has paths written into files, such as dashboards and automations, follow the nodes that are moved",
+  "restartPolicy": "on-failure",
+  "workClass": "background"
+}

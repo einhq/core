@@ -7,6 +7,7 @@
  */
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { EventEntry } from '../../../../lib/api/feeds.ts';
+import { systemDay } from '../../../../lib/datetime/mod.ts';
 import { count, entryBase, gather, gatheredFailure } from '../../../../lib/feeds/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -43,7 +44,7 @@ export const events = async (cmd: Command): CmdReturn => {
     }
     numbers[name] = value;
   }
-  const today = flags.today ?? new Date().toISOString().slice(0, 10);
+  const today = flags.today ?? systemDay();
   if (!isDay(today)) {
     await cmd.writeError(`events: --today must be YYYY-MM-DD, got '${today}'\n`);
     return 1;
@@ -85,7 +86,7 @@ events.spec = {
   description: 'What falls on the days around a date, from every events-* command on PATH',
   args: [],
   flags: [
-    { name: 'today', type: 'string' as const, description: 'the date to look around, YYYY-MM-DD (default today, UTC)' },
+    { name: 'today', type: 'string' as const, description: "the date to look around, YYYY-MM-DD (default today in EiN's time zone)" },
     { name: 'days-ahead', type: 'number' as const, description: `how far forward to look (default ${DEFAULT_DAYS_AHEAD})` },
     { name: 'days-past', type: 'number' as const, description: `how far back to look (default ${DEFAULT_DAYS_PAST})` },
     { name: 'limit', type: 'number' as const, description: `entries returned across all providers; milestones, then the nearest, survive the cut (default ${DEFAULT_LIMIT})` },

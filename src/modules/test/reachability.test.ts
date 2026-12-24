@@ -25,7 +25,6 @@ const ALLOWED_FILES: Record<string, string> = {
 const GAMES_KIT = 'the games kit that game modules outside EiN build on (doom, quake, duke3d, retro, craft)';
 const ALLOWED_EXPORTS: Record<string, string> = {
   'modules/games/lib/cover.ts: keepCover': `${GAMES_KIT}: a module's list command makes and keeps each game's cover with it`,
-  'modules/games/lib/nodes.ts: GameNode': `${GAMES_KIT}: a module's list command reads its game nodes as these`,
   'modules/games/lib/png.ts: encodePng': `${GAMES_KIT}: a module encodes a game's title picture as its cover with it`,
   'modules/games/ui/adapter.ts: GameDialog': `${GAMES_KIT}: a module's dialog of its own for a game, an entry of its page's menu`,
   'modules/games/ui/card.tsx: DemoCard': `${GAMES_KIT}: a module's dashboard card`,

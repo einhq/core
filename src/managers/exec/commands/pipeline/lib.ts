@@ -5,6 +5,7 @@ import { type DomainEvent, eventEnv } from '../../../../lib/events/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { eventVarsReferenced, parsePipeline } from '../../../pipeline/mod.ts';
 import { instanceTree } from '../../../pipeline/step-attrs.ts';
+import { eventAt, subjectPath } from '../../../pipeline/subject.ts';
 import { isLiveInstance, type Lane, type PipelineInstanceAttrs, type PipelineStepAttrs } from '../../../pipeline/types.ts';
 import type { AuditedWrite } from '../../../../lib/api/audit.ts';
 import type { NodeEntry, NodeId } from '../../../../vfs/mod.ts';
@@ -333,6 +334,23 @@ export type CreatedInstance = {
    */
   missingEventVars: string[];
 };
+
+/**
+ * A fresh instance for the work of `instance`, from the current definition and with the instance's
+ * variables, event, priority and cause. Its node is taken where it is now, also when it or a
+ * folder above it has been moved or renamed since.
+ * @throws as `createInstanceFromDef`, and if the node is gone.
+ */
+export async function createInstanceAgain(
+  cmd: Command,
+  name: string,
+  instance: PipelineInstanceAttrs,
+  opts: { healAttempts?: number; lane?: Lane } = {},
+): Promise<CreatedInstance> {
+  const path = await subjectPath(cmd.sys.vfs, instance, cmd.access) ?? instance.triggerPath;
+  const event = instance.triggerEvent && eventAt(instance.triggerEvent, path);
+  return await createInstanceFromDef(cmd, name, path, instance.vars, event, instance.priority, { ...opts, triggerWrite: instance.triggerWrite });
+}
 
 /**
  * Create a fresh instance for `name` targeting `triggerPath` from the current

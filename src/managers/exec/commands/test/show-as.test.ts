@@ -7,11 +7,11 @@
  * store, and on PostgreSQL when EIN_TEST_PG is set.
  */
 
-import { assert, assertEquals, assertFalse, assertRejects } from '@std/assert';
+import { assert, assertEquals, assertFalse, assertRejects, assertThrows } from '@std/assert';
 import { type Access, ADMIN_ACCESS, storedAccess } from '../../../../lib/access/mod.ts';
 import type { LabelEntry, SessionHandover, SignInShownAs, Whoami } from '../../../../lib/api/mod.ts';
 import { accessOfUser } from '../../../../lib/auth/member-gids.ts';
-import { showAsGroup } from '../../../../lib/auth/show-as.ts';
+import { showAsGroup, showAsGroupNamed } from '../../../../lib/auth/show-as.ts';
 import { PG_URL, pgTestContext } from '../../../../testing/gates.ts';
 import { ShellClient, testCommands } from '../../../../testing/mod.ts';
 import { SystemTestHarness, type SystemTestOptions } from '../../../../testing/system-test-harness.ts';
@@ -153,6 +153,51 @@ const scenario = (options: SystemTestOptions) => async (t: Deno.TestContext) => 
       assertEquals(await status('/share/summer/beach.jpg'), 200);
       for (const path of ['/share/summer/forgotten.jpg', '/share/everyone/view.jpg', '/share/mine/note.jpg']) assertFalse((await status(path)) === 200, path);
       await devices.endPageSignIn(page);
+    });
+
+    await t.step('the administrator gives a screen what a group may read, and nothing as itself', async () => {
+      const root = await accessOf('admin');
+      assertEquals(root.uid, ADMIN_ACCESS.uid);
+      // The administrator shows things as a group it is not in; a member of its group only as one of its own.
+      await cmd.shouldSucceed('group-add-member admin bo');
+      assertEquals(await listed(admin, 'show-as family ls /share/summer'), ['beach.jpg']);
+      await testCommands(await signIn('bo')).shouldFailWith('show-as friends ls /', "not in the group 'friends'");
+      try {
+        await assertRejects(() => devices.fileTicket(root, '/share/summer/beach.jpg'), Error, 'never given to a device as the administrator');
+        assertThrows(() => devices.pageSignIn(root, '/'), Error, 'never shown as the administrator');
+        // The album lies in a folder members list and others only pass through, as the archive's albums do.
+        await own(0, USERS, 0o771, '/share');
+        for (const username of ['admin', 'bo']) {
+          const family = await showAsGroupNamed(vfs, await accessOf(username), 'family');
+          const ticket = await devices.fileTicket(family, '/share/summer/beach.jpg');
+          const reader = devices.fileTicketAccess(ticket, '/share/summer/beach.jpg');
+          assertEquals([reader?.showAs, reader?.uid === ADMIN_ACCESS.uid, reader?.gids.includes(ADMIN_ACCESS.gid)], [FAMILY, false, false]);
+          for (const path of ['/share/summer/forgotten.jpg', '/share/mine/note.jpg']) await assertRejects(() => devices.fileTicket(family, path));
+
+          const page = devices.pageSignIn(family, '/');
+          const res = await fetch(`${baseUrl}${page}`, { redirect: 'manual' });
+          await res.body?.cancel();
+          assertEquals(res.status, 303);
+          const cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];
+          const status = async (path: string) => {
+            const got = await fetch(`${baseUrl}/file${path}`, { headers: { cookie } });
+            await got.body?.cancel();
+            return got.status;
+          };
+          assertEquals(await status('/share/summer/beach.jpg'), 200, username);
+          for (const path of ['/share/summer/forgotten.jpg', '/share/everyone/view.jpg', '/share/mine/note.jpg']) assertFalse((await status(path)) === 200, path);
+          const shell = await ShellClient.connect(baseUrl, cookie);
+          shells.push(shell);
+          assertEquals(await listed(shell, 'ls /share'), ['summer']);
+          assertEquals(await listed(shell, 'find /share/summer -type f'), ['/share/summer/beach.jpg']);
+          assertEquals((await shell.execJson<Whoami>('user-whoami')).admin, false);
+          await testCommands(shell).shouldFail('echo new > /share/summer/new.jpg');
+          await devices.endPageSignIn(page);
+        }
+      } finally {
+        await own(0, 0, 0o755, '/share');
+        await cmd.shouldSucceed('group-remove-member admin bo');
+      }
     });
 
     await t.step("a device's show written with as= is written as the account and given what the group may see", async () => {

@@ -170,7 +170,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
  * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.34';
+export const MODULE_API_VERSION = '0.16.40';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

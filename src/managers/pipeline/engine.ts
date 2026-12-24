@@ -19,7 +19,7 @@ import type { QueueAttrs } from '../../vfs/types/queue.ts';
 import type { NodeVFS } from '../../vfs/node-vfs.ts';
 import { NodeVersionConflictError } from '../../vfs/errors.ts';
 import { type EventSubscription, type NodeAttrsUpdate, type NodeChildEntry, type NodeEvent, type NodeEventType, vfsRoutingKey } from '../../vfs/types.ts';
-import type { Node, NodeId, NodePath, NodeType } from '../../vfs/node.ts';
+import type { Node, NodeAttrs, NodeId, NodePath, NodeType } from '../../vfs/node.ts';
 import type { NodeQueryCursor } from '../../vfs/query.ts';
 import type { UserId } from '../../lib/mode/mod.ts';
 import type { PoolJob, PoolJobInput } from '../../registries/pool/mod.ts';
@@ -29,6 +29,7 @@ import { parsePipeline } from './parse.ts';
 import { DEFAULT_MAX_ATTEMPTS, instanceTree } from './step-attrs.ts';
 import { stepErrorDetail, stepErrorLogDetail, stepOutputTail } from './step-error.ts';
 import { markOutput, runStep } from './step-run.ts';
+import { eventAt, subjectIsIntact, subjectPath } from './subject.ts';
 import { substitute } from './substitute.ts';
 import {
   isLiveInstance,
@@ -787,24 +788,33 @@ export class PipelineEngine {
    * would be doing the work the step still claims as `running`. `attempts` stays: the dead
    * worker's run is counted, as the pool counted it.
    *
+   * Only while the step still stands as in `read`, on the same run. A worker settles its step
+   * and then the job, so a job found gone or `ready` may be that of a run that ended after
+   * `read`: the step then says how, and that stands. The write that changed it brings the next
+   * advance.
+   *
    * Returns the status written, or undefined when the step was left as it was.
    */
-  private async repairStartedPooledStep(instancePath: string, stepsPath: string, stepName: string, pool: string): Promise<'pending' | 'waiting' | undefined> {
+  private async repairStartedPooledStep(
+    instancePath: string,
+    stepsPath: string,
+    stepName: string,
+    pool: string,
+    read: PipelineStepAttrs,
+  ): Promise<'pending' | 'waiting' | undefined> {
     const stepPath = join(stepsPath, stepName);
     const job = await this.pooledJobState(pool, stepPath);
+    const sameRun = (now: PipelineStepAttrs) => now.status === read.status && now.attempts === read.attempts && now.startedAt === read.startedAt;
 
     if (job === 'gone') {
-      await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, stepPath, {
-        attrs: { status: 'pending', startedAt: undefined },
-      });
+      if (!await this.updateIfStill<PipelineStepAttrs>(stepPath, sameRun, { status: 'pending', startedAt: undefined })) return undefined;
       logger.warn('pooled step lost its job, re-queued', { step: stepName, instance: instancePath });
       return 'pending';
     }
 
     if (job === 'ready') {
-      await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, stepPath, {
-        attrs: { status: 'waiting', startedAt: undefined, outputAt: undefined, output: undefined, progress: undefined, progressAt: undefined },
-      });
+      const waiting = { status: 'waiting', startedAt: undefined, outputAt: undefined, output: undefined, progress: undefined, progressAt: undefined } as const;
+      if (!await this.updateIfStill<PipelineStepAttrs>(stepPath, sameRun, waiting)) return undefined;
       logger.info('pooled step lost its worker, waiting on its requeued job', { step: stepName, instance: instancePath });
       return 'waiting';
     }
@@ -1104,7 +1114,7 @@ export class PipelineEngine {
       // `ready` again while the step still says 'running'. So check instead of
       // assuming; the check is one indexed lookup.
       if (attrs.pool) {
-        if (status === 'running') await this.repairStartedPooledStep(instancePath, stepsPath, step.name, attrs.pool);
+        if (status === 'running') await this.repairStartedPooledStep(instancePath, stepsPath, step.name, attrs.pool, attrs);
         continue;
       }
 
@@ -1405,11 +1415,8 @@ export class PipelineEngine {
     const def = this.definitions.get(attrs.pipelineName);
     if (!def || !rerunsOnCoalesce(def)) return;
 
-    const nodeId = attrs.triggerNodeId ?? basename(instancePath);
-
     logger.info('re-announcing subject after a folded trigger', { pipeline: def.name, path: attrs.triggerPath });
-    const { rerun } = attrs;
-    await this.enqueueInstance(def.name, attrs.triggerPath, nodeId, rerun.triggerEvent, rerun.vars, rerun.priority, rerun.triggerWrite);
+    await this.announceAgain(def, instancePath, attrs);
 
     // Consumed. The terminal instance is re-advanced by its own events until it
     // is replaced, and each pass would otherwise re-announce — harmless under
@@ -1420,6 +1427,49 @@ export class PipelineEngine {
     } catch {
       // Already replaced by the run just announced.
     }
+  }
+
+  /**
+   * Announce an instance's subject again, where it is now: for the trigger folded into the
+   * instance if there is one, else for what the instance itself was started for.
+   *
+   * A subject that moved is announced only where the pipeline takes it, so a file taken out of
+   * the staging area is not staged where it went. A run its triggers would not have started where
+   * the subject was, one started by hand, follows it anywhere.
+   *
+   * @returns the path announced, or undefined when the subject is gone or not taken where it is.
+   */
+  private async announceAgain(def: PipelineDef, instancePath: string, attrs: PipelineInstanceAttrs): Promise<string | undefined> {
+    const path = await subjectPath(this.vfs, attrs);
+    if (path === undefined) return undefined;
+
+    const { triggerEvent, triggerWrite, vars, priority } = attrs.rerun ?? attrs;
+    const lane = attrs.rerun ? triggerEvent?.lane : attrs.lane;
+    if (
+      path !== attrs.triggerPath && await this.takesPlace(def, attrs.triggerPath, triggerEvent) &&
+      !await this.takesPlace(def, path, triggerEvent)
+    ) return undefined;
+
+    const nodeId = attrs.triggerNodeId ?? basename(instancePath);
+    await this.enqueueInstance(def.name, path, nodeId, triggerEvent && { ...eventAt(triggerEvent, path), lane }, vars, priority, triggerWrite);
+    return path;
+  }
+
+  /**
+   * Whether a trigger of `def` takes a subject at `path`, by what it says of the place: the
+   * `nodePath` it matches, its `unless` and the processing it `wants`.
+   */
+  private async takesPlace(def: PipelineDef, path: string, event?: DomainEvent): Promise<boolean> {
+    const env = { ...(event ? eventEnv(event) : {}), NODE_PATH: path };
+    for (const trigger of def.triggers) {
+      if (event && !trigger.on?.includes(event.type)) continue;
+      const nodePath = trigger.match?.nodePath;
+      if (nodePath !== undefined && !this.matchesTrigger({ nodePath }, env)) continue;
+      if (trigger.unless && this.matchesTrigger(trigger.unless, env)) continue;
+      if (trigger.wants && !await this.folderWants(trigger.wants, path)) continue;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1962,7 +2012,7 @@ export class PipelineEngine {
     let prior = await read();
     if (!prior) return true;
 
-    if (isLiveInstance(prior.status) && !await this.subjectIsIntact(prior)) {
+    if (isLiveInstance(prior.status) && !await subjectIsIntact(this.vfs, prior)) {
       await this.advanceDAG(path);
       prior = await read();
       if (!prior) return true;
@@ -2107,11 +2157,17 @@ export class PipelineEngine {
     // want of the node, which is the instance's subject vanishing, not its work removing it.
     const ended = steps.every((step) => step.node.attrs.status === 'completed' || step.node.attrs.status === 'failed' || step.node.attrs.status === 'skipped');
     const vanished = steps.some((step) => step.node.attrs.status === 'skipped' && step.node.attrs.error === TARGET_MISSING);
-    if ((!ended || vanished) && !await this.subjectIsIntact(instanceAttrs)) {
+    if ((!ended || vanished) && !await subjectIsIntact(this.vfs, instanceAttrs)) {
+      // Moved or renamed, itself or a folder above it: the work is still wanted, in a run that
+      // starts over at the new path. Announced before this run is cancelled, so an engine that
+      // stops in between loses neither; the new run waits for this one's end to replace it.
+      const def = this.definitions.get(instanceAttrs.pipelineName);
+      const now = def && await this.announceAgain(def, instancePath, instanceAttrs);
       await this.cancelVanishedInstance(instancePath, stepsPath, steps);
-      logger.info('cancelled instance, its node is gone', {
+      logger.info(now ? 'cancelled instance, its node is at another path and announced there' : 'cancelled instance, its node is gone', {
         instance: instancePath,
         path: instanceAttrs.triggerPath,
+        now,
       });
       return true;
     }
@@ -2177,7 +2233,7 @@ export class PipelineEngine {
           // 'pending' when its job went with it, and to 'waiting' when the
           // pool's sweep requeued the job (`repairStartedPooledStep`).
           if (attrs.pool) {
-            const repaired = await this.repairStartedPooledStep(instancePath, stepsPath, step.name, attrs.pool);
+            const repaired = await this.repairStartedPooledStep(instancePath, stepsPath, step.name, attrs.pool, attrs);
             if (repaired === 'pending') {
               stepMap.set(step.name, { ...attrs, status: 'pending' });
               anyQueued = true;
@@ -2339,8 +2395,6 @@ export class PipelineEngine {
    * step skipped, would finish it `completed` (ein/core#722). Whoever changed the status keeps
    * it; their write's event brings the next advance, which reads what they wrote.
    *
-   * `updateMany` for its `guard`, which it asks of the node under the lock it writes it under.
-   *
    * @returns false, with nothing written, when the status had changed.
    */
   private async writeInstanceIfStill(
@@ -2348,10 +2402,21 @@ export class PipelineEngine {
     read: PipelineStatus,
     attrs: NodeAttrsUpdate<PipelineInstanceAttrs>,
   ): Promise<boolean> {
-    const [result] = await this.vfs.updateMany<PipelineInstanceAttrs>(ADMIN_ACCESS, [instancePath], {
+    return await this.updateIfStill<PipelineInstanceAttrs>(instancePath, (now) => now.status === read, attrs);
+  }
+
+  /**
+   * Write `attrs` to the node at `path`, as long as `still` holds for what it has now.
+   *
+   * `updateMany` for its `guard`, which it asks of the node under the lock it writes it under.
+   *
+   * @returns false, with nothing written, when `still` did not hold.
+   */
+  private async updateIfStill<T extends NodeAttrs>(path: string, still: (now: T) => boolean, attrs: NodeAttrsUpdate<T>): Promise<boolean> {
+    const [result] = await this.vfs.updateMany<T>(ADMIN_ACCESS, [path], {
       attrs,
       guard: (node) => {
-        if (node.attrs.status !== read) throw new NodeVersionConflictError(node.id);
+        if (!still(node.attrs as T)) throw new NodeVersionConflictError(node.id);
       },
     });
     if (result.status === 'fulfilled') return true;
@@ -2385,25 +2450,6 @@ export class PipelineEngine {
     return true;
   }
 
-  /**
-   * True if this instance's subject node is still there, and is still the same
-   * node.
-   *
-   * One get. Identity only when the instance recorded it: one built by hand, as
-   * `pipeline-repair`'s fixtures are, can only be judged on existence.
-   */
-  private async subjectIsIntact(instance: PipelineInstanceAttrs): Promise<boolean> {
-    let id: NodeId;
-
-    try {
-      id = (await this.vfs.get(ADMIN_ACCESS, instance.triggerPath)).id;
-    } catch {
-      return false;
-    }
-
-    return instance.triggerNodeId === undefined || id === instance.triggerNodeId;
-  }
-
   /** True if the instance at `instancePath` is there and its subject node is not. */
   private async subjectVanished(instancePath: string): Promise<boolean> {
     let instance: PipelineInstanceAttrs;
@@ -2413,7 +2459,7 @@ export class PipelineEngine {
       return false;
     }
 
-    return !await this.subjectIsIntact(instance);
+    return !await subjectIsIntact(this.vfs, instance);
   }
 
   /**
@@ -2427,6 +2473,8 @@ export class PipelineEngine {
    *
    * No lifecycle event: `pipeline.instance.completed` is what downstream
    * pipelines fan out on, and there is no longer a node for them to fan out to.
+   * A trigger folded into the instance is dropped with it: `announceAgain` has taken it along
+   * where the node is elsewhere.
    */
   private async cancelVanishedInstance(
     instancePath: string,
@@ -2453,7 +2501,7 @@ export class PipelineEngine {
     }
 
     await this.vfs.update<PipelineInstanceAttrs>(ADMIN_ACCESS, instancePath, {
-      attrs: { status: 'cancelled', completedAt: Date.now() },
+      attrs: { status: 'cancelled', completedAt: Date.now(), rerun: undefined },
     });
   }
 

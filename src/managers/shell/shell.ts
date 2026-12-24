@@ -72,7 +72,7 @@ import {
 } from '../../lib/access/mod.ts';
 import type { ShellOrigin } from '../../lib/api/system.ts';
 import { BOOT_ID } from '../../lib/boot-id/mod.ts';
-import { guestMayBrowse, listConfigOptions, settingsVersion } from '../../lib/config/mod.ts';
+import { guestMayBrowse, listConfigOptions, settingsVersion, withoutSettings } from '../../lib/config/mod.ts';
 import { globToRegex, hasGlobChars } from '../../lib/glob/mod.ts';
 import { getMimeFromExt } from '../../lib/media/mod.ts';
 import { createLogger } from '../logger/mod.ts';
@@ -223,6 +223,12 @@ export type ShellConfig = {
   cols?: number;
   sessionPath: NodePath;
   env?: Record<string, string>;
+  /**
+   * The settings in `env`, and in the session's, are those another shell or a server started with:
+   * this shell takes its own from the files `/etc/bashrc` sources, and one they no longer hold, or
+   * that is another account's own, is not in its environment. `launchEnv` keeps `env` whole.
+   */
+  settingsFromFiles?: boolean;
   onPwdChange?: (path: string) => void;
   /**
    * Hands the session's new secret to the browser holding its cookie, when a command of this shell
@@ -739,7 +745,7 @@ export class Shell implements TtyIf {
     // the node is created once with it rather than created and then updated.
     // Nothing bashrc runs needs the node, only the buffers above. The create
     // primes the persist fingerprint so the first command does not repeat it.
-    await this.sourceBashrc(timer);
+    await this.sourceBashrc({ timer, opening: true });
 
     const now = Date.now();
     await this.config.vfs.create<TtyAttrs>(
@@ -804,8 +810,10 @@ export class Shell implements TtyIf {
   }
 
   /**
-   * Source /etc/bashrc, which in turn sources the two configuration layers, and the setup of each
-   * of the sign-in's groups (`rcFiles`).
+   * Source /etc/bashrc, which in turn sources the configuration layers, and the setup of each
+   * of the sign-in's groups (`rcFiles`). With `settingsFromFiles` a shell that is `opening` clears
+   * the settings it was given first; later, when commands may be running beside it, clearing is
+   * `refreshSettings`'s.
    *
    * Called again after `login`, because the user layer it reaches is
    * `$HOME/.config` and `HOME` only becomes the right one once we know who is
@@ -814,14 +822,18 @@ export class Shell implements TtyIf {
    * after authentication) but not to the Web UI, whose shell opens as guest on
    * connect and logs in afterwards.
    */
-  private async sourceBashrc(timer?: StepTimer): Promise<void> {
+  private async sourceBashrc({ timer, opening = false }: { timer?: StepTimer; opening?: boolean } = {}): Promise<void> {
     const etcPath = this.getEnv().ETC_PATH || ETC_PATH;
     // Taken before reading, so a change while it is read is seen by the next refresh.
     this.settingsSeen = await settingsVersion(this.config.vfs, etcPath);
     try {
       const files = await this.rcFiles(etcPath);
       timer?.mark('bashrc-exists');
-      if (files.length > 0) this.ctx.setEnv(Shell.withoutModuleBins(this.ctx.getEnv()));
+      if (files.length > 0) {
+        const env = this.ctx.getEnv();
+        this.ctx.setEnv(Shell.withoutModuleBins(env));
+        if (opening && this.config.settingsFromFiles) this.ctx.setEnv(this.clearedSettings(env));
+      }
       // Not `run()`: that persists the tty afterwards, and here the caller
       // decides when the tty is written — `open()` creates the node with the
       // sourced environment already in it, `login` persists once at its end.
@@ -839,6 +851,27 @@ export class Shell implements TtyIf {
   }
 
   /**
+   * What clears the settings in `env`: all of them with `settingsFromFiles`; in another shell, such
+   * as boot's, which was given some that no file holds yet, those that are declared.
+   */
+  private clearedSettings(env: Record<string, string>): Record<string, null> {
+    const kept = withoutSettings(env);
+    const keys = this.config.settingsFromFiles
+      ? Object.keys(env).filter((key) => !(key in kept))
+      : listConfigOptions().filter((option) => option.type !== 'secret').map((option) => option.key);
+    return Object.fromEntries(keys.map((key) => [key, null]));
+  }
+
+  /**
+   * Read the settings again for the account this shell has just become, so that none of the last
+   * one's own stays.
+   */
+  private async followAccount(): Promise<void> {
+    this.settingsSeen = undefined;
+    await this.refreshSettings();
+  }
+
+  /**
    * Source /etc/bashrc again when it or a layer it sources has changed since
    * it was last sourced, so a long-lived shell — a service's, the Web UI's —
    * runs its next command with the settings as they are now.
@@ -848,7 +881,8 @@ export class Shell implements TtyIf {
    * `/etc/environment` holds, or to none. Sourced in a subshell and the
    * difference copied over at once: a command starting meanwhile on this
    * shell sees the old settings or the new, never a setting cleared and not
-   * yet read back.
+   * yet read back. What was read for an account the shell is no longer is
+   * dropped: `followAccount` reads the next one's.
    */
   private async refreshSettings(): Promise<void> {
     if (!this.access) return;
@@ -860,12 +894,14 @@ export class Shell implements TtyIf {
     try {
       const files = await this.rcFiles(etcPath);
       if (files.length === 0) return;
+      const access = this.access;
       const before = this.ctx.getEnv();
       const sub = this.ctx.subContext();
-      sub.setEnv(Object.fromEntries(listConfigOptions().filter((option) => option.type !== 'secret').map((option) => [option.key, null])));
+      sub.setEnv(this.clearedSettings(before));
       sub.setEnv(Shell.withoutModuleBins(before));
       for (const file of files) await shellSetup.run(true, () => this.executor.execute(`source "${file}"`, sub));
 
+      if (this.access !== access || this.ctx.getEnv().HOME !== before.HOME) return;
       const after = sub.getEnv();
       const changed: Record<string, string | null> = {};
       for (const [name, value] of Object.entries(after)) if (before[name] !== value) changed[name] = value;
@@ -876,6 +912,8 @@ export class Shell implements TtyIf {
       }
       logger.debug('settings re-read', { tty: this.name, changed: Object.keys(changed) });
     } catch (error) {
+      // The next command tries again.
+      this.settingsSeen = undefined;
       logger.error('failed to re-read settings', { tty: this.name, error });
     }
   }
@@ -1351,6 +1389,7 @@ export class Shell implements TtyIf {
     // HOME now names the person who just signed in, so their $HOME/.config has
     // somewhere to be read from.
     await this.sourceBashrc();
+    await this.followAccount();
 
     await this.persist();
 
@@ -1398,6 +1437,7 @@ export class Shell implements TtyIf {
     const env = { USER: username, HOME: homePath(username), UID: access.uid.toString(), GID: String(access.gid) };
     this.ctx.setEnv(env);
     if (account) await this.sourceBashrc();
+    await this.followAccount();
     await this.persist();
 
     if (session) {
@@ -1657,6 +1697,7 @@ export class Shell implements TtyIf {
       SID: this.access.sid?.toString() || '',
       HOME: homePath(GUEST_USERNAME),
     });
+    await this.followAccount();
 
     await this.persist();
 

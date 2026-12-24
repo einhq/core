@@ -1,5 +1,5 @@
-import { effect, signal } from '@preact/signals-react';
-import type { ConfigEntry, ControlAnswer, DeviceSummary, GroupEntry, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage } from '@ein/api';
+import { computed, effect, signal } from '@preact/signals-react';
+import type { ConfigEntry, ControlAnswer, DeviceSummary, GroupEntry, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage, UserEntry } from '@ein/api';
 import { fileUrl } from '../lib/file-url.ts';
 import { shq } from '../lib/shquote.ts';
 import {
@@ -66,11 +66,15 @@ export const showOnNearby = signal(false);
 export const showOnNearbyFiles = signal(false);
 
 /**
- * The groups the user may show things as on a screen or in the whole sign-in (`show-as`): theirs
- * that name an audience, neither the administrators', guests', nor a feature's (`ssh`,
- * `sudo`, one a module is kept to), nor their own account's; `null` until they are read.
+ * The groups the user may show things as on a screen or in the whole sign-in (`show-as`): theirs,
+ * or for the administrator everyone's, that name an audience, neither the administrators', guests', nor a feature's (`ssh`,
+ * `sudo`, one a module is kept to), nor an account's own; `null` until they are read.
  */
 export const showAsGroups = signal<GroupEntry[] | null>(null);
+
+/** The administrator's uid and its group's gid (`ADMIN_UID`, `ADMIN_GID` in core). */
+const ADMIN_UID = 0;
+const ADMIN_GID = 0;
 
 /** Where this browser keeps the group the user shows things as on a screen, one per account. */
 const showAsKey = (username: string) => `ein.show-as.${username}`;
@@ -97,11 +101,26 @@ export function setShowAs(groupname: string | null) {
 }
 
 /**
+ * Whether the account is the administrator or in its group, as whom nothing goes to a screen or
+ * speaker: only what one of its groups may see does.
+ */
+export const showsOnlyAsGroup = computed(() => {
+  const user = currentUser.value;
+  return user !== null && !user.showAs && (user.uid === ADMIN_UID || user.gids.includes(ADMIN_GID));
+});
+
+/**
  * The group a screen or speaker is given things as, by name: the one chosen (`showAsGroupname`),
  * unless the whole sign-in shows things as a group (`show-as --session`), which every command of it
- * already does.
+ * already does. Throws for an account that shows things only as a group and has chosen none.
  */
-const chosenShowAs = (): string | null => currentUser.peek()?.showAs ? null : showAsGroupname.peek();
+const chosenShowAs = (): string | null => {
+  if (currentUser.peek()?.showAs) return null;
+  if (showsOnlyAsGroup.peek() && !showAsGroupname.peek()) {
+    throw new Error('Nothing is shown on a screen as the administrator. Choose a group under “Show as”: the screen shows only what it may see.');
+  }
+  return showAsGroupname.peek();
+};
 
 /** `command` run showing things as the group chosen (`chosenShowAs`), when one is. */
 const shownAs = (command: string): string => {
@@ -112,9 +131,12 @@ const shownAs = (command: string): string => {
 const readShowAsGroups = async (): Promise<void> => {
   const user = currentUser.peek();
   const groups = await execFrameCommand<GroupEntry[]>('group-list').catch(() => []);
+  // The administrator shows things as any group, so the accounts' own are told by their names.
+  const administrator = user?.uid === ADMIN_UID;
+  const accounts = new Set([user?.username, ...(administrator ? (await execFrameCommand<UserEntry[]>('user-list').catch(() => [])).map((each) => each.username) : [])]);
   const SHOWN_ROLES: (GroupEntry['role'] | undefined)[] = [undefined, 'everyone'];
   showAsGroups.value = groups
-    .filter((group) => user?.gids.includes(group.gid) && !group.feature && SHOWN_ROLES.includes(group.role) && group.groupname !== user.username)
+    .filter((group) => (administrator || user?.gids.includes(group.gid)) && !group.feature && SHOWN_ROLES.includes(group.role) && !accounts.has(group.groupname))
     .sort((a, b) => (a.title || a.groupname).localeCompare(b.title || b.groupname));
 };
 

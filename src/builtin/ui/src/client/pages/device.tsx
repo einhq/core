@@ -325,7 +325,8 @@ export default function DevicePage() {
         pattern='device'
         flowContent
         actions={{
-          access: info.path,
+          // Members of the devices group change it under Edit; anyone else it is shared with has no Edit.
+          access: member ? undefined : info.path,
           edit: member ? () => setEditing(true) : undefined,
           items: member ? [{ label: 'Forget', icon: 'trash', color: 'red', onClick: () => void forget() }] : undefined,
         }}

@@ -84,6 +84,8 @@ import { deviceApp, deviceConfig, deviceCreate, deviceForget, deviceKey, deviceL
 import { streamFile } from './devices/stream-file.ts';
 import { streamPage } from './devices/stream-page.ts';
 import { relate, unrelate } from './node/relate.ts';
+import { pathFollower } from './node/path-follower.ts';
+import { pathMoved } from './node/path-moved.ts';
 import { relationsGuard } from './node/relations-guard.ts';
 import { star } from './node/star.ts';
 import { trash } from './node/trash.ts';
@@ -376,6 +378,8 @@ export const COMMAND_NAMES: CmdFunction[] = [
   streamPage,
   relate,
   unrelate,
+  pathFollower,
+  pathMoved,
   relationsGuard,
   label,
   labels,

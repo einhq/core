@@ -45,22 +45,28 @@ type PriorityPoolConfig = PoolConfig & {
    * Zero turns the gate off and makes this a plain `Pool`.
    */
   reserved?: number;
+  /** How long background work is stuck before the safety valve lets it past the cap; see `stuck`. */
+  stuckAfterMs?: number;
 };
 
 /**
- * Safety valve: a background acquisition parked this long is admitted anyway.
+ * Safety valve: background acquisitions parked this long are admitted past the
+ * cap, when background work is stuck (`stuck`) rather than slow.
  *
  * A background caller can hold one connection while acquiring a second — a
  * checked-out client inside a transaction, while the same step goes on doing
  * VFS work through `pool.query()`. If enough background
  * callers did that at once they would each hold a connection while waiting for
  * one the others are holding, and the gate would be the thing that made it a
- * deadlock rather than a slowdown. With a handful of background tasks against
- * the cap that cannot happen, but "cannot happen" is not a property this file
- * can enforce, and a valve that degrades to first-come-first-served is cheaper
- * than a hang. Long enough that ordinary saturation never reaches it.
+ * deadlock rather than a slowdown. A valve that degrades to
+ * first-come-first-served is cheaper than a hang. Statements that merely take
+ * long do not open it, however long the wait: the cap is what keeps them from
+ * taking the interactive reserve.
  */
-const BACKGROUND_WAIT_TIMEOUT_MS = 30_000;
+const STUCK_AFTER_MS = 30_000;
+
+/** How often an acquisition parked past that asks again. */
+const STUCK_CHECK_MS = 1_000;
 
 const logger = createLogger('pg-pool');
 
@@ -88,7 +94,7 @@ export type PriorityPoolStats = {
    */
   backgroundWaitMsTotal: number;
   backgroundWaits: number;
-  /** Times the safety valve fired. Anything but zero is worth reading about. */
+  /** Acquisitions the safety valve let past the cap. Anything but zero is worth reading about. */
   backgroundTimeouts: number;
 };
 
@@ -98,15 +104,19 @@ type ConnectCallback = (err: Error | undefined, client: PoolClient | undefined, 
 export class PriorityPool extends Pool {
   private readonly maxConnections: number;
   private readonly reserved: number;
+  private readonly stuckAfterMs: number;
 
   private inside: Record<PgWorkClass, number> = { interactive: 0, background: 0 };
   private gated: ((admitted: 'granted' | 'timeout') => void)[] = [];
   /**
-   * Which class checked a client out. A client is checked out to exactly one
-   * caller at a time, so the client is an unambiguous key, and weak so a
-   * connection the pool removes takes its entry with it.
+   * Which class checked a client out, for the clients that are out. A client is
+   * checked out to exactly one caller at a time, so it is an unambiguous key.
    */
-  private classOf = new WeakMap<PoolClient, PgWorkClass>();
+  private classOf = new Map<PoolClient, PgWorkClass>();
+  /** When background work last got a connection or gave one back, by `performance.now()`. */
+  private backgroundMovedAt = 0;
+  /** When a client last finished a statement or was checked out, by `performance.now()`. */
+  private quietSince = new WeakMap<PoolClient, number>();
 
   private waitMsTotal = 0;
   private waits = 0;
@@ -116,12 +126,14 @@ export class PriorityPool extends Pool {
     super(config);
     this.maxConnections = config.max ?? 10;
     this.reserved = Math.max(0, Math.min(config.reserved ?? 0, this.maxConnections - 1));
+    this.stuckAfterMs = config.stuckAfterMs ?? STUCK_AFTER_MS;
 
     // The event rather than wrapping `client.release`: `Pool.query()` acquires
     // and releases internally, so a wrapper installed on the way out of
     // `connect()` would miss every `pool.query()` caller — which is most
     // registry traffic. `_release` emits this unconditionally, including for a
     // client it is about to discard.
+    this.on('connect', (client: PoolClient) => client.on('drain', () => this.quietSince.set(client, performance.now())));
     this.on('release', (_err: Error | undefined, client: PoolClient) => this.settle(client));
 
     // A client that is not checked out — idle, or being closed after a release — reports a lost
@@ -189,10 +201,27 @@ export class PriorityPool extends Pool {
     }
 
     this.classOf.set(client, workClass);
+    this.quietSince.set(client, performance.now());
+    if (workClass === 'background') this.backgroundMovedAt = performance.now();
     return client;
   }
 
-  /** Park until the gate opens, or until the valve fires. Counts as admitted either way. */
+  /**
+   * Whether background work may be waiting on itself: for `stuckAfterMs` no connection has moved to
+   * or from it, and one it holds has run no statement, so its holder may be the one parked. A
+   * connection that is running a statement comes back by itself.
+   */
+  private stuck(): boolean {
+    const before = performance.now() - this.stuckAfterMs;
+    if (this.backgroundMovedAt > before) return false;
+    for (const [client, workClass] of this.classOf) {
+      if (workClass !== 'background' || (client as PoolClient & { readyForQuery?: boolean }).readyForQuery === false) continue;
+      if ((this.quietSince.get(client) ?? 0) <= before) return true;
+    }
+    return false;
+  }
+
+  /** Park until the gate opens, or until the valve does. Counts as admitted either way. */
   private waitForAdmission(): Promise<void> {
     const startedAt = performance.now();
     this.waits++;
@@ -211,19 +240,24 @@ export class PriorityPool extends Pool {
         if (how === 'timeout') {
           this.timeouts++;
           this.inside.background++;
-          const index = this.gated.indexOf(finish);
-          if (index >= 0) this.gated.splice(index, 1);
         }
         resolve();
       };
 
-      const timer = setTimeout(() => finish('timeout'), BACKGROUND_WAIT_TIMEOUT_MS);
-      // Never a reason to keep the process alive for a parked background query.
-      try {
-        Deno.unrefTimer(timer as unknown as number);
-      } catch {
-        // Not Deno, or the API moved — the valve still works, it just counts as work.
-      }
+      let timer: ReturnType<typeof setTimeout>;
+      const checkAfter = (ms: number) => {
+        timer = setTimeout(() => {
+          if (this.stuck()) this.openValve();
+          else checkAfter(Math.min(STUCK_CHECK_MS, this.stuckAfterMs));
+        }, ms);
+        // Never a reason to keep the process alive for a parked background query.
+        try {
+          Deno.unrefTimer(timer as unknown as number);
+        } catch {
+          // Not Deno, or the API moved — the valve still works, it just counts as work.
+        }
+      };
+      checkAfter(this.stuckAfterMs);
 
       this.gated.push(finish);
     });
@@ -238,7 +272,13 @@ export class PriorityPool extends Pool {
 
     this.classOf.delete(client);
     this.inside[workClass]--;
+    if (workClass === 'background') this.backgroundMovedAt = performance.now();
     this.grant();
+  }
+
+  /** Everything parked goes in: whose turn would let a stuck holder on is not known here. */
+  private openValve(): void {
+    for (const admit of this.gated.splice(0)) admit('timeout');
   }
 
   private grant(): void {

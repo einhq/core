@@ -18,6 +18,9 @@ export { type CommandResult, type ExecOptions, ShellClient } from '../testing/sh
 /* How long to wait for what must come, and what work costs, on a loaded machine */
 export { PATIENCE_MS, threadCpuMs } from '../testing/patience.ts';
 
+/* A test in a time zone, and with the clock where it says */
+export { atClock, testInZone } from '../testing/clock.ts';
+
 /* Assertions */
 export {
   assertErrorContains,

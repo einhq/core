@@ -1,7 +1,7 @@
 import HeadlessXterm from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { ADMIN_ACCESS, GUEST_UID } from '../../../lib/access/mod.ts';
-import { readSettings } from '../../../lib/config/mod.ts';
+import { readSystemSettings } from '../../../lib/config/mod.ts';
 import { createLogger } from '../../../managers/logger/mod.ts';
 import { InteractiveShell } from '../../../managers/shell/interactive-shell.ts';
 import type { ResourceHandleIf } from '../../../registries/types.ts';
@@ -46,8 +46,8 @@ type InteractiveTerminalAttachOptions = {
 
 type InteractiveTerminalRegistryConfig = Omit<ShellWebSocketHandlerConfig, 'sessionPath' | 'from'>;
 
-export function terminalReconnectGraceMs(env: Record<string, string>): number {
-  const raw = env.CFG_TERMINAL_RECONNECT_GRACE_SEC;
+export function terminalReconnectGraceMs(settings: Readonly<Record<string, string>>): number {
+  const raw = settings.CFG_TERMINAL_RECONNECT_GRACE_SEC;
   if (raw === undefined || raw === '') return DEFAULT_TERMINAL_RECONNECT_GRACE_MS;
 
   const seconds = Number(raw);
@@ -209,10 +209,10 @@ export class InteractiveTerminalRegistry {
 
   private async graceMs(): Promise<number> {
     if (this.reconnectGraceMs !== undefined) return this.reconnectGraceMs;
-    const settings = await readSettings({ sys: { vfs: this.config.vfs }, env: this.config.env }, ADMIN_ACCESS, { user: false })
+    const settings = await readSystemSettings(this.config.vfs)
       .catch((error) => {
-        logger.error('terminal reconnect grace falls back to the environment', { error: errorMessage(error) });
-        return this.config.env;
+        logger.error('terminal reconnect grace falls back to its default', { error: errorMessage(error) });
+        return {};
       });
     return terminalReconnectGraceMs(settings);
   }
@@ -260,6 +260,7 @@ class RetainedInteractiveTerminal {
     this.terminal.loadAddon(this.serializer);
     this.shell = new InteractiveShell({
       ...config,
+      settingsFromFiles: true,
       origin: 'terminal',
       onPwdChange: (path) => this.handlePwd(path),
       onHandover: (token) => this.handleHandover(token),
