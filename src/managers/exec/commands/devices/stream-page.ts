@@ -90,14 +90,14 @@ export const streamPage = async (cmd: Command): CmdReturn => {
     await cmd.writeError(`stream-page: ${streamer}: ${run.stderr.trim() || `exit ${run.code}`}\n`);
     return run.code;
   }
-  const { id, path, remote, hls } = JSON.parse(run.stdout) as StreamedPage;
+  const { id, path, remote, hls, live } = JSON.parse(run.stdout) as StreamedPage;
   if (!remote || !hls) {
     await cmd.writeError(`stream-page: ${streamer} gives no form for a screen near the browser (remote, hls)\n`);
     return 1;
   }
 
-  if (cmd.json) await cmd.writeJSON({ id, path, remote, hls } satisfies StreamedPage);
-  else await cmd.writeLn(`${id}  ${path}.mp4  ${path}.ts  ${remote}  ${hls}`);
+  if (cmd.json) await cmd.writeJSON({ id, path, remote, hls, ...(live ? { live } : {}) } satisfies StreamedPage);
+  else await cmd.writeLn(`${id}  ${path}.mp4  ${path}.ts  ${remote}  ${hls}${live ? `  ${live}` : ''}`);
   return 0;
 };
 
@@ -123,5 +123,5 @@ streamPage.spec = {
     'stream-page --message page-3f2a9c41d07b5e18 \'{"seek":80}\'',
   ],
   returns:
-    "id: the stream's, for --press, --state and --message; path: its stream nodes <path>.mp4 and <path>.ts, the caller's; remote: the MP4 for a screen near a browser; hls: the live HLS playlist; those two without signing in, until nobody has read it for a while. --press, --message: ok. --state: what the page says it shows (title, path, kind, position, media with time, duration and paused), or null.",
+    "id: the stream's, for --press, --state and --message; path: its stream nodes <path>.mp4 and <path>.ts, the caller's; remote: the MP4 for a screen near a browser; hls: the live HLS playlist; live: the endless MP4 for a Cast screen, where the command makes one; those three without signing in, until nobody has read it for a while. --press, --message: ok. --state: what the page says it shows (title, path, kind, position, media with time, duration and paused), or null.",
 };

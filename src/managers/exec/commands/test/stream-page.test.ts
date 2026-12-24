@@ -33,7 +33,7 @@ Deno.test({ name: 'stream-page', sanitizeResources: false, sanitizeOps: false },
             `[ "$1" = press ] && echo "$2 $3 $4" > /tmp/pressed && exit 0\n` +
               `[ "$1" = state ] && echo '{"title":"IMG_0001.jpg","position":"3 of 31"}' && exit 0\n` +
               `[ "$1" = message ] && echo "$2 $3" > /tmp/told && exit 0\n` +
-              `[ "$1" = start ] && [ "$2" = '/media?q=sailboat&slideshow=screen' ] && echo '{"id":"page-1","path":"/live/abc","remote":"/live/def/screen.mp4","hls":"/live/def/index.m3u8"}'\n`,
+              `[ "$1" = start ] && [ "$2" = '/media?q=sailboat&slideshow=screen' ] && echo '{"id":"page-1","path":"/live/abc","remote":"/live/def/screen.mp4","hls":"/live/def/index.m3u8","live":"/live/def/live.mp4"}'\n`,
           ),
         );
       } finally {
@@ -50,6 +50,7 @@ Deno.test({ name: 'stream-page', sanitizeResources: false, sanitizeOps: false },
           path: '/live/abc',
           remote: '/live/def/screen.mp4',
           hls: '/live/def/index.m3u8',
+          live: '/live/def/live.mp4',
         });
         const file = await streamer.exec('stream-page /opt/bin/fake-stream');
         assertEquals(file.success, false);

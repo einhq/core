@@ -972,7 +972,9 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
       const page = await execCommand<StreamedPage>(shownAs(`stream-page ${shq(form.page)}`));
       stream = page.id;
       item = {
-        url: address(`${page.path}.mp4`),
+        // The screen is not signed in, so never the stream nodes at `path`; a streamer with no endless
+        // MP4 gives the one that says it lasts a day.
+        url: address(page.live ?? page.remote),
         type: 'video/mp4',
         title: target.title,
         live: true,

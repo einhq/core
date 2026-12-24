@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.40
+MODULE_API_VERSION 0.16.41
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -1473,7 +1473,7 @@ src/lib/api/mod.ts StorageTier c986b68fc0db bytesPerDay=c3b39afb60fd,daysUntilFu
 src/lib/api/mod.ts StoryboardRendition 0d8fdf517ec9 columns=03d908b52c17,maxTiles=20eceeda8f93,minInterval=073eadf9c3db,quality=f53f72d7683c,tile=b4392b86f5e2
 src/lib/api/mod.ts StreamInfo ac9c56065442 audio=dd6b7c7de43b,codec=44de2b8e40b6,fps=a6dd5c29456f,height=64579e3c11b3,mimetype=fc3dc85c3380,width=a3309c29fc2e
 src/lib/api/mod.ts StreamedFile 5abc4fc78c7e captions=a2a961ddbc12,id=752fa5797ebe,title=f6007128d157,type=e22be5ee8605,url=53273d06d6ef
-src/lib/api/mod.ts StreamedPage a9720b2f0a28 hls=fbd0e8da9119,id=752fa5797ebe,path=3fd20668ef6e,remote=e07a301c76b1
+src/lib/api/mod.ts StreamedPage d4eb2cfcda42 hls=fbd0e8da9119,id=752fa5797ebe,live=40163844fc2d,path=3fd20668ef6e,remote=e07a301c76b1
 src/lib/api/mod.ts SubjectEntry 0565fcbee9e5 error=03c9a5b2b69b,ids=9122864f7055,match=da2b6926c5b0,path=c29ab32b39f5,ref=5bab60719c93,truncated=3ea297a2e647
 src/lib/api/mod.ts SubjectListing fa4b7e68258d subjects=d0ef21a7668d
 src/lib/api/mod.ts SubjectMatch 01cef5f7c778 attr=5043d8c692fc,value=5647ee15e4bf

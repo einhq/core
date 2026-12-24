@@ -337,11 +337,12 @@ export type ControlAnswer = { value: DeviceValue; message?: string };
  * (the media service's `page-stream start`). `<path>.mp4` (fragmented MP4, for Cast) and
  * `<path>.ts` (MPEG-TS) are its stream nodes, the caller's to read; anyone with the paths reads
  * `remote` (an MP4 whose header says it lasts a day, which Chrome hands a screen near it) or the live
- * HLS playlist `hls` (which Safari hands an AirPlay screen) without signing in, at whatever address
+ * HLS playlist `hls` (which Safari hands an AirPlay screen) or `live` (the endless MP4, for a screen
+ * Google's Cast script reaches; absent from a streamer that makes none) without signing in, at whatever address
  * EiN is reached at, until nobody has read it for a while. `id` is the stream's, which
  * `stream-page --press <id> <key>` presses keys in the page by.
  */
-export type StreamedPage = { id: string; path: string; remote: string; hls: string };
+export type StreamedPage = { id: string; path: string; remote: string; hls: string; live?: string };
 
 /**
  * A key a page takes from a screen's controls: the key as the media service presses it
