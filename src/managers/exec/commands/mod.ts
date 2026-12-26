@@ -127,6 +127,7 @@ import { audit } from './vfs/audit.ts';
 import { accessLog } from './vfs/access-log.ts';
 import { accessLogPurge } from './vfs/access-log-purge.ts';
 import { unmount } from './vfs/unmount.ts';
+import { restoreCheck } from './vfs/restore-check.ts';
 import { tierRepair } from './vfs/tier-repair.ts';
 import { volatileCheck } from './vfs/volatile-check.ts';
 import { mknode } from './node/mknode.ts';
@@ -349,6 +350,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   positionSet,
   resolveId,
   reachCheck,
+  restoreCheck,
   tierRepair,
   volatileCheck,
   audit,

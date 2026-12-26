@@ -2,7 +2,8 @@
  * PgBlobRegistry - PostgreSQL large object storage backend
  *
  * File content is stored as PostgreSQL large objects. A mapping table
- * ${prefix}_blobs tracks node_id -> OID associations.
+ * ${prefix}_blobs tracks node_id -> OID associations, and ${prefix}_blobs_unrecorded
+ * the objects whose new content is not recorded on their node yet.
  *
  * Large object operations (lo_*) must occur within a transaction.
  */
@@ -16,7 +17,7 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 import { ensureResource, type ResourceMode, ResourceNotFoundError, type ResourceOptions } from '../types.ts';
 import { PgBlobHandle } from './pg-blob-handle.ts';
-import type { BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
+import type { BlobRegistryIf, BlobStat, BlobStatX, Settle } from './types.ts';
 
 // PostgreSQL large object mode flags
 const INV_READ = 0x00040000;
@@ -31,6 +32,8 @@ export class PgBlobRegistry implements BlobRegistryIf {
   private initialized = false;
   /** Held over each change of an object, by its node id: PostgreSQL refuses two at once. */
   private locks = new IdLockManager();
+  /** By node id, the notes `init` found of new content that is not recorded yet. */
+  private finishedNotes = new Map<string, string>();
 
   constructor(private config: PgBlobRegistryConfig) {}
 
@@ -38,7 +41,15 @@ export class PgBlobRegistry implements BlobRegistryIf {
     return `${this.config.prefix}_blobs`;
   }
 
-  /** Brings the table to the registry's schema version; see `src/lib/pg/schema.ts`. */
+  /** A note for each object `replace` gave new content, until that is settled. */
+  private get unrecordedTable(): string {
+    return `${this.config.prefix}_blobs_unrecorded`;
+  }
+
+  /**
+   * Brings the tables to the registry's schema version (see `src/lib/pg/schema.ts`), and reads which
+   * objects a stop left with new content that is not recorded.
+   */
   async init(): Promise<void> {
     if (this.initialized) return;
 
@@ -56,10 +67,44 @@ export class PgBlobRegistry implements BlobRegistryIf {
               loid OID NOT NULL
             )
           `),
+      }, {
+        name: 'unrecorded content',
+        run: async (client) =>
+          void await client.query(`
+            CREATE TABLE IF NOT EXISTS ${this.unrecordedTable} (
+              node_id TEXT PRIMARY KEY,
+              note TEXT NOT NULL
+            )
+          `),
       }],
     });
 
+    const { rows } = await this.config.pool.query<{ node_id: string; note: string }>(`SELECT node_id, note FROM ${this.unrecordedTable}`);
+    this.finishedNotes = new Map(rows.map(({ node_id, note }) => [node_id, note]));
+
     this.initialized = true;
+  }
+
+  finished(): string[] {
+    return [...this.finishedNotes.keys()];
+  }
+
+  async settleFinished(id: string): Promise<void> {
+    const note = this.finishedNotes.get(id);
+    if (note === undefined) return;
+    await this.settle(id, note);
+    this.finishedNotes.delete(id);
+  }
+
+  /**
+   * Removes `note` of `id`, unless newer content has put its own there. The commit does not wait for the
+   * disk: a note that comes back after a power cut has the next start record the same content again.
+   */
+  private async settle(id: string, note: string): Promise<void> {
+    await this.config.pool.query(
+      `DELETE FROM ${this.unrecordedTable} WHERE node_id = $1 AND note = $2 RETURNING set_config('synchronous_commit', 'off', true)`,
+      [id, note],
+    );
   }
 
   async dispose(): Promise<void> {}
@@ -117,8 +162,11 @@ export class PgBlobRegistry implements BlobRegistryIf {
    * Empties and writes the object in one transaction. A reader's statement sees it as it was before
    * or after; one that reads content longer than a chunk takes several, and may see some of each.
    * The transaction, and a connection, are held until the last of a stream has come.
+   * @returns what to call once the new content is recorded: a note of it is committed with the content,
+   * and stays until then
    */
-  async replace(id: string, content: Content, _opts: ResourceOptions): Promise<void> {
+  async replace(id: string, content: Content, _opts: ResourceOptions): Promise<Settle> {
+    const note = crypto.randomUUID();
     await this.locks.withLocks([id], async () => {
       await this.make(id);
       const client = await this.config.pool.connect();
@@ -131,6 +179,10 @@ export class PgBlobRegistry implements BlobRegistryIf {
           await client.query('SELECT lo_put($1, $2, $3)', [loid, at, Buffer.from(chunk)]);
           at += chunk.length;
         }
+        await client.query(
+          `INSERT INTO ${this.unrecordedTable} (node_id, note) VALUES ($1, $2) ON CONFLICT (node_id) DO UPDATE SET note = EXCLUDED.note`,
+          [id, note],
+        );
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -139,6 +191,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
         client.release();
       }
     });
+    return () => this.settle(id, note);
   }
 
   async exists(id: string): Promise<boolean> {
@@ -253,7 +306,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
     return await this.locks.withLocks([id], () => this.remove(id));
   }
 
-  /** Removes the object of `id` and its row; false when there was none. */
+  /** Removes the object of `id`, its row and its note; false when there was none. */
   private async remove(id: string): Promise<boolean> {
     const client = await this.config.pool.connect();
     try {
@@ -268,7 +321,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
       }
       await client.query('SELECT lo_unlink($1)', [row.rows[0].loid]);
       await client.query(
-        `DELETE FROM ${this.lobTable} WHERE node_id = $1`,
+        `WITH noted AS (DELETE FROM ${this.unrecordedTable} WHERE node_id = $1) DELETE FROM ${this.lobTable} WHERE node_id = $1`,
         [id],
       );
       await client.query('COMMIT');

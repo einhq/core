@@ -48,6 +48,9 @@ export function isRawExtension(filename: string): boolean {
   return RAW_IMAGE_EXTENSIONS.has(extname(filename).slice(1).toLowerCase());
 }
 
+/** The first extension of a camera RAW mimetype, without its dot, or undefined for any other. */
+export const getRawExtensionOf = (mimetype: string): string | undefined => [...RAW_IMAGE_MIMETYPE_BY_EXTENSION].find(([, raw]) => raw === mimetype)?.[0];
+
 /** The RAW mimetype the filename's extension names (case-insensitive), or undefined for any other name. */
 export function getRawMimeFromName(filename: string): string | undefined {
   return RAW_IMAGE_MIMETYPE_BY_EXTENSION.get(extname(filename).slice(1).toLowerCase());

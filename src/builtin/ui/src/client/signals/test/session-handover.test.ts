@@ -34,9 +34,17 @@ const fakeServer = (answers: (number | undefined)[], tookMs = 0) => {
 };
 
 Deno.test('a handover the server fails or that does not reach it is asked for again with the same token', async () => {
-  const server = fakeServer([500, undefined, 502, 204]);
+  const server = fakeServer([500, undefined, 502, 204, 204]);
   assertEquals(await exchangeHandover(TOKEN, { io: server.io }), true);
-  assertEquals(server.bodies, Array(4).fill({ handover: TOKEN }));
+  assertEquals(server.bodies, Array(5).fill({ handover: TOKEN }));
+});
+
+Deno.test('a handover taken is asked for once more, which only a refusal makes a failure', async () => {
+  for (const [again, taken] of [[204, true], [500, true], [undefined, true], [403, false]] as const) {
+    const server = fakeServer([204, again]);
+    assertEquals(await exchangeHandover(TOKEN, { io: server.io }), taken);
+    assertEquals([server.bodies.length, server.clock()], [2, 0]);
+  }
 });
 
 Deno.test('a refused handover is not asked for again', async () => {
@@ -61,9 +69,11 @@ Deno.test("a handover that keeps failing is given up within the token's minute",
 });
 
 Deno.test('a handover asked for without a retry is asked for once', async () => {
-  const server = fakeServer([500, 204]);
-  assertEquals(await exchangeHandover(TOKEN, { retry: false, io: server.io }), false);
-  assertEquals(server.bodies.length, 1);
+  for (const status of [500, 204]) {
+    const server = fakeServer([status, 204]);
+    assertEquals(await exchangeHandover(TOKEN, { retry: false, io: server.io }), status === 204);
+    assertEquals(server.bodies.length, 1);
+  }
 });
 
 /** Someone signed in on a page whose `GET /__session` is answered by `answer`; hands `run` the addresses the page was loaded again at. */

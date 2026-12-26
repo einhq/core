@@ -233,6 +233,21 @@ export class TieredFileRegistry implements FileRegistryIf {
     return before;
   }
 
+  /** The ids the disk tier has a file for. */
+  listDisk(): Promise<AsyncIterable<string>> {
+    return this.disk.list();
+  }
+
+  /** What the disk tier has of `id`; undefined when nothing. */
+  async statDisk(id: string): Promise<FileStat | undefined> {
+    return await this.disk.exists(id) ? await this.disk.stat(id) : undefined;
+  }
+
+  /** `statDisk` with the hash and the mimetype of its bytes, which are read. */
+  async statXDisk(id: string): Promise<FileStatX | undefined> {
+    return await this.disk.exists(id) ? await this.disk.statX(id) : undefined;
+  }
+
   /** Has the disk itself take what the disk tier has of `id`, so that a power cut leaves it there: the tiers may be on two disks. */
   async syncDisk(id: string): Promise<void> {
     const { path } = await this.disk.stat(id);

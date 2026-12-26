@@ -92,6 +92,31 @@ export type VolatileCheck = {
 };
 
 /**
+ * `restore-check`: the files on the disk tier compared with the nodes, which do not agree after a database
+ * was restored from an earlier moment than the files are of.
+ */
+export type RestoreCheck = {
+  /** Nodes whose content was looked for. */
+  checked: number;
+  /** Stored files without a node: they came later than the database, or were left without one before. */
+  unowned: { files: number; bytes: number };
+  /** With `--apply`, the files of `unowned` that are nodes in `folder` now. */
+  adopted: number;
+  /** The folder of `--to`, when files were put there. */
+  folder?: string;
+  /** Paths of the files whose bytes are gone, deleted later than the database. */
+  missing: string[];
+  /** Paths of the files with other bytes than their node tells of, written later than the database; with `--apply` the node tells of them now. */
+  changed: string[];
+  /** Paths of the files of another length than their node tells of, and no newer than it: damaged where they lie, and never recorded. */
+  damaged: string[];
+  /** Files that could not be asked about, adopted or recorded: left as they are. */
+  failed: number;
+  /** False when the run was stopped, or left a file for later that was written just now. */
+  complete: boolean;
+};
+
+/**
  * `tier-repair`: the files made from others, versions and renditions, whose bytes nothing makes again
  * and that are not recorded as being on the disk tier.
  */

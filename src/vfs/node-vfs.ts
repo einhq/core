@@ -16,6 +16,7 @@ import type {
 } from '../registries/pool/types.ts';
 import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry } from '../registries/queue/types.ts';
 import type { TrackSummary } from '../registries/track/types.ts';
+import type { FileStatX } from '../registries/file/types.ts';
 import { ResourceHandleIf, ResourceMode, ResourceStat } from '../registries/types.ts';
 import { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
 import type { AggregateBucket, LinkEntry, NodeAggregateQuery, NodeQuery, NodeQueryEntry, ParentLink, PositionCell, PositionGridQuery, ResolvedPath } from './query.ts';
@@ -41,6 +42,7 @@ import {
   RenameMove,
   TreeEntry,
   UnlinkTarget,
+  UnownedFile,
   UpdateManyOptions,
 } from './types.ts';
 import type { Content } from '../registries/content.ts';
@@ -48,6 +50,7 @@ import type { IndexDecl } from '../lib/contributions/types.ts';
 import type { AuditQuery, AuditRecord } from './audit.ts';
 import type { AccessLogPurge, AccessLogQuery, AccessRecord } from '../lib/api/audit.ts';
 import type { IdNamed, NamedId, OwnerRelease, ReleasedOwner } from './node-store.ts';
+import type { FileAttrs } from './types/file.ts';
 
 /**
  * The virtual filesystem as a module is given it (`cmd.sys.vfs`): every operation takes the
@@ -689,6 +692,26 @@ export interface NodeVFS extends ModuleVFS {
     ref: NodeReference,
     opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId },
   ): Promise<'disk' | 'volatile'>;
+
+  /**
+   * The files on the disk tier that no node has, in no order: those that came after the dump a database
+   * was restored from. One whose node was deleted, and whose bytes are yet to go, is not among them. An
+   * administrator's.
+   */
+  unownedFiles(access: Access): AsyncIterable<UnownedFile>;
+
+  /**
+   * Make a node for one of `unownedFiles` under `parentRef`, with its id, so that the bytes stay
+   * where they are: a stop leaves the file without a node, or whole. Owned by who owns the parent. The
+   * name is what `name` answers to what the bytes are. An error for an id that has a node, or no bytes.
+   */
+  adoptFile(
+    access: Access,
+    id: NodeId,
+    parentRef: NodeReference,
+    name: (file: FileStatX) => string,
+    opts?: NodeResolveOptions,
+  ): Promise<Node<FileAttrs>>;
 
   /** The store's name, for debugging and logging */
   readonly name: string;

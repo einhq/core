@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.49
+MODULE_API_VERSION 0.16.50
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -1447,6 +1447,7 @@ src/lib/api/mod.ts ReachMismatch 1dccb9967873 byPath=6449a374f07f,byReach=4bcb12
 src/lib/api/mod.ts RelationAttrs e6411206cd02 relation=98f66278c4b9
 src/lib/api/mod.ts RenditionKind 841bbd2055f9
 src/lib/api/mod.ts RenditionTable 4e8a2e97d29f audio=3381d0f28bb4,image=4d210ce30ecc,storyboard=83c36bb52a72,video=ebc1ae0b9464
+src/lib/api/mod.ts RestoreCheck 2a210f029949 adopted=3f928be291f2,changed=4c5b32d19bd2,checked=9493c66be7c9,complete=7fa795bc4e60,damaged=80df8f8835a3,failed=759801f9d7dc,folder=35c6af9742fb,missing=dd2ed7888329,unowned=95ca117d60a6
 src/lib/api/mod.ts RunByHand 53952bd0c378 command=bc11a5f7f30a,why=d4122bb90dd6
 src/lib/api/mod.ts ScreenKey 4d049754ca4f icon=eb7e26df3843,key=fdb05a1ff54c,label=af04505f402e
 src/lib/api/mod.ts ScreenMessage 7942fb849989 seek=85b587341894

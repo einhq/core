@@ -1,5 +1,8 @@
 import type { Content } from '../content.ts';
+import type { Settle } from '../file/types.ts';
 import { RegistryIf, ResourceOptions } from '../types.ts';
+
+export type { Settle };
 
 /** Synchronous get/set IO pair used by in-memory handles. */
 export interface BlobIO {
@@ -23,6 +26,14 @@ export interface BlobRegistryIf extends RegistryIf<ResourceOptions, BlobStat, Bl
    * Put `content` in place of what `id` holds, creating it when it is not there. The change is one
    * step, once all of it has come: whoever reads meanwhile gets the content before or after, and a
    * stream that breaks off or a stop part-way leaves the one or the other.
+   * @returns from a registry that keeps note of it, what to call once the new content is recorded: until
+   * then a later `init` tells `id` in {@link finished}
    */
-  replace(id: string, content: Content, opts: ResourceOptions): Promise<void>;
+  replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void>;
+
+  /** The ids whose new content `replace` put in place and was not settled before a stop, or an error. */
+  finished?(): string[];
+
+  /** Says that what `id`, one of {@link finished}, holds now is recorded wherever it is to be known. */
+  settleFinished?(id: string): Promise<void>;
 }

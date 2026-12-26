@@ -12,7 +12,10 @@ An open handle keeps the object's OID and its own position, not a descriptor. Ea
 
 - `stat()` returns size via `lo_lseek64`
 - `statX()` streams the LOB to compute SHA-256 hash and detect MIME type
-- `replace()` empties the object and writes bytes or a stream to it in one transaction, so a reader finds the old content or the new
+- `replace()` empties the object and writes bytes or a stream to it in one transaction, so a reader finds the old content or the new. The same
+  transaction puts a note in `<prefix>_blobs_unrecorded`, and what `replace()` returns removes it, for the caller to call
+  once the content is recorded; that commit does not wait for the disk. `finished()` tells the ids whose note `init()`
+  found, and `settleFinished()` removes it
 - `delete()` calls `lo_unlink` to remove the large object
 
 ### MemoryBlobRegistry
@@ -26,7 +29,7 @@ Stores blobs in a `Map<string, Uint8Array>`. Useful for testing.
 
 ```typescript
 const registry = new PgBlobRegistry({ pool, prefix: 'myapp' });
-await registry.init(); // creates mapping table
+await registry.init(); // creates its tables
 
 // Write a blob
 const w = await registry.open('abc123', {}, 'w');

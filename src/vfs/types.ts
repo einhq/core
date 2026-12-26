@@ -183,6 +183,16 @@ export type RenamedNode<T extends NodeAttrs = NodeAttrs> = {
   already?: true;
 };
 
+/** A file on the disk tier that no node has. */
+export type UnownedFile = {
+  /** The id of the node it was the content of. */
+  id: NodeId;
+  /** Its bytes, more than 0. */
+  size: number;
+  /** When they were last written, in ms. */
+  mtime: number;
+};
+
 /**
  * One node in a `createTree` spec: what to make, what to name it, and what
  * hangs under it.

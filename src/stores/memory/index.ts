@@ -351,6 +351,7 @@ export class InMemoryStore implements NodeStore {
     props: NodePropsCreate,
     attrs?: T,
     _tx?: Transaction,
+    id: NodeId = ulid(),
   ): Promise<Node<T>> {
     if (!parentId) {
       throw new Error('Parent ID is required');
@@ -360,7 +361,6 @@ export class InMemoryStore implements NodeStore {
       throw new NodeNotFoundError(parentId);
     }
 
-    const id = ulid();
     const now = Date.now();
 
     const node: Node<T> = {

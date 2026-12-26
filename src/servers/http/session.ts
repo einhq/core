@@ -234,23 +234,68 @@ async function findSession(config: SessionConfig, ident: SessionIdent, sessionPa
 /**
  * The guest's sessions whose cookies replaced that of a session with a handover pending, by name: a
  * document loaded in another tab while one takes the handover gets the browser such a cookie, and the
- * handover is then taken with it (`takeHandover`). Kept in memory, for as long as the handover.
+ * handover is then taken with it (`takeHandover`). Kept in memory, for as long as the handover can be taken.
  */
 const guestsDuringHandover = new Map<string, { secret: string; replaced: string; expiresAt: number }>();
+
+/** How long after a handover is taken a document asked for with the old cookie may still be under way. */
+const HANDOVER_SETTLE_MS = 15_000;
+
+/**
+ * The handovers taken in the last `HANDOVER_SETTLE_MS`, by their session's name, with the secret they
+ * handed over. A document that presents the old cookie then leaves the browser's cookie alone, and one
+ * answered before, whose guest's cookie came after the new one, is made good by the token once more
+ * (`handedOverAgain`). In memory.
+ */
+const handoversTaken = new Map<string, { token: string; secret: string; expiresAt: number }>();
+
+/** Add an entry to one of the maps above, and drop those at its front whose time is over. */
+function remember<T extends { expiresAt: number }>(map: Map<string, T>, name: string, entry: T): void {
+  const now = Date.now();
+  for (const [each, { expiresAt }] of map) {
+    if (expiresAt >= now) break;
+    map.delete(each);
+  }
+  map.delete(name);
+  map.set(name, entry);
+}
+
+/** The handover of the session `name` taken just now, when there is one. */
+function handoverJustTaken(name: string): { token: string; secret: string } | undefined {
+  const taken = handoversTaken.get(name);
+  return taken && taken.expiresAt >= Date.now() ? taken : undefined;
+}
 
 const handoverPending = (node: Node | undefined): node is Node<SessionAttrs> & { attrs: { handover: NonNullable<SessionAttrs['handover']> } } =>
   node !== undefined && isSessionNode(node) && !node.attrs.expired && node.attrs.handover !== undefined && node.attrs.handover.expiresAt >= Date.now();
 
-/** Note that `guest`'s cookie replaces the one naming the session `replaced`, when that has a handover pending. */
-async function noteGuestDuringHandover(config: SessionConfig, replaced: string, guest: SessionIdent): Promise<void> {
-  const node = await sessionNodeAt(config.vfs, join(config.env.SESSIONS_PATH, `session-${replaced}`));
-  if (!handoverPending(node)) return;
-  const now = Date.now();
-  for (const [name, { expiresAt }] of guestsDuringHandover) {
-    if (expiresAt >= now) break;
-    guestsDuringHandover.delete(name);
-  }
-  guestsDuringHandover.set(guest.name, { secret: guest.secret, replaced, expiresAt: node.attrs.handover.expiresAt });
+/**
+ * Whether writing the cookie `ident` again would replace that of a handover taken just now: it is the
+ * session's old one, or a guest's that replaced it meanwhile. What asks presented it before the new
+ * cookie came, and leaves the browser's alone.
+ */
+function outdatedByHandover({ name, secret }: SessionIdent): boolean {
+  const taken = handoverJustTaken(name);
+  if (taken) return !sameToken(taken.secret, secret);
+  const noted = guestsDuringHandover.get(name);
+  return noted !== undefined && sameToken(noted.secret, secret) && handoverJustTaken(noted.replaced) !== undefined;
+}
+
+/**
+ * Whether a document that presents `presented`, which signs in nothing, gets the browser the cookie of
+ * `guest`. Not when the session it names was handed over just now: the new secret's cookie is on its
+ * way to the browser, or there, and this one would replace it. While a handover of it is pending,
+ * the guest is noted as the one whose cookie replaced it.
+ */
+async function guestReplaces(config: SessionConfig, presented: SessionIdent, guest: SessionIdent): Promise<boolean> {
+  const node = await sessionNodeAt(config.vfs, join(config.env.SESSIONS_PATH, `session-${presented.name}`));
+  if (!node || !isSessionNode(node) || node.attrs.expired) return true;
+  const pending = handoverPending(node) ? node.attrs.handover : undefined;
+  const taken = handoverJustTaken(presented.name);
+  // The token of a handover being taken is still in the node
+  if (taken && (!pending || pending.token === taken.token)) return sameToken(taken.secret, presented.secret);
+  if (pending) remember(guestsDuringHandover, guest.name, { secret: guest.secret, replaced: presented.name, expiresAt: pending.expiresAt + HANDOVER_SETTLE_MS });
+  return true;
 }
 
 /**
@@ -298,7 +343,8 @@ export async function getSession(
       // and `/__session` do this: they are not cached, and they cost one header
       // per navigation rather than one per asset.
       try {
-        issueCookie(config, headers, responseHeaders, sessionIdent.name, sessionNode.attrs.secret, cookieAge(await sessionLifetimes(config), sessionNode.attrs.access));
+        const maxAgeSec = cookieAge(await sessionLifetimes(config), sessionNode.attrs.access);
+        if (!outdatedByHandover(sessionIdent)) issueCookie(config, headers, responseHeaders, sessionIdent.name, sessionIdent.secret, maxAgeSec);
       } catch (error) {
         // The browser keeps the cookie it has until a later navigation can re-stamp it
         logger.error('a session cookie is not refreshed: the settings cannot be read', { error: (error as Error).message });
@@ -320,17 +366,32 @@ export async function getSession(
   if (opts.create !== false) {
     // The guest's session not written yet keeps its cookie, written again as a written one's is.
     const ident = unwritten ?? newIdent();
-    if (sessionIdent && !unwritten) await noteGuestDuringHandover(config, sessionIdent.name, ident);
-    issueCookie(config, headers, responseHeaders, ident.name, ident.secret, (await sessionLifetimes(config)).cookieMaxAgeSec);
+    const { cookieMaxAgeSec } = await sessionLifetimes(config);
+    // Asked last, so that a handover taken while the settings are read is seen
+    if (unwritten ? !outdatedByHandover(unwritten) : !sessionIdent || await guestReplaces(config, sessionIdent, ident)) {
+      issueCookie(config, headers, responseHeaders, ident.name, ident.secret, cookieMaxAgeSec);
+    }
   }
 
   return { responseHeaders, sessionPath: '', access: GUEST_ACCESS };
 }
 
 /**
+ * Whether `token`, of a handover taken just now, gives the browser the cookie of `node` once more: its
+ * secret is still the one handed over, and the cookie presented is that very one, or a guest's that
+ * replaced it (`handoverSessionName`). The session's old cookie gets nothing.
+ */
+function handedOverAgain(node: Node | undefined, name: string, presented: SessionIdent, token: string): node is Node<SessionAttrs> {
+  const taken = handoverJustTaken(name);
+  return taken !== undefined && node !== undefined && isSessionNode(node) && !node.attrs.expired &&
+    sameToken(taken.token, token) && sameToken(taken.secret, node.attrs.secret) &&
+    (presented.name !== name || sameToken(taken.secret, presented.secret));
+}
+
+/**
  * Exchange a handover token (`SessionAttrs.handover`) for the cookie of the session's new secret,
- * once: the response headers that write it, or undefined when the session the request's cookie
- * names holds no such token any more. The cookie the request presents names the session, or is the
+ * once, and just after for the same cookie again (`handedOverAgain`): the response headers that
+ * write it, or undefined when the session the request's cookie names holds no such token any more. The cookie the request presents names the session, or is the
  * guest's that a document loaded meanwhile replaced it with (`handoverSessionName`); its old
  * secret no longer matches and proves nothing, the token does. Rejects when the session cannot be
  * read, which leaves the token to be used again.
@@ -341,16 +402,31 @@ export async function takeHandover(config: SessionConfig, headers: Headers, toke
   const sessionName = await handoverSessionName(config, sessionIdent);
   const sessionPath = join(config.env.SESSIONS_PATH, `session-${sessionName}`);
   const node = await sessionNodeAt(config.vfs, sessionPath);
-  if (!handoverPending(node) || !sameToken(node.attrs.handover.token, token)) {
+  const again = handedOverAgain(node, sessionName, sessionIdent, token);
+  if (!again && (!handoverPending(node) || !sameToken(node.attrs.handover.token, token))) {
     logger.warn('refused a session handover', { session: basename(sessionPath) });
+    // The token with the old cookie once more: the new one never reached the browser, whose next document gets it a guest's
+    const lost = handoverJustTaken(sessionName);
+    if (lost && sessionName === sessionIdent.name && sameToken(lost.token, token)) handoversTaken.delete(sessionName);
     return undefined;
   }
   // Before the token is spent, so that settings that cannot be read leave it to be used again
   const lifetimes = await sessionLifetimes(config);
-  const taken = await config.vfs.update<SessionAttrs>(ADMIN_ACCESS, sessionPath, { attrs: { handover: undefined, lastActivity: Date.now() } });
+  const taken = again ? node : await spendHandover(config, node as Node<SessionAttrs>, sessionName, sessionPath, token);
   const responseHeaders = new Headers();
   issueCookie(config, headers, responseHeaders, sessionName, taken.attrs.secret, cookieAge(lifetimes, taken.attrs.access));
   return responseHeaders;
+}
+
+/** Take the token out of the session, noted as taken from before it is, so that no document answered meanwhile replaces the new cookie. */
+async function spendHandover(config: SessionConfig, node: Node<SessionAttrs>, name: string, sessionPath: NodePath, token: string): Promise<Node<SessionAttrs>> {
+  remember(handoversTaken, name, { token, secret: node.attrs.secret, expiresAt: Date.now() + HANDOVER_SETTLE_MS });
+  try {
+    return await config.vfs.update<SessionAttrs>(ADMIN_ACCESS, sessionPath, { attrs: { handover: undefined, lastActivity: Date.now() } });
+  } catch (error) {
+    handoversTaken.delete(name);
+    throw error;
+  }
 }
 
 /**

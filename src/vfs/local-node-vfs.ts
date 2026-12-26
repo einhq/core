@@ -38,7 +38,7 @@ import {
 import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry, QueueRegistryIf } from '../registries/queue/types.ts';
 import { tierOf } from '../registries/file/tier.ts';
 import { TieredFileRegistry } from '../registries/file/tiered-file-registry.ts';
-import type { FileRegistryIf, FileStat, Settle } from '../registries/file/types.ts';
+import type { FileRegistryIf, FileStat, FileStatX, Settle } from '../registries/file/types.ts';
 import { ResourceHandleIf, ResourceMode, ResourceNotFoundError, ResourceStat } from '../registries/types.ts';
 import { VfsEventEmitter } from '../vfs/event-emitter.ts';
 import { SizeTrackingHandle } from '../vfs/size-tracking-handle.ts';
@@ -70,7 +70,7 @@ import {
 } from './assert-access.ts';
 import { NODE_TYPE_DIRECTORY } from './types/directory.ts';
 import { EPHEMERAL_NODE_TYPES } from './types/ephemeral.ts';
-import { type FileAttrs, isDerivedFile, NODE_TYPE_FILE } from './types/file.ts';
+import { FILE_SETTLED_MS, type FileAttrs, isDerivedFile, NODE_TYPE_FILE } from './types/file.ts';
 import { NODE_TYPE_POOL } from './types/pool.ts';
 import { NODE_TYPE_QUEUE } from './types/queue.ts';
 import {
@@ -145,6 +145,7 @@ import {
   RenameMove,
   TreeEntry,
   UnlinkTarget,
+  UnownedFile,
   UpdateManyOptions,
   VfsRegistries,
   vfsRoutingKey,
@@ -239,6 +240,12 @@ type StorageRemoval = { reg: NonNullable<VfsRegistries[keyof VfsRegistries]>; id
  * request is never below twice the rows still wanted, so a large `limit` asks for more at once.
  */
 const QUERY_BATCH_MAX = 1000;
+
+/** What the id of a node looks like: anything else in the files' folder is not EiN's. */
+const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+
+/** How many stored files `unownedFiles` asks the store about at once. */
+const UNOWNED_BATCH = 1000;
 
 /** How many nodes' storage `statMany` asks about at once. */
 const STAT_BATCH = 64;
@@ -2917,11 +2924,12 @@ export class LocalNodeVFS implements NodeVFS {
     return await this.createTreeAt<T>(access, entry, specs);
   }
 
-  /** `createTree` with the parent already resolved and known to be ours. */
+  /** `createTree` with the parent already resolved and known to be ours; `id` is a single node's own, when it is to have one. */
   private async createTreeAt<T extends NodeAttrs = NodeAttrs>(
     access: Access,
     entry: NodeEntry,
     specs: NodeTreeSpec<T>[],
+    id?: NodeId,
   ): Promise<Node<T>[]> {
     if (!this.store.createNode) {
       throw new NodeInvalidOperationError('create is not supported on this system backend');
@@ -2932,7 +2940,7 @@ export class LocalNodeVFS implements NodeVFS {
     return await this.withTransaction([entry.id], async (mut) => {
       const parent = await this.store.getNode(entry.id, mut.tx);
 
-      return await this.createChildren<T>(access, mut, entry, parent, specs, await this.fileOwner(parent, mut.tx));
+      return await this.createChildren<T>(access, mut, entry, parent, specs, await this.fileOwner(parent, mut.tx), id);
     });
   }
 
@@ -2970,7 +2978,8 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * One level of a `createTree`, then its own children. Depth first, in order. `fileOwner` is
-   * the owner of the file the parent is or sits under (`fileOwner()`), undefined when there is none.
+   * the owner of the file the parent is or sits under (`fileOwner()`), undefined when there is none,
+   * and `id` the id a single node is to have.
    */
   private async createChildren<T extends NodeAttrs = NodeAttrs>(
     access: Access,
@@ -2979,6 +2988,7 @@ export class LocalNodeVFS implements NodeVFS {
     parent: Node,
     specs: NodeTreeSpec<T>[],
     fileOwner: UserId | undefined,
+    id?: NodeId,
   ): Promise<Node<T>[]> {
     // Write and execute on the directory being written into, at every level.
     // The deeper ones cost nothing to check: the node was just returned by the
@@ -3027,7 +3037,7 @@ export class LocalNodeVFS implements NodeVFS {
         ...await this.store.createNodes<T>(access.uid, parent.id, planned.map(({ spec, props }) => ({ type: spec.type, name: spec.name, props, attrs: spec.attrs })), mut.tx),
       );
     } else {
-      for (const { spec, props } of planned) nodes.push(await this.store.createNode!<T>(access.uid, spec.type, parent.id, spec.name, props, spec.attrs, mut.tx));
+      for (const { spec, props } of planned) nodes.push(await this.store.createNode!<T>(access.uid, spec.type, parent.id, spec.name, props, spec.attrs, mut.tx, id));
     }
 
     for (const [i, { spec, path }] of planned.entries()) {
@@ -5353,9 +5363,10 @@ export class LocalNodeVFS implements NodeVFS {
    * is what has its bytes there already: by their `sourceId` alone they would be on the volatile one, whose
    * files are made again.
    *
-   * A volatile file whose bytes are gone, copied with the file it was made from, becomes an empty one
-   * marked `lostAt`, as `volatile-check` leaves it, and is made again there. Any other file without its
-   * bytes fails the copy: nothing would make it again, and a move by copying would remove its source.
+   * A volatile file whose bytes are gone, or are not as long as its node says, copied with the file it
+   * was made from, becomes an empty one marked `lostAt`, as `volatile-check` leaves it, and is made again
+   * there. Any other file without its bytes fails the copy: nothing would make it again, and a move by
+   * copying would remove its source.
    */
   private async writeCopy(
     access: Access,
@@ -5387,15 +5398,22 @@ export class LocalNodeVFS implements NodeVFS {
 
     // Only byte-content node types carry content over; queue and log copy semantics are undefined
     if (CONTENT_COPY_TYPES.has(plan.node.type)) {
+      const isMadeAgain = from !== undefined && tierOf(this.tierOpts(copy)) === 'volatile';
+      const { size, lostAt, lostSize } = plan.node.attrs as FileAttrs;
+      let lost: FileAttrs | undefined;
       try {
-        await this.copyFileContent(access, plan.sourcePath, sourceVfs, path, destVfs);
+        const copied = await this.copyFileContent(access, plan.sourcePath, sourceVfs, path, destVfs);
+        if (isMadeAgain && (size || lostAt) && copied !== (size || lostSize)) lost = await this.cutShort(access, plan, sourceVfs, copied);
       } catch (error) {
-        if (!from || tierOf(this.tierOpts(copy)) !== 'volatile' || !(error instanceof ResourceNotFoundError) || !await this.isLost(access, plan.node, sourceVfs)) throw error;
-        const { size } = plan.node.attrs as FileAttrs;
+        if (!isMadeAgain || !(error instanceof ResourceNotFoundError) || !await this.isLost(access, plan.node, sourceVfs)) throw error;
         // One without a size was never written, or is marked already, which its attrs brought along.
-        if (size) {
-          await destVfs.update<FileAttrs>(access, path, { follow: false, attrs: { size: 0, lostAt: new Date().toISOString(), lostSize: size } });
-        }
+        if (size) lost = plan.node.attrs as FileAttrs;
+      }
+      if (lost) {
+        await destVfs.update<FileAttrs>(access, path, {
+          follow: false,
+          attrs: { size: 0, sha256: lost.sha256 ?? null, lostAt: new Date().toISOString(), lostSize: lost.size || (lost.lostSize ?? null) },
+        });
       }
     }
 
@@ -5412,24 +5430,46 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
-   * Copy file content from source to destination by streaming
+   * The attrs of the volatile file `plan` copies, of which `copied` bytes were read, when its bytes are
+   * not as long as its node says, or as it had them before it was marked lost. Undefined for one written
+   * since the copy was planned, whose new content was read, and for one that is not marked and that
+   * someone may be writing now, whose node is yet to be told its size.
    */
+  private async cutShort(access: Access, plan: CopyPlan, vfs: NodeVFS, copied: number): Promise<FileAttrs | undefined> {
+    if (!this.isVolatile(plan.node)) return undefined;
+    const { id, attrs } = await vfs.get<FileAttrs>(access, plan.sourcePath, { follow: false });
+    if (id !== plan.node.id || !(attrs.size || attrs.lostAt) || copied === (attrs.size || attrs.lostSize)) return undefined;
+    if (!attrs.size) return attrs;
+    const stat = (await vfs.statMany(access, [id])).get(id);
+    return stat?.status === 'fulfilled' && Date.now() - ((stat.value as FileStat).mtime ?? 0) > FILE_SETTLED_MS ? attrs : undefined;
+  }
+
+  /** Copy file content from source to destination by streaming, and answer how many bytes that was. */
   private async copyFileContent(
     access: Access,
     sourcePath: NodePath,
     sourceVfs: NodeVFS,
     destPath: NodePath,
     destVfs: NodeVFS,
-  ): Promise<void> {
+  ): Promise<number> {
     const sourceHandle = await sourceVfs.open(access, sourcePath, { mode: 'r' });
     const destHandle = await destVfs.open(access, destPath, { mode: 'w' });
 
+    let copied = 0;
+    const counted = new TransformStream<Uint8Array, Uint8Array>({
+      transform: (chunk, controller) => {
+        copied += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+
     try {
-      await sourceHandle.readable.pipeTo(destHandle.writable);
+      await sourceHandle.readable.pipeThrough(counted).pipeTo(destHandle.writable);
     } finally {
       await sourceHandle.close();
       await destHandle.close();
     }
+    return copied;
   }
 
   async open(
@@ -5807,6 +5847,70 @@ export class LocalNodeVFS implements NodeVFS {
       }
       if (tierOf(this.tierOpts(node)) === 'volatile') await reg.dropDisk(id);
     });
+  }
+
+  async *unownedFiles(access: Access): AsyncGenerator<UnownedFile> {
+    if (!isAdmin(access)) throw new NodeAccessDeniedError('/', 'list files without a node');
+    const reg = this.regs.file;
+    if (reg instanceof TieredFileRegistry && !this.store.pathAddressed) {
+      let batch: NodeId[] = [];
+      for await (const id of await reg.listDisk()) {
+        if (!ULID.test(id)) continue;
+        batch.push(id as NodeId);
+        if (batch.length < UNOWNED_BATCH) continue;
+        yield* this.unownedAmong(reg, batch);
+        batch = [];
+      }
+      yield* this.unownedAmong(reg, batch);
+    }
+
+    // Two stores may keep their files in one folder: what the one lacks may be another's.
+    for (const mount of this.mountpoints) {
+      for await (const file of mount.vfs.unownedFiles(access)) {
+        if (!(await this.getNodesByIds(access, [file.id])).has(file.id)) yield file;
+      }
+    }
+  }
+
+  private async *unownedAmong(reg: TieredFileRegistry, ids: NodeId[]): AsyncGenerator<UnownedFile> {
+    const nodes = await this.getNodesByIds(ADMIN_ACCESS, ids);
+    const without = ids.filter((id) => !nodes.has(id));
+    if (without.length === 0) return;
+    const leaving = new Set((await this.store.pendingStorageDeletes?.() ?? []).map(({ id }) => id));
+    for (const id of without) {
+      const stat = leaving.has(id) ? undefined : await reg.statDisk(id);
+      if (stat && stat.size > 0) yield { id, size: stat.size, mtime: stat.mtime ?? 0 };
+    }
+  }
+
+  async adoptFile(
+    access: Access,
+    id: NodeId,
+    parentRef: NodeReference,
+    name: (file: FileStatX) => string,
+    opts?: NodeResolveOptions,
+  ): Promise<Node<FileAttrs>> {
+    const entry = await this.resolveEntry(access, parentRef, { ...opts, write: true });
+    this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.adoptFile(access, id, entry, name, opts);
+    if (!isAdmin(access)) throw new NodeAccessDeniedError(entry.vfsAbsPath, 'make a node for a stored file');
+
+    const reg = this.regs.file;
+    if (!(reg instanceof TieredFileRegistry) || this.store.pathAddressed) throw new NodeNotSupportedError(NODE_TYPE_FILE);
+    if (await this.store.exists(id)) throw new NodeInvalidOperationError(`a node has the file already: ${id}`);
+    const file = await reg.statXDisk(id);
+    if (!file || file.size === 0) throw new ResourceNotFoundError(id);
+
+    const writtenAt = file.mtime ?? Date.now();
+    const fileName = name(file);
+    const spec: NodeTreeSpec<FileAttrs> = {
+      type: NODE_TYPE_FILE,
+      name: fileName,
+      props: { uid: (await this.store.getNode(entry.id)).props.uid, birthtime: { uid: access.uid, timestamp: writtenAt } },
+      attrs: { name: fileName, mimetype: file.mimetype, size: file.size, sha256: file.sha256, writtenAt: new Date(writtenAt).toISOString() },
+    };
+    const [node] = await this.createTreeAt<FileAttrs>(access, entry, [spec], id);
+    return node;
   }
 
   async stat(

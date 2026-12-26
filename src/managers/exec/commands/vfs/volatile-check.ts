@@ -6,7 +6,7 @@ import { tierOf } from '../../../../registries/file/tier.ts';
 import type { FileStat } from '../../../../registries/file/types.ts';
 import { ResourceNotFoundError } from '../../../../registries/types.ts';
 import type { NodeAttrsUpdate, NodeId, NodeQueryEntry } from '../../../../vfs/mod.ts';
-import { type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
+import { FILE_SETTLED_MS, type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
@@ -15,12 +15,6 @@ const PAGE = 1000;
 
 /** How long after a check `--if-due` starts no other. */
 const DUE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-
-/**
- * A file whose bytes changed less than this ago is not judged by its size: whoever writes it
- * records the new size once the bytes are there. A check that met one is not whole.
- */
-const SETTLED_MS = 10 * 60 * 1000;
 
 /**
  * The record of the last whole check, in the root of the volatile tier: it goes with the files it
@@ -46,7 +40,7 @@ const stateOf = (stat: PromiseSettledResult<unknown>, attrs: Partial<FileAttrs>)
   const { size, mtime } = stat.value as FileStat;
   if (size > 0 && size === Number(marked ? attrs.lostSize : attrs.size)) return marked ? 'back' : 'there';
   // Marking a file leaves an empty one in its place, which no one is writing.
-  return size === 0 && marked || Date.now() - (mtime ?? 0) > SETTLED_MS ? 'lost' : 'writing';
+  return size === 0 && marked || Date.now() - (mtime ?? 0) > FILE_SETTLED_MS ? 'lost' : 'writing';
 };
 
 /**

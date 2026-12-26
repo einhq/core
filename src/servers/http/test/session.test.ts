@@ -605,7 +605,7 @@ Deno.test({
         return handover;
       };
 
-      // Other tabs load: their guest's cookies each take the handover, once in all, whether a socket wrote the session or not.
+      // Other tabs load: their guest's cookies each take the handover, whether a socket wrote the session or not.
       const old = await load();
       const token = await signIn(old);
       const [guest, second] = [await load(old), await load(old)];
@@ -615,9 +615,13 @@ Deno.test({
       assertEquals((await take(guest.replace(/\.[^.]*$/, `.${'0'.repeat(32)}`), token)).status, 403, 'a name alone takes nothing');
       assertEquals((await take(await load(), token)).status, 403, "a stranger's cookie takes nothing");
       assertEquals(await take(guest, token), { status: 204, name: nameOf(old) });
-      assertEquals((await take(second, token)).status, 403);
       socket.close();
       await socket.closed;
+
+      // Answered after the handover was taken with another cookie: the token gets the browser the same cookie once more.
+      assertEquals(await take(second, token), { status: 204, name: nameOf(old) });
+      assertEquals((await take(second, 'A'.repeat(22))).status, 403);
+      assertEquals((await take(old, token)).status, 403, "the session's old cookie takes nothing again");
 
       // Signed in on the page loaded meanwhile: that is the browser's sign-in from then on.
       const given = await load();
@@ -637,6 +641,107 @@ Deno.test({
       assertEquals(await take(visitor, linkToken), { status: 204, name: nameOf(before) });
       linkPage.close();
       await linkPage.closed;
+    });
+
+    await t.step('a document answered just after a handover was taken leaves the browser its new cookie', async () => {
+      const load = async (cookieHeader?: string) => {
+        const answer = await fetch(`${baseUrl}/`, { headers: { ...NAVIGATION, ...(cookieHeader ? { cookie: cookieHeader } : {}) } });
+        await answer.body?.cancel();
+        return answer.headers.get('set-cookie')?.split(';')[0];
+      };
+      const take = async (cookieHeader: string, handover: string) => {
+        const answer = await fetch(`${baseUrl}/__session`, {
+          method: 'POST',
+          headers: { cookie: cookieHeader, 'content-type': 'application/json' },
+          body: JSON.stringify({ handover }),
+        });
+        await answer.body?.cancel();
+        return { status: answer.status, cookie: answer.headers.get('set-cookie')?.split(';')[0] };
+      };
+      const run = async (cookieHeader: string, command: string) => {
+        const page = await ShellClient.connect(baseUrl, cookieHeader);
+        const { handover } = await page.execJson<{ handover: string }>(command);
+        page.close();
+        await page.closed;
+        return handover;
+      };
+      const later = async <T>(ms: number, act: () => Promise<T>): Promise<T> => {
+        const now = Date.now;
+        Date.now = () => now() + ms;
+        try {
+          return await act();
+        } finally {
+          Date.now = now;
+        }
+      };
+
+      const old = (await load())!;
+      const token = await run(old, 'login --session admin admin');
+      const guest = (await load(old))!;
+
+      // A take that fails leaves the old cookie's documents a guest's cookie, as before it
+      const failing = vfs.update;
+      vfs.update = (() => Promise.reject(new Error('connection terminated'))) as typeof failing;
+      assertEquals((await take(old, token).finally(() => vfs.update = failing)).status, 500);
+      assertEquals(typeof await load(old), 'string');
+
+      // Asked for with the old cookie while the token is being taken out of the session, and after
+      const sessionPath = `${SESSIONS_PATH}/session-${old.split('=')[1].split('.')[0]}`;
+      const update = vfs.update;
+      let meanwhile: string | undefined = 'not asked';
+      vfs.update = (async (...args: Parameters<typeof update>) => {
+        if (args[1] === sessionPath) {
+          vfs.update = update;
+          meanwhile = await load(old);
+        }
+        return await update.apply(vfs, args);
+      }) as typeof update;
+      const taken = await take(old, token).finally(() => vfs.update = update);
+      assertEquals([taken.status, meanwhile, await load(old)], [204, undefined, undefined]);
+      assertEquals(await load(guest), undefined, "nor does the guest's that replaced the old one come again");
+      assertEquals(await load(taken.cookie), taken.cookie);
+      assertEquals(await take(taken.cookie!, token), taken, 'the new cookie gets itself again');
+
+      // Later the old cookie is any other that signs in nothing, and the token is spent
+      await later(20_000, async () => {
+        assertEquals((await take(guest, token)).status, 403);
+        assertEquals(typeof await load(old), 'string');
+      });
+
+      // The next change to the sign-in ends what the token was still good for
+      const next = await run(taken.cookie!, 'user-elevate --off --session');
+      assertEquals((await take(guest, token)).status, 403);
+      const noted = (await load(taken.cookie))!;
+      assertEquals((await take(taken.cookie!, next)).status, 204);
+      assertEquals((await take(noted, next)).status, 204);
+
+      // A document whose session was read before the sign-in changed, and answered after the handover
+      const fresh = (await load())!;
+      const page = await ShellClient.connect(baseUrl, fresh);
+      const freshPath = `${SESSIONS_PATH}/session-${fresh.split('=')[1].split('.')[0]}`;
+      await vfs.update<SessionAttrs>(ADMIN_ACCESS, freshPath, { attrs: { lastActivity: 0 } });
+      const write = vfs.update;
+      let lost: { token: string; status: number } | undefined;
+      vfs.update = (async (...args: Parameters<typeof write>) => {
+        const written = await write.apply(vfs, args);
+        if (args[1] === freshPath && !lost) {
+          vfs.update = write;
+          const { handover } = await page.execJson<{ handover: string }>('login --session admin admin');
+          lost = { token: handover, status: (await take(fresh, handover)).status };
+        }
+        return written;
+      }) as typeof write;
+      assertEquals(await load(fresh).finally(() => vfs.update = write), undefined);
+      assertEquals(lost?.status, 204);
+      page.close();
+      await page.closed;
+
+      // The new cookie never came: the token with the old one is refused, and the next document can be signed in on
+      assertEquals((await take(fresh, 'A'.repeat(22))).status, 403);
+      assertEquals(await load(fresh), undefined, 'any other token says nothing of it');
+      assertEquals((await take(fresh, lost!.token)).status, 403);
+      const again = (await load(fresh))!;
+      assertEquals((await take(again, await run(again, 'login --session admin admin'))).status, 204);
     });
 
     await t.step('over HTTPS the cookie is the __Host- one, and the plain name is not read', async () => {

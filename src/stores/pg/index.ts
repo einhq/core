@@ -2223,6 +2223,7 @@ export class PgStore implements NodeStore {
     props: NodePropsCreate,
     attrs?: T,
     tx?: Transaction,
+    nodeId: NodeId = ulid(),
   ): Promise<Node<T>> {
     if (!parentId) {
       throw new Error('parent ID is required');
@@ -2233,7 +2234,6 @@ export class PgStore implements NodeStore {
     if (!parent) throw new NodeNotFoundError(parentId);
     const reach = await this.classes.under(parent);
 
-    const nodeId = ulid();
     const now = Date.now();
     const birthUid = props.birthtime?.uid ?? uid;
     const birthTime = props.birthtime?.timestamp ?? now;

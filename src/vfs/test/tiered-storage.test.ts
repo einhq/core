@@ -11,7 +11,7 @@ import { toText } from '@std/streams/to-text';
 import { createHash } from 'node:crypto';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { RouterManager } from '../../managers/router/mod.ts';
-import { MemoryBlobRegistry } from '../../registries/blob/mod.ts';
+import { MemoryBlobRegistry, PgBlobRegistry } from '../../registries/blob/mod.ts';
 import { DiskFileRegistry, TieredFileRegistry } from '../../registries/file/mod.ts';
 import type { FileTier } from '../../registries/file/types.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
@@ -590,6 +590,76 @@ pgTest('a file whose new content a stop cut short is whole after the next start,
   try {
     await stoppedSteps(() => new PgStore({ pgPool: pool, name: prefix }));
   } finally {
+    await teardown();
+  }
+});
+
+pgTest('new content of a file in the database a stop kept from its node is recorded by the next start (pg)', async () => {
+  const { pool, prefix, teardown } = pgTestContext();
+  const diskRoot = await Deno.makeTempDir({ prefix: 'mrx-db-' });
+  const routerManager = new RouterManager();
+  await routerManager.init();
+  routerManager.release();
+  const start = async (router = routerManager) => {
+    const store = new PgStore({ pgPool: pool, name: prefix });
+    const vfs = new LocalNodeVFS(store, router, {
+      file: new TieredFileRegistry({ disk: new DiskFileRegistry({ rootPath: diskRoot }), db: new PgBlobRegistry({ pool, prefix }) }),
+    });
+    await vfs.initialize();
+    return { vfs, store };
+  };
+  const notes = async () => (await pool.query(`SELECT node_id FROM ${prefix}_blobs_unrecorded`)).rows.map(({ node_id }) => node_id);
+
+  try {
+    const { vfs } = await start();
+    await vfs.create(ADMIN_ACCESS, 'file', '/', 'note.md', { props: { tier: 'db' }, attrs: { size: 0 } });
+    const { id } = await vfs.get(ADMIN_ACCESS, '/note.md');
+    for (
+      const [write, text] of [
+        [(vfs: LocalNodeVFS, text: string) => vfs.replace(ADMIN_ACCESS, '/note.md', enc.encode(text)), 'replaced'],
+        [(vfs: LocalNodeVFS, text: string) => vfs.rewrite(ADMIN_ACCESS, '/note.md', () => text), 'rewritten'],
+      ] as const
+    ) {
+      await write(vfs, 'the old text');
+      assertEquals(await notes(), []);
+      const { vfs: stopped, store } = await start();
+      store.updateNode = () => Promise.reject(new Error('the database is gone'));
+      await write(stopped, text);
+      assertEquals([(await vfs.get(ADMIN_ACCESS, '/note.md')).attrs.size, await notes()], [12, [id]]);
+
+      // Until the event of it is out, a stop has the next start tell it again
+      const held = new RouterManager();
+      const { vfs: next } = await start(held);
+      const { attrs } = await next.get(ADMIN_ACCESS, '/note.md');
+      assertEquals([attrs.size, attrs.sha256, await notes()], [text.length, createHash('sha256').update(text).digest('hex'), [id]]);
+      held.release();
+      while ((await notes()).length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      await held.dispose();
+    }
+
+    // The note of content that came during the boot is not removed with the one the boot found
+    const { vfs: stopped, store } = await start();
+    store.updateNode = () => Promise.reject(new Error('the database is gone'));
+    await stopped.replace(ADMIN_ACCESS, '/note.md', enc.encode('first'));
+    const held = new RouterManager();
+    const { vfs: booting, store: bootStore } = await start(held);
+    bootStore.updateNode = () => Promise.reject(new Error('the database is gone'));
+    await booting.replace(ADMIN_ACCESS, '/note.md', enc.encode('while it starts'));
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assertEquals(await notes(), [id]);
+    await held.dispose();
+    const { vfs: last } = await start();
+    assertEquals([(await last.get(ADMIN_ACCESS, '/note.md')).attrs.size, await notes()], [15, []]);
+
+    // A deleted file takes its note along
+    await stopped.replace(ADMIN_ACCESS, '/note.md', enc.encode('gone soon'));
+    assertEquals(await notes(), [id]);
+    await last.unlink(ADMIN_ACCESS, '/note.md', '/');
+    assertEquals(await notes(), []);
+  } finally {
+    await routerManager.dispose();
+    await Deno.remove(diskRoot, { recursive: true });
     await teardown();
   }
 });

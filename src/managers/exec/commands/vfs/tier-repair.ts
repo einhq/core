@@ -6,15 +6,12 @@ import type { FileStat } from '../../../../registries/file/types.ts';
 import { ResourceNotFoundError } from '../../../../registries/types.ts';
 import type { NodeId, NodeQueryEntry, NodeVFS } from '../../../../vfs/mod.ts';
 import { NodeNotFoundError } from '../../../../vfs/errors.ts';
-import { type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
+import { FILE_SETTLED_MS, type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 /** Files one query page returns. */
 const PAGE = 1000;
-
-/** A file that is not frozen and whose bytes changed less than this ago is left for later: someone may be writing it. */
-const SETTLED_MS = 10 * 60 * 1000;
 
 const attrsOf = ({ node }: NodeQueryEntry): Partial<FileAttrs> => node.attrs;
 
@@ -74,7 +71,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
       if (isBelow && stat?.size === size) continue;
       // A rendition below its file, unless its storage is there and not where its node says.
       if (isBelow && !frozen && (settled?.status !== 'rejected' || settled.reason instanceof ResourceNotFoundError)) continue;
-      if (!isRecorded && !frozen && stat && Date.now() - (stat.mtime ?? 0) < SETTLED_MS) {
+      if (!isRecorded && !frozen && stat && Date.now() - (stat.mtime ?? 0) < FILE_SETTLED_MS) {
         answer.complete = false;
         if (verbose) await cmd.writeLn(`written just now, left for later: ${file.absPath}`);
         continue;

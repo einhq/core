@@ -4,7 +4,7 @@
  * off. A check that met a file being written is not whole. Originals, versions and
  * the renditions whose bytes are there are left as they are; a dry run marks nothing, a folder
  * that cannot be written marks nothing, and `--if-due` looks again only a week after, or where the
- * folder has no record of a check. Until a lost rendition is marked, a copy of its photo marks its own.
+ * folder has no record of a check. Until a lost or cut rendition is marked, a copy of its photo marks its own.
  */
 
 import { assert, assertEquals, assertMatch, assertRejects } from '@std/assert';
@@ -40,9 +40,9 @@ for (const rootMount of [false, true]) {
       await vfs.update(ADMIN_ACCESS, path, { attrs });
     };
     /** The bytes replaced by hand, as long ago as `hours`. */
-    const cut = async (path: string, hours: number) => {
+    const cut = async (path: string, hours: number, text = 'the') => {
       const at = new Date(Date.now() - hours * 3600_000);
-      await Deno.writeTextFile(await stored(path), 'the');
+      await Deno.writeTextFile(await stored(path), text);
       await Deno.utime(await stored(path), at, at);
     };
 
@@ -86,6 +86,39 @@ for (const rootMount of [false, true]) {
         await cmd.shouldSucceed('rm -r /album /album2 /boat2.jpg');
         await Deno.remove(await stored('/p/boat.jpg'));
         await Deno.remove(await stored('/p/versions/boat.raw'));
+      });
+
+      await t.step('a rendition cut short is marked lost in the copy, marked itself or not, and one being written is not', async () => {
+        await make('/album/boat.jpg', { mimetype: 'image/jpeg' });
+        const { id } = await get('/album/boat.jpg');
+        for (const name of ['kept', 'cut', 'empty', 'cut-now']) await make(`/album/boat.jpg/thumbnails/${name}.avif`, { mimetype: 'image/avif', sourceId: id });
+        await cut('/album/boat.jpg/thumbnails/cut.avif', 1);
+        await cut('/album/boat.jpg/thumbnails/empty.avif', 1, '');
+        await cut('/album/boat.jpg/thumbnails/cut-now.avif', 0);
+        await cmd.shouldSucceed('cp -r /album /album2');
+        for (const name of ['cut', 'empty']) {
+          const source = (await get(`/album/boat.jpg/thumbnails/${name}.avif`)).attrs;
+          const { attrs } = await get(`/album2/boat.jpg/thumbnails/${name}.avif`);
+          assertEquals([source.size, source.lostAt], [9, undefined], name);
+          assertEquals([attrs.size, attrs.lostSize, attrs.sha256], [0, 9, source.sha256], name);
+          assertMatch(attrs.lostAt!, /^\d{4}-/);
+        }
+        for (const [name, size] of [['kept', 9], ['cut-now', 3]]) {
+          const { attrs } = await get(`/album2/boat.jpg/thumbnails/${name}.avif`);
+          assertEquals([attrs.size, attrs.lostAt], [size, undefined], `${name}`);
+        }
+
+        // Marked, as a check leaves them: one still cut, and one whose bytes are there again.
+        for (const name of ['cut', 'kept']) {
+          await vfs.update(ADMIN_ACCESS, `/album/boat.jpg/thumbnails/${name}.avif`, { attrs: { size: 0, lostAt: '2026-01-01T00:00:00.000Z', lostSize: 9 } });
+        }
+        await cmd.shouldSucceed('cp -r /album /album3');
+        const marked = (await get('/album3/boat.jpg/thumbnails/cut.avif')).attrs;
+        assertEquals([marked.size, marked.lostSize], [0, 9]);
+        assertMatch(marked.lostAt!, /^\d{4}-/);
+        const back = (await get('/album3/boat.jpg/thumbnails/kept.avif')).attrs;
+        assertEquals([back.size, back.lostAt, back.lostSize], [9, undefined, undefined]);
+        await cmd.shouldSucceed('rm -r /album /album2 /album3');
       });
 
       await t.step('a lost rendition by itself, and a tree with an original or a version that is lost, are not copied', async () => {

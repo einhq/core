@@ -35,7 +35,7 @@ export type SessionAttrs = NodeAttrs & {
   /**
    * How the browser takes up the secret after a sign-in, elevation or sign-out changed it
    * (`renewSessionSecret`): a one-time token the command answered its own socket with, which
-   * `POST /__session` exchanges for the new cookie until `expiresAt`.
+   * `POST /__session` exchanges for the new cookie until `expiresAt`, and takes out of here then.
    */
   handover?: { token: string; expiresAt: number };
 };

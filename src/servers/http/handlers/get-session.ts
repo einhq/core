@@ -19,7 +19,7 @@ export async function handleGetSession(config: HttpServerConfig, req: Request): 
 /**
  * POST /__session `{ "handover": "<token>" }` — after a sign-in, elevation or sign-out changed the
  * session's secret, take up the cookie of the new one: 204 with the cookie, or 403 when the token is
- * not the session's, already taken or too old. The page posts it with the token its own command
+ * not the session's, too old, or taken and not asked for again just after (`takeHandover`). The page posts it with the token its own command
  * answered, so someone who planted the old cookie in the browser gets no use from it.
  */
 export async function handlePostSession(config: HttpServerConfig, req: Request): Promise<Response> {

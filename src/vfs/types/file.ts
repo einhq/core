@@ -56,6 +56,12 @@ export type FileAttrs = NodeAttrs & {
 export const NODE_TYPE_FILE: NodeType = 'file';
 
 /**
+ * A file whose bytes changed less than this ago is not judged by them, in ms: whoever writes it records
+ * the new size on its node once the bytes are there.
+ */
+export const FILE_SETTLED_MS = 10 * 60 * 1000;
+
+/**
  * True for a file that exists because of another file: a rendition (thumbnail,
  * transcode, face crop) or a `versions/` member such as a RAW behind its JPG
  * partner. Both are marked the same way, by `sourceId` naming what they came

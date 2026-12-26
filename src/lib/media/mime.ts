@@ -2,7 +2,7 @@ import { extname } from '@std/path';
 import mimeBytes from 'mime-bytes';
 import mimeBytesRegistry from 'mime-bytes/file-types-registry.js';
 import { Buffer } from 'node:buffer';
-import { getRawMimeFromName, OLE_STORAGE_MIMETYPE, refineMimeByName } from './raw.ts';
+import { getRawExtensionOf, getRawMimeFromName, OLE_STORAGE_MIMETYPE, refineMimeByName } from './raw.ts';
 
 export const MIME_DEFAULT_TYPE = 'application/octet-stream' as const;
 /** How much of a file's head `getMimeFromBuffer` reads: the text sample, and three transport-stream packets. */
@@ -13,6 +13,14 @@ const MIME_SIGNATURE_BYTES = 32;
 export async function getMimeFromExt(filename: string, defaultType: string = MIME_DEFAULT_TYPE): Promise<string> {
   return getRawMimeFromName(filename) ?? (mimeBytesRegistry.getContentTypeByExtension(extname(filename)) || defaultType);
 }
+
+/** The extension files of a mimetype are named with, such as `.jpg`; empty for a mimetype no table has. */
+export const extensionOfMimetype = (mimetype: string): string => {
+  const known = mimeBytesRegistry.FILE_TYPES.find((type) => type.mimeType === mimetype)?.extensions[0] ??
+    mimeBytesRegistry.CONTENT_TYPE_MAPPINGS.find(([, contentType]) => contentType === mimetype)?.[0][0] ??
+    getRawExtensionOf(mimetype);
+  return known ? `.${known}` : '';
+};
 
 // The camera RAW tables and the name refinement live in `raw.ts`, which imports no sniffer: the
 // module contract exports them.

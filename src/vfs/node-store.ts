@@ -354,6 +354,7 @@ export interface NodeStore {
    * separate read.
    *
    * @param tx Optional transaction
+   * @param id The node's id, for one whose content is stored under it already; a new one without it
    * @returns Node if created
    */
   createNode?<T extends NodeAttrs = NodeAttrs>(
@@ -364,6 +365,7 @@ export interface NodeStore {
     prop: NodePropsCreate,
     attrs?: T,
     tx?: Transaction,
+    id?: NodeId,
   ): Promise<Node<T>>;
 
   /**
