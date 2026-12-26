@@ -127,10 +127,11 @@ export const wallClockOf = (node: Node): string | null => (typeof node.attrs.tak
 
 /**
  * The name a hit is shown and name-sorted under: its `name` attr, else its `title` attr (a recipe
- * keeps its title there, its path being a slug of it), else the last path segment.
+ * keeps its title there, its path being a slug of it), else its `label` (a device's), else the
+ * last path segment.
  */
 export const nameOf = (node: Node | undefined, path: string): string => {
-  const label = [node?.attrs.name, node?.attrs.title].find((value) => typeof value === 'string' && value.trim());
+  const label = [node?.attrs.name, node?.attrs.title, node?.attrs.label].find((value) => typeof value === 'string' && value.trim());
   return typeof label === 'string' ? label : basename(path);
 };
 

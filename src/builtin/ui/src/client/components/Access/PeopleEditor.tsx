@@ -1,55 +1,10 @@
-import { Button, Group, Menu, Select, Stack, Text, ThemeIcon } from '@mantine/core';
-import { IconCheck, IconChevronDown, IconLock, IconUserPlus, IconWorld } from '@tabler/icons-react';
+import { ActionIcon, Button, Group, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { IconLock, IconPlus, IconUserPlus, IconWorld, IconX } from '@tabler/icons-react';
 import { useMemo } from 'react';
-import type { AccessInfo, GrantLevel } from '@ein/api';
-import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withGrantLevel, withoutGrant, withVisitors } from '../../lib/share.ts';
+import type { AccessInfo } from '@ein/api';
+import { useAccessIds } from '../../hooks/useAccessIds.ts';
+import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withoutGrant, withVisitors, yourGroups } from '../../lib/share.ts';
 import { GrantIdentity, OwnerIdentity } from './AccessIdentity.tsx';
-
-const LEVELS: { level: Exclude<GrantLevel, 'none'>; label: string; detail: string }[] = [
-  { level: 'view', label: 'Can view', detail: 'See it and download it' },
-  { level: 'edit', label: 'Can edit', detail: 'Also add to it, change it and delete from it' },
-];
-
-const levelLabel = (level: GrantLevel): string => LEVELS.find((each) => each.level === level)?.label ?? 'No access';
-
-/** What one row allows, and the menu that changes it when the reader may. */
-function LevelControl({ level, editable, label, onLevel, onRemove }: {
-  level: Exclude<GrantLevel, 'none'>;
-  editable: boolean;
-  /** Who the row is, for a screen reader. */
-  label: string;
-  onLevel: (level: Exclude<GrantLevel, 'none'>) => void;
-  onRemove: () => void;
-}) {
-  if (!editable) return <Text size='sm' c='dimmed' style={{ flex: 'none' }}>{levelLabel(level)}</Text>;
-
-  return (
-    <Menu position='bottom-end' shadow='md' width={260} withinPortal>
-      <Menu.Target>
-        <Button
-          variant='subtle'
-          color='gray'
-          size='compact-sm'
-          rightSection={<IconChevronDown size={14} />}
-          aria-label={`${label}: ${levelLabel(level)}`}
-          style={{ flex: 'none' }}
-        >
-          {levelLabel(level)}
-        </Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        {LEVELS.map((each) => (
-          <Menu.Item key={each.level} onClick={() => onLevel(each.level)} rightSection={each.level === level ? <IconCheck size={16} /> : null}>
-            <Text size='sm'>{each.label}</Text>
-            <Text size='xs' c='dimmed'>{each.detail}</Text>
-          </Menu.Item>
-        ))}
-        <Menu.Divider />
-        <Menu.Item color='red' onClick={onRemove}>Remove access</Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
-  );
-}
 
 type PeopleEditorProps = {
   draft: ShareDraft;
@@ -65,12 +20,15 @@ type PeopleEditorProps = {
 };
 
 /**
- * Who may see and change a node: its owner, then everyone given access, each with what they may
- * do, and someone new added from the box at the top. Visitors who are not signed in are one more
+ * Who may see and change a node: its owner, then everyone given access, which is to view it; a
+ * group's admins edit it too (`adminsWhoEdit`). A grant that lets its whole group or its person edit,
+ * as the default access or `access-set` gives, says so and is kept until it is removed. Someone new is added from the box at the top, or by a button for each group the reader is in. Visitors who are not signed in are one more
  * row, a grant to the guest's group, where they may browse or that grant is already there.
  */
 export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers }: PeopleEditorProps) {
+  const you = useAccessIds();
   const rows = listedGrants(draft);
+  const suggested = yourGroups(info.groups, you).filter((group) => !rows.some((grant) => grant.kind === 'group' && grant.id === group.gid));
 
   // Everyone not listed, the group of everyone with an account first, then groups, then people.
   // Deduplicated by value: two group nodes can carry one gid, which is one grant to the access
@@ -135,6 +93,26 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
         />
       )}
 
+      {editable && suggested.length > 0 && (
+        <Group gap='xs' role='group' aria-label='Your groups'>
+          {suggested.map((group) => {
+            const name = group.title ?? group.groupname;
+            return (
+              <Button
+                key={group.gid}
+                variant='default'
+                size='compact-sm'
+                leftSection={<IconPlus size={14} />}
+                aria-label={`Add ${name}`}
+                onClick={() => add(`group:${group.gid}`)}
+              >
+                {name}
+              </Button>
+            );
+          })}
+        </Group>
+      )}
+
       <Stack gap='sm' mt={editable ? 4 : 0}>
         {owner
           ? (
@@ -148,13 +126,19 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
         {rows.map((grant) => (
           <Group key={grantKey(grant)} gap='sm' wrap='nowrap'>
             <GrantIdentity grant={grant} showMembers={showMembers} admins={adminsWhoEdit(grant, info.groups, owner?.uid)} />
-            <LevelControl
-              level={grant.level as Exclude<GrantLevel, 'none'>}
-              editable={editable}
-              label={grant.title ?? grant.name}
-              onLevel={(level) => onChange(withGrantLevel(draft, grantKey(grant), level))}
-              onRemove={() => onChange(withoutGrant(draft, grantKey(grant)))}
-            />
+            {editable && (
+              <Tooltip label='Remove access' withArrow>
+                <ActionIcon
+                  variant='subtle'
+                  color='gray'
+                  onClick={() => onChange(withoutGrant(draft, grantKey(grant)))}
+                  aria-label={`Remove access for ${grant.title ?? grant.name}`}
+                  style={{ flex: 'none' }}
+                >
+                  <IconX size={16} />
+                </ActionIcon>
+              </Tooltip>
+            )}
           </Group>
         ))}
 
@@ -173,17 +157,15 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
             </Group>
             {editable
               ? (
-                <Menu position='bottom-end' shadow='md' withinPortal>
-                  <Menu.Target>
-                    <Button variant='subtle' color='gray' size='compact-sm' rightSection={<IconChevronDown size={14} />} style={{ flex: 'none' }}>
-                      {visitors ? 'Can view' : 'No access'}
-                    </Button>
-                  </Menu.Target>
-                  <Menu.Dropdown>
-                    <Menu.Item onClick={() => onChange(withVisitors(draft, true, guests))} rightSection={visitors ? <IconCheck size={16} /> : null}>Can view</Menu.Item>
-                    <Menu.Item onClick={() => onChange(withVisitors(draft, false))} rightSection={visitors ? null : <IconCheck size={16} />}>No access</Menu.Item>
-                  </Menu.Dropdown>
-                </Menu>
+                <Switch
+                  size='sm'
+                  labelPosition='left'
+                  label='Can view'
+                  aria-label='Visitors who are not signed in can view'
+                  checked={visitors}
+                  onChange={(event) => onChange(withVisitors(draft, event.currentTarget.checked, guests))}
+                  style={{ flex: 'none' }}
+                />
               )
               : <Text size='sm' c='dimmed' style={{ flex: 'none' }}>{visitors ? 'Can view' : 'No access'}</Text>}
           </Group>

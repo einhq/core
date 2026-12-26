@@ -16,6 +16,7 @@ An open handle keeps the object's OID and its own position, not a descriptor. Ea
   transaction puts a note in `<prefix>_blobs_unrecorded`, and what `replace()` returns removes it, for the caller to call
   once the content is recorded; that commit does not wait for the disk. `finished()` tells the ids whose note `init()`
   found, and `settleFinished()` removes it
+- `noteWrite()` puts the same note there for an object about to be opened for writing
 - `delete()` calls `lo_unlink` to remove the large object
 
 ### MemoryBlobRegistry

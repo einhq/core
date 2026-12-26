@@ -1,21 +1,30 @@
 import { assertEquals } from '@std/assert';
 import { completions, registerContributions, unregisterContributions, validateContributions } from '../registry.ts';
 import { checkReference } from '../../../modules/validate.ts';
+import { DEV_PATH } from '../../paths.ts';
 import type { ModuleManifest } from '../../../modules/types.ts';
+
+/** Core's own completions, there whatever is registered. */
+const CORE = { device: { type: 'device', root: DEV_PATH } };
 
 Deno.test('a module registers what it contributes, and takes it away again', () => {
   // A node type with a root completes by its type; one without is not completed.
   registerContributions('boats', { nodeTypes: [{ type: 'sailboat', root: '/archive/boats' }, { type: 'mast' }] });
-  assertEquals(completions(), { sailboat: { type: 'sailboat', root: '/archive/boats' } });
+  assertEquals(completions(), { ...CORE, sailboat: { type: 'sailboat', root: '/archive/boats' } });
 
   // A type another module claimed first is declined; the rest is kept.
   registerContributions('rafts', { nodeTypes: [{ type: 'sailboat', root: '/archive/rafts' }, { type: 'dinghy', root: '/archive/dinghies' }] });
   assertEquals(completions().sailboat, { type: 'sailboat', root: '/archive/boats' });
   assertEquals(completions().dinghy, { type: 'dinghy', root: '/archive/dinghies' });
 
+  // So is one of core's.
+  registerContributions('gadgets', { nodeTypes: [{ type: 'device', root: '/archive/devices' }] });
+  assertEquals(completions().device, CORE.device);
+
   unregisterContributions('boats');
   unregisterContributions('rafts');
-  assertEquals(completions(), {});
+  unregisterContributions('gadgets');
+  assertEquals(completions(), CORE);
 });
 
 Deno.test('a malformed declaration is refused whole, with one reason per bad entry', () => {
@@ -26,7 +35,7 @@ Deno.test('a malformed declaration is refused whole, with one reason per bad ent
   });
   assertEquals(problems.length, 7);
   assertEquals(registerContributions('broken', { nodeTypes: [{ type: 'boat', root: 'relative' }] }), false);
-  assertEquals(completions(), {});
+  assertEquals(completions(), CORE);
 });
 
 Deno.test('a trigram index is on one attr, without a collation', () => {

@@ -17,6 +17,8 @@ type AccessReport = { text: string; warn: boolean };
 
 const saveReport = (result: AccessSetResult): AccessReport => {
   const parts = [SAVED];
+  if (result.unhidden) parts.push(`${countOf(result.unhidden, 'file shows', 'files show')} again.`);
+  if (result.stillHidden) parts.push(`${countOf(result.stillHidden, 'file stays', 'files stay')} hidden.`);
   if (result.pinned > 0) {
     parts.push(result.pinned === 1 ? '1 item inside has its own access.' : `${countOf(result.pinned, 'item', 'items')} inside have their own access.`);
   }

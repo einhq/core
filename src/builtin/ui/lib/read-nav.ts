@@ -61,7 +61,7 @@ const childNames = async (cmd: Command, path: string): Promise<string[]> => {
  * The caller's navigation: everyone's modules' fragments in /etc/ui/nav.d, then those of the modules
  * kept to the caller's groups (an administrator's: every group's), laid under /etc/ui/nav.json, each
  * of the caller's groups' .ui/nav.json and ~/.ui/nav.json; with what could not be read among the
- * warnings.
+ * warnings, and the overlays' files.
  */
 export const readUiNav = async (cmd: Command): Promise<UiNav> => {
   const warnings: string[] = [];
@@ -99,5 +99,5 @@ export const readUiNav = async (cmd: Command): Promise<UiNav> => {
     shownAs: cmd.access.showAs !== undefined,
     groups: memberOf,
   });
-  return { ...nav, warnings: [...warnings, ...nav.warnings] };
+  return { ...nav, warnings: [...warnings, ...nav.warnings], files: [UI_NAV_PATH, ...groupOverlays, ...(own ? [own] : [])] };
 };

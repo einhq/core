@@ -2,8 +2,11 @@ import { modeFlags, type ResourceHandleIf, type ResourceMode, type ResourceOptio
 import { createSha256Stream, type Sha256Stream } from '../lib/hash/mod.ts';
 import { MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
 
+/** What a flush tells of the file: `final` at the close, when the handle writes no more. */
+type Flushed = { size: number; sha256: string | null; head: Uint8Array | undefined; final: boolean };
+
 /**
- * Wraps a writable resource handle and reports the current size to `onFlush`
+ * Wraps a writable resource handle and reports the current size to `on.onFlush`
  * at each flush point (sync/writeEOF/close). Lets the VFS persist `attrs.size`
  * and emit an 'updated' event on write, so followers (tail -f) can subscribe
  * instead of polling.
@@ -51,7 +54,6 @@ import { MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
  * reports `undefined`.
  */
 export class SizeTrackingHandle implements ResourceHandleIf {
-  #lastReported: number;
   /** Bytes went through this handle since the last report. */
   #dirty: boolean;
   /**
@@ -77,13 +79,17 @@ export class SizeTrackingHandle implements ResourceHandleIf {
   #headLength: number;
   /** Opened to append to a non-empty file: a blind write that is never read back. */
   #appending: boolean;
+  #finished = false;
 
   constructor(
     private inner: ResourceHandleIf,
-    private onFlush: (size: number, sha256: string | null, head: Uint8Array | undefined) => Promise<void>,
+    private on: {
+      onFlush: (flushed: Flushed) => Promise<void>;
+      /** Once, after the last flush; not `complete` when the content may have changed after it. */
+      onClosed: (complete: boolean) => Promise<void>;
+    },
     startSize: number,
   ) {
-    this.#lastReported = startSize;
     // A truncating open already changed the content before the first write, and
     // `startSize` is read after the truncation — so without this a 'w' open that
     // writes nothing leaves the old, larger `attrs.size` behind.
@@ -134,11 +140,10 @@ export class SizeTrackingHandle implements ResourceHandleIf {
     return await this.#hasher?.peekHex().catch(() => null) ?? null;
   }
 
-  private async report(size: number): Promise<void> {
-    if (!this.#dirty && size === this.#lastReported) return;
+  private async report(size: number, final = false): Promise<void> {
+    if (!this.#dirty) return;
     this.#dirty = false;
-    this.#lastReported = size;
-    await this.onFlush(size, await this.#digest(), this.#headSample());
+    await this.on.onFlush({ size, sha256: await this.#digest(), head: this.#headSample(), final });
   }
 
   /**
@@ -152,7 +157,7 @@ export class SizeTrackingHandle implements ResourceHandleIf {
    * earlier flush cleared the attr, and only the read-back can put a value back.
    */
   private async reportFinal(size: number): Promise<void> {
-    if (this.#hasher || !this.#everWrote || this.#appending) return await this.report(size);
+    if (this.#hasher || !this.#everWrote || this.#appending) return await this.report(size, true);
 
     let digest: string | null = null;
     try {
@@ -164,8 +169,7 @@ export class SizeTrackingHandle implements ResourceHandleIf {
       // a wrong one.
     }
     this.#dirty = false;
-    this.#lastReported = size;
-    await this.onFlush(size, digest, this.#headSample());
+    await this.on.onFlush({ size, sha256: digest, head: this.#headSample(), final: true });
   }
 
   get id(): string {
@@ -243,11 +247,7 @@ export class SizeTrackingHandle implements ResourceHandleIf {
   }
 
   async writeEOF(): Promise<void> {
-    // Capture size first — the default writeEOF() closes the inner handle.
-    const size = await this.inner.size();
-    await this.inner.writeEOF();
-    await this.reportFinal(size);
-    this.#hasher?.free();
+    await this.#finish(() => this.inner.writeEOF());
   }
 
   async sync(): Promise<void> {
@@ -256,16 +256,23 @@ export class SizeTrackingHandle implements ResourceHandleIf {
   }
 
   async close(): Promise<void> {
-    // Capture size before close: disk re-stats, pg-blob's tx still sees the
-    // written bytes. Then close commits, and we report the final size.
-    let size: number | undefined;
+    await this.#finish(() => this.inner.close());
+  }
+
+  /** Runs `close`, which closes the inner handle, and reports the final size. Only the first call reports. */
+  async #finish(close: () => Promise<void>): Promise<void> {
+    if (this.#finished) return await close();
+    this.#finished = true;
+    let complete = false;
     try {
-      size = await this.inner.size();
-    } catch {
-      size = undefined;
+      // Before the close, after which the inner handle need not know it.
+      const size = await this.inner.size().catch(() => undefined);
+      await close();
+      if (size !== undefined) await this.reportFinal(size);
+      complete = size !== undefined;
+    } finally {
+      this.#hasher?.free();
+      await this.on.onClosed(complete);
     }
-    await this.inner.close();
-    if (size !== undefined) await this.reportFinal(size);
-    this.#hasher?.free();
   }
 }

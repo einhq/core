@@ -5,6 +5,7 @@
  * right enough to draw the dialog and build the command it sends.
  */
 
+import { countOf } from './count-of.ts';
 import { shq as quote } from './shquote.ts';
 import type { AccessGrant, AccessInfo, GrantLevel, NodeOwnership } from '@ein/api';
 export type { AccessGrant, GrantLevel } from '@ein/api';
@@ -26,6 +27,22 @@ const isLinkEntry = (entry: { uid?: number }): boolean => entry.uid !== undefine
 
 /** Whether a grant is the one to visitors, which the dialog shows as its own row. */
 const isVisitorsGrant = (grant: Pick<AccessGrant, 'kind' | 'id'>): boolean => grant.kind === 'group' && grant.id === GUEST_GID;
+
+/**
+ * The groups the reader is likely to share with, by title: those they are in, short of the
+ * built-in ones, feature groups, and the group an account has to itself, whose gid is its uid.
+ */
+export const yourGroups = (groups: AccessInfo['groups'], you: { uid: number; gids: number[] } | null): AccessInfo['groups'] => {
+  if (!you) return [];
+  const seen = new Set<number>();
+  return groups
+    .filter((group) => {
+      if (group.role || group.feature || group.gid === you.uid || !you.gids.includes(group.gid) || seen.has(group.gid)) return false;
+      seen.add(group.gid);
+      return true;
+    })
+    .sort((a, b) => (a.title ?? a.groupname).localeCompare(b.title ?? b.groupname));
+};
 
 /** Bit shifts for the group and everyone classes of the mode. */
 const GROUP = 3;
@@ -78,7 +95,7 @@ export const grantKey = (grant: Pick<AccessGrant, 'kind' | 'source' | 'id'>): st
 export const listedGrants = (draft: ShareDraft): AccessGrant[] => draft.grants.filter((grant) => grant.level !== 'none' && !isVisitorsGrant(grant));
 
 /** Change one grant's level. */
-export const withGrantLevel = (draft: ShareDraft, key: string, level: GrantLevel): ShareDraft => ({
+const withGrantLevel = (draft: ShareDraft, key: string, level: GrantLevel): ShareDraft => ({
   ...draft,
   grants: draft.grants.map((grant) => (grantKey(grant) === key ? { ...grant, level } : grant)),
 });
@@ -221,6 +238,18 @@ export const isPrivateMedia = (ownership: Pick<NodeOwnership, 'mode' | 'uid' | '
 export const buildMakePrivateCommand = (paths: readonly string[], { container = false }: { container?: boolean } = {}): string =>
   ['access-set', ...paths.map(quote), '--mode', '0700', '-b', '--drop-links', '--pin', ...(container ? ['--no-recursive'] : [])].join(' ');
 
+/** What showing a hidden folder or album again does to the hidden files in it (`AccessInfo.hiddenInside`), said before it is saved. */
+export const unhideExplain = ({ shows, stays }: { shows: number; stays: number }): string => {
+  const parts = [
+    shows === 0
+      ? 'No hidden file in it shows again with it.'
+      : `${countOf(shows, 'hidden file in it shows', 'hidden files in it show')} again with it, whether hidden with it, added later or hidden by itself.`,
+  ];
+  if (stays === 1) parts.push('1 file stays hidden: someone else owns it, or it has its own access.');
+  if (stays > 1) parts.push(`${countOf(stays, '', 'files stay')} hidden: someone else owns them, or they have their own access.`);
+  return parts.join(' ');
+};
+
 /** The command that hides `paths`, or with `hide` false shows them again, each with what it holds, leaving their sharing as it is. */
 export const buildHideCommand = (paths: readonly string[], hide: boolean): string => ['access-set', ...paths.map(quote), hide ? '--hide' : '--unhide'].join(' ');
 
@@ -308,7 +337,7 @@ export const buildFollowAllCommand = (reference: string): string => ['access-set
  * visitors who have not signed in see it, `restricted` when not every account does, `private` when
  * nobody but its owner does. `null` is the default — every account sees it — which needs no word.
  */
-export type Visibility = 'public' | 'restricted' | 'private' | null;
+type Visibility = 'public' | 'restricted' | 'private' | null;
 
 /** Who reads a node, as far as its visibility asks. */
 type Readers = {
@@ -384,15 +413,4 @@ export const audienceWords = (names: string[], hidden: number, shown: number): s
   if (names.length === 0) return hidden > 0 ? otherGroups(hidden) : '';
   const rest = names.length - Math.min(shown, names.length) + hidden;
   return names.slice(0, shown).join(', ') + (rest > 0 ? ` +${rest}` : '');
-};
-
-/** A draft's visibility, as it would be saved, with the links the node has. */
-export const draftVisibility = (draft: ShareDraft, link: boolean, guestBrowsing: boolean): Visibility => {
-  const grants = listedGrants(draft);
-  return visibility({
-    link,
-    visitors: visitorsSee(draft),
-    users: everyoneLevel(draft.mode) !== 'none' || grants.some((grant) => grant.kind === 'group' && grant.id === USERS_GID),
-    anyone: grants.length > 0,
-  }, guestBrowsing);
 };

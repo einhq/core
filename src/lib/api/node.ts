@@ -116,6 +116,20 @@ export type RestoreCheck = {
   complete: boolean;
 };
 
+/** `hidden-repair`: what lies in a hidden folder without being hidden itself. */
+export type HiddenRepair = {
+  /** Hidden nodes that were looked in. */
+  checked: number;
+  /** Nodes hidden now, what files hold included; without `--apply` those that would be. */
+  hidden: number;
+  /** The files among them. */
+  files: number;
+  /** Nodes that could not be read or hidden: left as they are. */
+  failed: number;
+  /** False when the run was stopped. */
+  complete: boolean;
+};
+
 /**
  * `tier-repair`: the files made from others, versions and renditions, whose bytes nothing makes again
  * and that are not recorded as being on the disk tier.

@@ -28,7 +28,9 @@ Deno.test('PUT that loses the create race writes into the winner', async () => {
             close: () => Promise.resolve(),
           })
           : Promise.reject(new NodeNotFoundError(path)),
-      update: (_access: unknown, _path: string, opts: { attrs: Record<string, unknown> }) => Promise.resolve({ attrs: opts.attrs }),
+      // The write recorded the size on the node
+      update: (_access: unknown, _path: string, opts: { attrs: Record<string, unknown> }) =>
+        Promise.resolve({ attrs: { size: written.reduce((size, chunk) => size + chunk.length, 0), ...opts.attrs } }),
     },
   } as unknown as HttpServerConfig;
 

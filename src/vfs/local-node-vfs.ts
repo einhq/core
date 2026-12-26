@@ -8,14 +8,16 @@ import { basename, dirname, isAbsolute, join, normalize, relative } from '@std/p
 import { ulid } from '@std/ulid';
 import { Access, AccessLevel } from '../lib/access/types.ts';
 import { ADMIN_ACCESS, modeUnder } from '../lib/access/constants.ts';
+import { markBelow } from '../lib/access/hidden-below.ts';
+import { matchLinkAccess } from '../lib/access/hidden-links.ts';
 import { DEV_PATH, isTrashPath } from '../lib/paths.ts';
 import type { RelationAttrs } from '../lib/api/relation.ts';
 import { isAdmin, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
 import { createSha256, createSha256Stream } from '../lib/hash/mod.ts';
-import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype, MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
-import { GroupId, MODE_STICKY, Ownership, UserId } from '../lib/mode/mod.ts';
+import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype, MIME_SAMPLE_BYTES, refineMimeByName } from '../lib/media/mime.ts';
+import { GroupId, isHiddenMode, MODE_HIDDEN, MODE_STICKY, Ownership, UserId } from '../lib/mode/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
 import { RouterManagerIf } from '../managers/router/mod.ts';
 import { SimilarityMatch, SimilarPair } from '../registries/embedding/mod.ts';
@@ -38,10 +40,11 @@ import {
 import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry, QueueRegistryIf } from '../registries/queue/types.ts';
 import { tierOf } from '../registries/file/tier.ts';
 import { TieredFileRegistry } from '../registries/file/tiered-file-registry.ts';
-import type { FileRegistryIf, FileStat, FileStatX, Settle } from '../registries/file/types.ts';
-import { ResourceHandleIf, ResourceMode, ResourceNotFoundError, ResourceStat } from '../registries/types.ts';
+import type { FileRegistryIf, FileStat, FileStatX } from '../registries/file/types.ts';
+import { modeFlags, ResourceHandleIf, ResourceMode, ResourceNotFoundError, ResourceStat } from '../registries/types.ts';
 import { VfsEventEmitter } from '../vfs/event-emitter.ts';
 import { SizeTrackingHandle } from '../vfs/size-tracking-handle.ts';
+import { type ContentChange, ContentChanges } from './content-changes.ts';
 import { ContentWriteHandle } from './content-write-handle.ts';
 import type { AccessLogPurge, AccessLogQuery, AccessRecord } from './access-log.ts';
 import { type AuditInput, type AuditOp, type AuditQuery, type AuditRecord, auditRecord, isPathWithin } from './audit.ts';
@@ -183,6 +186,9 @@ const logger = createLogger('vfs');
  * VFS's events as well.
  */
 const heldDeliveries = new AsyncLocalStorage<(() => Promise<void>)[]>();
+
+/** The largest file whose content a start reads before it goes on, when a stop kept that from its node. */
+const BOOT_READ_MAX = 64 * 1024 * 1024;
 
 /** Softlinks followed in one path walk at most; a path that leads through more is refused as a loop. */
 const MAX_SOFTLINK_DEPTH = 40;
@@ -341,6 +347,12 @@ const movedPath = <M extends { from: NodePath; to: NodePath }>(moves: M[]): (pat
 /** Where the root of the store a move is in stands in the caller's paths, which `from` is one of: `''` for the root itself. */
 const rootOf = (move: PlannedMove): NodePath => move.from.slice(0, move.from.length - join(move.fromParent.vfsAbsPath, move.fromName).length);
 
+/**
+ * What a file holds now, to be recorded on its node: `head`, its first bytes, or `mimetype`, read from them,
+ * tells its type. Or why that could not be read.
+ */
+type FileContent = { size: number; sha256: string | null; head?: Uint8Array; mimetype?: string } | { error: unknown };
+
 /** A node a copy will write, with its children, read before the copy writes anything. */
 type CopyPlan = { node: Node; sourcePath: NodePath; name: string; children: CopyPlan[] };
 
@@ -422,6 +434,8 @@ export class LocalNodeVFS implements NodeVFS {
   private lockManager = new IdLockManager();
   /** Held over each `rewrite` and `replace`, by node id. Not `lockManager`'s: what a rewrite runs may write nodes, this one too. */
   private rewriteLocks = new IdLockManager();
+  /** By node id, the changes of files' content under way. */
+  private contentChanges = new ContentChanges();
   /** Mounted into another VFS, which publishes this one's events under their absolute paths. */
   private mounted = false;
   /** Writes under way, each settled once its after-commit work is done; `dispose` waits for them. */
@@ -693,15 +707,38 @@ export class LocalNodeVFS implements NodeVFS {
    * put there, or whose new content was in place and not recorded, what that content is: a GET takes its length and its ETag from the node, and what is
    * made of the content, such as a picture's thumbnails, is made again on the event. A failure is
    * logged, not thrown, and the next `initialize` tries again; so it does when the process ends
-   * while the event is still held for the boot.
+   * while the event is still held for the boot. A large file is read after the boot, which would wait for it.
    */
   private async describeFinished(): Promise<void> {
     const reg = this.regs.file;
     if (!reg || this.store.pathAddressed || !this.store.updateNode) return;
     for (const id of reg.finished?.() ?? []) {
       try {
-        await this.describeStored(reg, id as NodeId);
-        await this.routerManager.onRelease(async () => await reg.settleFinished?.(id));
+        const settle = async () => await reg.settleFinished?.(id);
+        const { size } = await reg.stat(id).catch(() => ({ size: 0 }));
+        if (size <= BOOT_READ_MAX) {
+          if (await this.describeStored(reg, id as NodeId)) await this.routerManager.onRelease(settle);
+          continue;
+        }
+        await this.routerManager.onRelease(async () => {
+          const change = this.beginChange(id as NodeId);
+          let isTold = false;
+          try {
+            // Read without holding up who writes the file, and then left to them: the note stays for the next start
+            isTold = await this.describeStored(reg, id as NodeId, async (record) => {
+              let isDone = false;
+              await this.recordChange(change, async () => {
+                if (change.shared) return false;
+                await record();
+                return isDone = true;
+              });
+              return isDone;
+            });
+          } finally {
+            await change.end(true);
+          }
+          if (isTold) await settle();
+        });
       } catch (error) {
         logger.error('new content of a file not recorded on its node', { error, id });
       }
@@ -712,16 +749,20 @@ export class LocalNodeVFS implements NodeVFS {
    * Record on the node `id` what its file holds, one in a trash too. When the node says it already, an
    * earlier start may have ended before its event was heard, which is sent again, naming the same attrs
    * as changed. A node that is gone has nothing to record.
+   * `recording` runs what writes on the node, once the file is read, and says whether it did.
+   * @returns whether that is done; not for a file without a node here, which may be another store's in the same folder
    */
-  private async describeStored(reg: FileRegistryIf, id: NodeId): Promise<void> {
+  private async describeStored(
+    reg: FileRegistryIf,
+    id: NodeId,
+    recording: (record: () => Promise<void>) => Promise<boolean> = (record) => record().then(() => true),
+  ): Promise<boolean> {
     const node = await this.store.getNode<FileAttrs>(id).catch((error) => {
       if (error instanceof NodeNotFoundError) return undefined;
       throw error;
     });
-    if (!node) return;
-
-    const entry = await this.entryOf(id);
-    if (!entry) return;
+    const entry = node && await this.entryOf(id);
+    if (!node || !entry) return !await reg.exists(id);
 
     const opts = await this.contentOpts(node);
     // Where the node is read, it may have been given other content since, which is what it tells of
@@ -732,16 +773,17 @@ export class LocalNodeVFS implements NodeVFS {
 
     if (node.attrs.size === size && node.attrs.sha256 === sha256) {
       const { size: _size, sha256: _sha256, writtenAt: _writtenAt, ...before } = node.attrs;
-      await this.withTransaction([id], (mut) => {
-        mut.emit('updated', entry.vfsAbsPath, node, { ...node, attrs: before }, ADMIN_ACCESS.uid);
-        return Promise.resolve();
-      });
-      return;
+      return await recording(() =>
+        this.withTransaction([id], (mut) => {
+          mut.emit('updated', entry.vfsAbsPath, node, { ...node, attrs: before }, ADMIN_ACCESS.uid);
+          return Promise.resolve();
+        })
+      );
     }
 
     const attrs = this.contentAttrs(node, size, sha256);
     if (isUntypedMimetype(node.attrs.mimetype)) attrs.mimetype = mimetype;
-    await this.update(ADMIN_ACCESS, entry, { attrs });
+    return await recording(async () => void await this.update(ADMIN_ACCESS, entry, { attrs }));
   }
 
   /**
@@ -3010,6 +3052,10 @@ export class LocalNodeVFS implements NodeVFS {
       // An administrator's access that creates in someone's name (`Access.creator`) records the
       // node as created by them. In a scratch directory, sticky and everyone's to write (`/tmp`),
       // the node is its creator's alone instead: 0700, in their own group, with no access list.
+      // In a hidden directory the node is hidden too, whatever mode it is made with, and stays so
+      // wherever it is moved; a softlink has the access its target calls for (`matchLinkAccess`), and
+      // what someone else keeps under a file, a comment, is hidden with the file and not by itself,
+      // since the file's owner could not show it again.
       const scratch = (parent.props.mode & (MODE_STICKY | 0o002)) === (MODE_STICKY | 0o002);
       const gid = scratch ? access.gid : parent.props.gid;
       const props: NodePropsCreate = storedProps({
@@ -3020,6 +3066,7 @@ export class LocalNodeVFS implements NodeVFS {
         ...(access.creator !== undefined && isAdmin(access) ? { birthtime: { uid: access.creator, timestamp: Date.now() } } : {}),
         ...spec.props,
       });
+      if (isHiddenMode(parent.props.mode) && !props.softlink && (fileOwner === undefined || props.uid === fileOwner)) props.mode |= MODE_HIDDEN;
       assertOwnershipAllowed(access, path, { uid: access.uid, gid }, spec.props);
       assertModeAllowed(access, path, { uid: access.uid, mode: props.mode }, spec.props);
       assertIdentityCreatable(access, path, spec.type);
@@ -3098,7 +3145,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (dir.type !== NODE_TYPE_DIRECTORY) throw new NodeInvalidOperationError(`'${entry.absPath || entry.vfsAbsPath}' is not a directory`);
 
     const mounted = this.mountpoints.some((m) => isPathWithin(m.point.vfsAbsPath, entry.vfsAbsPath));
-    if (!this.store.writeTree || !bypassesAccess(access) || mounted) {
+    if (!this.store.writeTree || !bypassesAccess(access) || mounted || isHiddenMode(dir.props.mode)) {
       return await this.writeTreeByNode(access, entry.vfsAbsPath, entries, opts?.written);
     }
 
@@ -3132,8 +3179,8 @@ export class LocalNodeVFS implements NodeVFS {
     written?: (files: number) => void | Promise<void>,
   ): Promise<number> {
     const parentOf = (path: string): string => dirname(path) === '.' ? '' : dirname(path);
-    const made = new Map<string, Promise<unknown>>([['', Promise.resolve()]]);
-    const ensureDir = (path: string): Promise<unknown> => {
+    const made = new Map<string, Promise<Node | undefined>>([['', Promise.resolve(undefined)]]);
+    const ensureDir = (path: string): Promise<Node | undefined> => {
       let making = made.get(path);
       if (!making) {
         making = ensureDir(parentOf(path)).then(() => this.ensure(access, NODE_TYPE_DIRECTORY, join(dir, parentOf(path)), basename(path), { props: { mode: 0o755 } }));
@@ -3164,8 +3211,8 @@ export class LocalNodeVFS implements NodeVFS {
           throw new NodeInvalidOperationError(`not a path within the directory: ${entry.path}`);
         }
         if (entry.type === 'directory') {
-          await ensureDir(entry.path);
-          await this.update(access, join(dir, entry.path), { props: { mode: entry.mode } });
+          const made = await ensureDir(entry.path);
+          await this.update(access, join(dir, entry.path), { props: { mode: entry.mode | ((made?.props.mode ?? 0) & MODE_HIDDEN) } });
           continue;
         }
         const done = (async () => {
@@ -3733,6 +3780,12 @@ export class LocalNodeVFS implements NodeVFS {
     this.assertMountWritable(oldParentEntry);
     this.assertMountWritable(newParentEntry);
 
+    const settled = async (node: Node<T>): Promise<Node<T>> => {
+      const [from, to] = [oldParentEntry, newParentEntry].map((entry) => entry.absPath || entry.vfsAbsPath);
+      if (from !== to) await this.settleHidden(access, [{ path: join(to, newName), node }]);
+      return node;
+    };
+
     if (oldParentEntry.vfs === this && newParentEntry.vfs === this) {
       if (!this.store.moveChild) {
         throw new NodeInvalidOperationError('rename is not supported on this system backend');
@@ -3767,7 +3820,7 @@ export class LocalNodeVFS implements NodeVFS {
         nodeIdsToLock.push(taken.id);
       }
 
-      return this.withTransaction(nodeIdsToLock, async (mut) => {
+      const moved = await this.withTransaction(nodeIdsToLock, async (mut) => {
         // Re-read nodes with locks held
         const oldParent = await this.store.getNode(oldParentEntry.id, mut.tx);
         assertAccess(access, oldParent, 'w');
@@ -3811,7 +3864,8 @@ export class LocalNodeVFS implements NodeVFS {
 
         // A path-addressed store gives the node a new id at its new path
         const movedId = this.store.pathAddressed ? (await this.store.getChildLinks(newParent.id, { name: newName }, mut.tx))[0]?.id ?? childEntry.id : childEntry.id;
-        const movedNode = await this.store.getNode<T>(movedId, mut.tx);
+        const unmarked = await this.store.getNode<T>(movedId, mut.tx);
+        const movedNode = (await this.hideMoved<T>(mut, access.uid, [{ node: unmarked, oldParent, newParent }])).get(movedId) ?? unmarked;
 
         // Build old and new VFS paths
         const oldPath = join(oldParentEntry.vfsAbsPath, oldName);
@@ -3830,6 +3884,7 @@ export class LocalNodeVFS implements NodeVFS {
 
         mut.emit('moved', newEntry.vfsAbsPath, movedNode, movedNode, access.uid, oldPath);
         mut.audit(access, { op: 'move', node: movedNode, path: newPath, fromPath: oldPath });
+        if (movedNode !== unmarked) this.updated(access, mut, newEntry, unmarked, movedNode);
 
         // Emit child-attached to new parent (only if different parent)
         if (oldParent.id !== newParent.id) {
@@ -3838,13 +3893,55 @@ export class LocalNodeVFS implements NodeVFS {
 
         return movedNode;
       });
+      return await settled(moved);
     }
 
     if (oldParentEntry.vfs !== newParentEntry.vfs) {
-      return await this.moveAcross<T>(access, oldParentEntry, oldName, newParentEntry, newName, opts?.failIfExists);
+      return await settled(await this.moveAcross<T>(access, oldParentEntry, oldName, newParentEntry, newName, opts?.failIfExists));
     }
 
-    return await oldParentEntry.vfs.rename<T>(access, oldParentEntry, oldName, newParentEntry, newName, opts);
+    return await settled(await oldParentEntry.vfs.rename<T>(access, oldParentEntry, oldName, newParentEntry, newName, opts));
+  }
+
+  /**
+   * Hide what a move brings into a hidden folder, as what is made in one is: the moved nodes
+   * themselves, under the move's locks, whoever owns them. Left as they are: a softlink, which has
+   * the access its target calls for, and a node with another hard link, which may be in sight
+   * elsewhere. What they hold follows once the move is made (`settleHidden`).
+   *
+   * @returns the nodes that were hidden, by id.
+   */
+  private async hideMoved<T extends NodeAttrs>(
+    mut: Mutation,
+    uid: UserId,
+    moves: { node: Node<T>; oldParent: Node; newParent: Node }[],
+  ): Promise<Map<NodeId, Node<T>>> {
+    const due = moves.filter(({ node, oldParent, newParent }) =>
+      oldParent.id !== newParent.id && isHiddenMode(newParent.props.mode) && !isHiddenMode(node.props.mode) && !node.props.softlink
+    );
+    if (due.length === 0) return new Map();
+    const names = await this.linkCountsIn(due.map(({ node }) => node.id), mut.tx);
+    const changes = due.filter(({ node }) => (names.get(node.id) ?? 1) <= 1).map(({ node }) => ({ id: node.id, props: { mode: node.props.mode | MODE_HIDDEN } }));
+    return await this.writeEach<T>(mut, uid, changes, (_id, error) => {
+      throw error;
+    });
+  }
+
+  /**
+   * After moves to another folder: what the hidden ones among `moved` hold is hidden like them, and
+   * the links to them take their access. The outermost VFS does it, whose paths links name. The moves
+   * are made by then, so what fails here is logged: it is hidden where it lies all the same.
+   */
+  private async settleHidden(access: Access, moved: { path: NodePath; node: Node }[]): Promise<void> {
+    const paths = moved.filter(({ node }) => isHiddenMode(node.props.mode) && !node.props.softlink).map(({ path }) => path);
+    if (this.mounted || paths.length === 0) return;
+    try {
+      const { failed } = await markBelow(this, paths, { writer: access });
+      for (const { path, error } of failed) logger.warn('what a hidden folder holds was not hidden with it', { path, error });
+      await matchLinkAccess(this, paths);
+    } catch (error) {
+      logger.warn('what was moved into a hidden folder is not all hidden itself', { paths, error });
+    }
   }
 
   /**
@@ -3988,6 +4085,13 @@ export class LocalNodeVFS implements NodeVFS {
     if (opts.relink !== false && !this.mounted && made.length > 0) {
       await this.relinkElsewhere(access, made, results);
     }
+    await this.settleHidden(
+      access,
+      made.flatMap((move) => {
+        const result = results[move.index];
+        return result.status === 'fulfilled' && dirname(move.from) !== dirname(move.to) ? [{ path: move.to, node: result.value.node }] : [];
+      }),
+    );
 
     return results;
   }
@@ -4385,6 +4489,8 @@ export class LocalNodeVFS implements NodeVFS {
       moved = new Map(accepted.map((move) => [move.index, read.get(ids.get(move.index)!) ?? move.node]));
     }
 
+    const hidden = await this.hideMoved<T>(mut, access.uid, accepted.map((move) => ({ ...move, node: moved.get(move.index)! })));
+
     const relinked = new Map<number, number>();
     if (relinks.length > 0) {
       const written = await this.writeEach(mut, access.uid, relinks.map((relink) => relink.change), (_id, error) => {
@@ -4404,13 +4510,15 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     for (const move of accepted) {
-      const node = moved.get(move.index)!;
+      const unmarked = moved.get(move.index)!;
+      const node = hidden.get(unmarked.id) ?? unmarked;
       const oldPath = join(move.fromParent.vfsAbsPath, move.fromName);
       const newPath = join(move.toParent.vfsAbsPath, move.toName);
 
       mut.emit('child-detached', move.fromParent.vfsAbsPath, move.oldParent, undefined, access.uid);
       mut.emit('moved', newPath, node, node, access.uid, oldPath);
       mut.audit(access, { op: 'move', node, path: newPath, fromPath: oldPath });
+      if (node !== unmarked) this.updated(access, mut, { id: node.id, vfs: this, vfsAbsPath: newPath, absPath: move.to }, unmarked, node);
       if (move.oldParent.id !== move.newParent.id) {
         mut.emit('child-attached', move.toParent.vfsAbsPath, move.newParent, undefined, access.uid);
       }
@@ -5266,13 +5374,13 @@ export class LocalNodeVFS implements NodeVFS {
       // A copy keeps the source's mode less the umask and the write bits a create there would not
       // give: group write only where the destination's group could write the parent, as in
       // `modeUnder`, and never others' write. A module's `etc/` file checked out 0664 lands in the
-      // 0755 /etc as 0644.
+      // 0755 /etc as 0644. One made in a hidden folder stays hidden.
       const destParent = await destVfs.get(access, destParentPath);
       const dropped = 0o002 | (destParent.props.mode & 0o020 ? 0 : 0o020) | (access.umask ?? 0);
 
       // Modes and frozen state go on last, deepest first, once nothing more is written below them.
       for (const entry of [...written].reverse()) {
-        const mode = entry.source.props.mode & ~dropped;
+        const mode = (entry.source.props.mode & ~dropped) | (entry.copy.props.mode & MODE_HIDDEN);
         const { frozen } = entry.source.attrs;
         if (mode !== entry.copy.props.mode || frozen) {
           entry.copy = await destVfs.update(access, entry.path, {
@@ -5578,27 +5686,10 @@ export class LocalNodeVFS implements NodeVFS {
       const endpoint = (node.type === NODE_TYPE_LOG || node.type === 'track') && DEVICE_ENDPOINT_RE.test(entry.vfsAbsPath);
       const opened = endpoint && mode.includes('w') ? mode.replace('w', 'a') as ResourceMode : mode;
 
-      const handle = await reg.open(id, await this.contentOpts(node) as any, opened);
+      const routing = await this.contentOpts(node);
+      if (writes && node.type === NODE_TYPE_FILE) return await this.openFileToWrite(access, entry, node, id, routing, opened);
 
-      // Track size on writable file handles: persist attrs.size on flush so
-      // an 'updated' event fires and followers (tail -f) can subscribe, not poll.
-      //
-      // `sha256` is persisted in the same write, since it describes the content
-      // at the same moment as the length. A `null` means the handle could not
-      // see the whole file in order (append, read-write, a seek) and the attr is
-      // cleared rather than left stale.
-      if (writes && node.type === NODE_TYPE_FILE) {
-        const path = entry.vfsAbsPath;
-        let startSize = 0;
-        try {
-          startSize = await handle.size();
-        } catch {
-          startSize = 0;
-        }
-        return new SizeTrackingHandle(handle, async (size, sha256, head) => {
-          await this.describeContent(access, path, node, { size, sha256, head });
-        }, startSize);
-      }
+      const handle = await reg.open(id, routing as any, opened);
 
       // A position's shape is registry content with no attr describing it, so
       // the node is touched after the write to give subscribers an `updated`
@@ -5638,6 +5729,93 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
+   * Open the file `node` to write, tracking its size: `attrs.size` is recorded at each flush, so an
+   * 'updated' event fires and followers (tail -f) can subscribe, not poll. `sha256` goes in the same
+   * write, since it describes the content at the same moment as the length. A `null` means the handle
+   * could not see the whole file in order (append, read-write, a seek) and the attr is cleared rather
+   * than left stale.
+   *
+   * The registry notes the file before the open empties it, until the close is recorded: a stop in
+   * between has the next `initialize` record what the file holds.
+   */
+  private async openFileToWrite(access: Access, entry: NodeEntry, node: Node, id: string, routing: NodeAttrs, mode: ResourceMode): Promise<ResourceHandleIf> {
+    const reg = this.regs.file!;
+    const path = entry.vfsAbsPath;
+    const change = this.beginChange(node.id);
+    let handle: ResourceHandleIf;
+    // What the file holds is to be read back and recorded at the close, unless a flush does it before
+    let isOwed = false;
+    try {
+      const noted = this.store.pathAddressed ? undefined : await reg.noteWrite?.(id, routing);
+      isOwed = noted?.isOverdue ?? false;
+      await change.note(noted?.settle);
+      handle = await reg.open(id, routing, mode);
+    } catch (error) {
+      // Emptied and not opened after all, it no longer has the size its node says
+      const { size } = await reg.stat(id, routing).catch(() => ({ size: undefined }));
+      await change.end(!isOwed && size === (node.attrs.size ?? 0));
+      throw error;
+    }
+
+    const startSize = await handle.size().catch(() => 0);
+    const grows = modeFlags(mode).append && startSize > 0;
+    let hasWritten = false;
+    return new SizeTrackingHandle(handle, {
+      onFlush: ({ size, sha256, head, final }) =>
+        this.recordChange(change, async () => {
+          const isRead = change.shared && !this.store.pathAddressed;
+          isOwed = isRead && !final;
+          hasWritten = true;
+          // An append is not read back, however large the file (see SizeTrackingHandle)
+          const content = isRead ? await this.readContent(reg, id, routing, final && !grows) : { size, sha256, head };
+          return await this.describeContent(access, path, node, content);
+        }),
+      onClosed: async (complete) => {
+        if (complete && isOwed) {
+          await this.recordChange(change, async () => await this.describeContent(access, path, node, await this.readContent(reg, id, routing, !(grows && hasWritten))));
+        }
+        // The size of a deleted file cannot be told, and need not be
+        await change.end(complete || await this.isGone(node.id));
+      },
+    }, startSize);
+  }
+
+  /** Begin a change of the content of the file `id`. Its note is removed once the event of it is not held for the boot. */
+  private beginChange(id: NodeId): ContentChange {
+    return this.contentChanges.begin(id, async (settle) => {
+      await this.routerManager.onRelease(settle).catch((error) => logger.warn('the note of new content is left for the next start', { error, id }));
+    });
+  }
+
+  /** `change.record`, with the events of `work` delivered once it is over: a handler of one may write the same file. */
+  private async recordChange(change: ContentChange, work: () => Promise<boolean>): Promise<void> {
+    if (heldDeliveries.getStore()) return await change.record(work);
+
+    const held: (() => Promise<void>)[] = [];
+    try {
+      await heldDeliveries.run(held, () => change.record(work));
+    } finally {
+      for (const deliver of held) await deliver();
+    }
+  }
+
+  /** Whether the node `id` of this store has been deleted; false when that cannot be told. */
+  private async isGone(id: NodeId): Promise<boolean> {
+    return !this.store.pathAddressed && !await this.store.exists(id).catch(() => true);
+  }
+
+  /** What the file `id` holds, for {@link describeContent}: with `whole`, its bytes are read for their hash and type. */
+  private async readContent(reg: FileRegistryIf, id: string, routing: NodeAttrs, whole: boolean): Promise<FileContent> {
+    try {
+      if (!whole) return { size: (await reg.stat(id, routing)).size, sha256: null };
+      const { size, sha256, mimetype } = await reg.statX(id, routing);
+      return { size, sha256, mimetype };
+    } catch (error) {
+      return { error };
+    }
+  }
+
+  /**
    * Record on the file `node`, opened at `path`, what its content now is: its size, its hash, null when that
    * is not known, and when it was written.
    *
@@ -5645,19 +5823,21 @@ export class LocalNodeVFS implements NodeVFS {
    * first bytes, it can be sniffed. Only an untyped node is touched — a stored `image/x-canon-cr2`,
    * from the name or from exiftool, knows more than the sniffer ever will.
    *
-   * `settle`, of the registry's `replace`, is called once that is recorded and its event is not held
-   * for the boot. A failure is logged and leaves it to the next `initialize`.
+   * @returns whether that is recorded, or there is no node left to have it; a failure is logged
    */
   private async describeContent(
     access: Access,
     path: NodePath,
     node: Node,
-    { size, sha256, head, settle }: { size: number; sha256: string | null; head?: Uint8Array; settle?: Settle | void },
-  ): Promise<void> {
+    content: FileContent,
+  ): Promise<boolean> {
     try {
+      if ('error' in content) throw content.error;
+      const { size, sha256, head, mimetype } = content;
       const attrs = this.contentAttrs(node, size, sha256);
-      if (isUntypedMimetype((node.attrs as { mimetype?: string }).mimetype) && head && head.length > 0) {
-        attrs.mimetype = await getMimeFromBuffer(head, path);
+      if (isUntypedMimetype((node.attrs as { mimetype?: string }).mimetype)) {
+        if (head && head.length > 0) attrs.mimetype = await getMimeFromBuffer(head, path);
+        else if (mimetype && size > 0) attrs.mimetype = refineMimeByName(mimetype, path);
       }
       let ref: NodeReference = path;
       if (!this.store.pathAddressed) {
@@ -5671,11 +5851,16 @@ export class LocalNodeVFS implements NodeVFS {
         ref = entry;
       }
       await this.update(access, ref, { attrs });
-      if (settle) await this.routerManager.onRelease(settle);
+      return true;
     } catch (error) {
       // The file can be removed while it is being written; its bookkeeping goes with it.
-      if (error instanceof NodeNotFoundError) logger.debug('size tracking skipped, node deleted', { path });
+      if (await this.isGone(node.id)) {
+        logger.debug('size tracking skipped, node deleted', { path });
+        return true;
+      }
+      if (error instanceof NodeNotFoundError && this.store.pathAddressed) logger.debug('size tracking skipped, node deleted', { path });
       else logger.error('size tracking update failed', { error, path });
+      return false;
     }
   }
 
@@ -5716,13 +5901,22 @@ export class LocalNodeVFS implements NodeVFS {
 
       const bytes = new TextEncoder().encode(after);
       // Under the node's lock, which a delete holds: content put in after it would belong to no node.
-      const settle = await this.lockManager.withLocks([entry.id], async () => {
-        await this.store.getNode(entry.id);
-        return await reg.replace(id, bytes, await this.contentOpts(node));
-      });
-      const hasher = createSha256();
-      hasher.update(bytes);
-      await this.describeContent(access, entry.vfsAbsPath, node, { size: bytes.length, sha256: hasher.hex(), head: bytes.subarray(0, MIME_SAMPLE_BYTES), settle });
+      const routing = await this.contentOpts(node);
+      const contentChange = this.beginChange(node.id);
+      try {
+        await contentChange.note(
+          await this.lockManager.withLocks([entry.id], async () => {
+            await this.store.getNode(entry.id);
+            return await reg.replace(id, bytes, routing);
+          }),
+        );
+        const hasher = createSha256();
+        hasher.update(bytes);
+        const content = { size: bytes.length, sha256: hasher.hex(), head: bytes.subarray(0, MIME_SAMPLE_BYTES) };
+        await this.recordReplaced(access, entry, node, id, routing, contentChange, content);
+      } finally {
+        await contentChange.end(true);
+      }
       return true;
     });
   }
@@ -5752,22 +5946,35 @@ export class LocalNodeVFS implements NodeVFS {
           yield chunk;
         }
       };
+      const change = this.beginChange(node.id);
+      let isTold = true;
       try {
-        const settle = await reg.replace(id, ReadableStream.from(described()), routing);
+        await change.note(await reg.replace(id, ReadableStream.from(described()), routing));
+        isTold = false;
         // Not under the node's lock, which would hold up every write of it while a large file is
         // copied: one deleted meanwhile takes what was put in for it along.
         await this.store.getNode(entry.id).catch(async (error) => {
           if (error instanceof NodeNotFoundError) {
             await reg.delete(id, routing);
-            await settle?.();
+            isTold = true;
           }
           throw error;
         });
         const sha256 = await hasher.peekHex().catch(() => null);
-        await this.describeContent(access, entry.vfsAbsPath, node, { size, sha256, head: head.subarray(0, Math.min(size, head.length)), settle });
+        await this.recordReplaced(access, entry, node, id, routing, change, { size, sha256, head: head.subarray(0, Math.min(size, head.length)) });
+        isTold = true;
       } finally {
         hasher.free();
+        await change.end(isTold);
       }
+    });
+  }
+
+  /** Record that `content` was put in the file `node`, or what it holds when something else wrote it meanwhile. */
+  private async recordReplaced(access: Access, entry: NodeEntry, node: Node, id: string, routing: NodeAttrs, change: ContentChange, content: FileContent): Promise<void> {
+    await this.recordChange(change, async () => {
+      const isRead = change.shared && !this.store.pathAddressed;
+      return await this.describeContent(access, entry.vfsAbsPath, node, isRead ? await this.readContent(this.regs.file!, id, routing, true) : content);
     });
   }
 

@@ -736,6 +736,28 @@ Deno.test({
       page.close();
       await page.closed;
 
+      // A guest's cookie that came late is taken back by the page it loaded, whatever that page asked for first
+      const start = (await load())!;
+      const startToken = await run(start, 'login --session admin admin');
+      const late = (await load(start))!;
+      const signedIn = await take(start, startToken);
+      assertEquals([signedIn.status, await load(late)], [204, undefined]);
+      const latePage = await ShellClient.connect(baseUrl, late);
+      assertEquals(await take(late, startToken), signedIn);
+      latePage.close();
+      await latePage.closed;
+
+      // A sign-out whose answer was lost: asked again with the old cookie, the next document can be signed in on
+      const signedInPage = await ShellClient.connect(baseUrl, signedIn.cookie);
+      const signOut = (await signedInPage.execJson<{ handover: string }>('logout --session')).handover;
+      assertEquals((await take(signedIn.cookie!, signOut)).status, 204);
+      assertEquals(await load(signedIn.cookie), undefined);
+      assertEquals((await take(signedIn.cookie!, signOut)).status, 403);
+      const signedOut = (await load(signedIn.cookie))!;
+      assertEquals((await take(signedOut, await run(signedOut, 'login --session admin admin'))).status, 204);
+      signedInPage.close();
+      await signedInPage.closed;
+
       // The new cookie never came: the token with the old one is refused, and the next document can be signed in on
       assertEquals((await take(fresh, 'A'.repeat(22))).status, 403);
       assertEquals(await load(fresh), undefined, 'any other token says nothing of it');

@@ -31,7 +31,12 @@ export type {
  */
 export const uiNav = signal<UiNav>({ sections: [], topbar: [], panels: [], styles: [], layers: [], warnings: [] });
 
+/** How many loads were started, and which of them `uiNav` holds. */
+let loadsStarted = 0;
+let loadDrawn = 0;
+
 export async function loadNav(): Promise<void> {
+  const load = ++loadsStarted;
   try {
     // The module manifest too, waited for with the navigation: it says which page opens which
     // node (`openRoute`), which a link drawn from the first page already needs.
@@ -53,6 +58,9 @@ export async function loadNav(): Promise<void> {
       ...nav.topbar.flatMap((entry) => [entry.icon, ...(entry.menu ?? []).map((row) => row.icon)]),
       ...nav.panels.flatMap((panel) => panel.icon ?? []),
     ]);
+    // An answer asked for before the one drawn is older than it.
+    if (load < loadDrawn) return;
+    loadDrawn = load;
     uiNav.value = nav;
   } catch (error) {
     // No navigation is a broken-looking shell, but every page still works by its URL.

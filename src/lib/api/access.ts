@@ -27,6 +27,12 @@ export type AccessInfo = {
    * grants say; `effective` lists who sees it then.
    */
   hidden: boolean;
+  /**
+   * Of a hidden node other than a file, the hidden files in it: how many show again when the caller
+   * shows it again (`access-set --unhide`), and how many do not, as someone else owns them or they
+   * have their own access.
+   */
+  hiddenInside?: { shows: number; stays: number };
   grants: AccessGrant[];
   /**
    * The system default, resolved against the node's owner, and whether this node is
@@ -237,6 +243,10 @@ export type AccessSetResult = {
   failed: number;
   /** The first of those refusals, each with its reason. */
   failures: { path: string; message: string }[];
+  /** With `--unhide`: files that show again by it, the named ones included; what a file itself holds is not counted. */
+  unhidden?: number;
+  /** With `--unhide`: files the caller can read in the named folders that are still hidden, as someone else owns them or they have their own access. */
+  stillHidden?: number;
 };
 
 /** One node a caller is judged differently for by its stored reach and by walking its paths. */

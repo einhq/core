@@ -35,7 +35,7 @@ const grantLabel = (grant: Pick<AccessGrant, 'kind' | 'name' | 'title' | 'member
   };
 };
 
-/** Avatar, name and what it is, side by side, taking the row's free width; `editors` says who edits beyond the row's level. */
+/** Avatar, name and what it is, side by side, taking the row's free width; `editors` says who edits through the row. */
 function Identity({ avatar, name, detail, editors }: { avatar: React.ReactNode; name: string; detail?: string; editors?: string }) {
   return (
     <Group gap='sm' wrap='nowrap' style={{ flex: 1, minWidth: 0 }}>
@@ -111,12 +111,12 @@ function GroupMembers({ grant, editors }: { grant: AccessGrant; editors?: string
 }
 
 /**
- * A grant's row identity, and under a group's the admins who edit through it (`adminsWhoEdit`). A
+ * A grant's row identity, and under it who edits: all it names, or a group's admins (`adminsWhoEdit`). A
  * group lists its members when the pointer rests on it, for an administrator: whom it reaches is
  * group membership, which only they may read.
  */
 export function GrantIdentity({ grant, showMembers, admins }: { grant: AccessGrant; showMembers: boolean; admins?: ReturnType<typeof adminsWhoEdit> }) {
-  const editors = admins ? adminsEditText(admins) : undefined;
+  const editors = grant.level === 'edit' ? (grant.kind === 'group' ? 'Everyone in it can edit' : 'Can edit') : admins ? adminsEditText(admins) : undefined;
   if (grant.kind === 'group' && showMembers && grant.role !== 'everyone') return <GroupMembers grant={grant} editors={editors} />;
   const label = grantLabel(grant);
   const avatar = grant.kind === 'group' ? <GroupAvatar role={grant.role} size={AVATAR} /> : <PersonAvatar path={grant.personPath ?? grant.path} name={label.name} />;

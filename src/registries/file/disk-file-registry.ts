@@ -7,7 +7,7 @@ import type { Content } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { DiskFileHandle } from './disk-file-handle.ts';
 import { copied, type Replaced, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
-import { FileRegistryIf, FileStat, FileStatX, Settle } from './types.ts';
+import { FileRegistryIf, FileStat, FileStatX, Settle, WriteNote } from './types.ts';
 
 type DiskFileRegistryConfig = {
   rootPath: string;
@@ -167,6 +167,14 @@ export class DiskFileRegistry implements FileRegistryIf {
     if (byId) return settle;
     // What a mount's file holds is recorded nowhere
     await settle();
+  }
+
+  async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote | void> {
+    // What a mount's file holds is recorded nowhere
+    if (id.startsWith('/')) return;
+    await ensureResource(this, id, opts, 'w');
+    const noted = await this.replacing.noteOpen(this.getAbspath(id));
+    if (noted) return { settle: () => this.replacing.settle(noted) };
   }
 
   /** An empty file at `path` with the mode and owner `info` tells; undefined when that is not permitted. */

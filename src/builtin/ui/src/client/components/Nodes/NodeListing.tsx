@@ -61,6 +61,7 @@ type NodeListingProps = {
 
 const NODE_SHORTCUTS = [
   { keys: 'Enter', label: 'Go into the row' },
+  { keys: 'Space', label: 'Open or close the folder in place' },
   { keys: 'alt+Enter', label: 'Properties' },
   { keys: 'Backspace', label: 'Up a level' },
   { keys: 'F2', label: 'Rename' },

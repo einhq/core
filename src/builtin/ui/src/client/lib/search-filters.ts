@@ -27,8 +27,8 @@ export const MEDIA_KINDS: ReadonlySet<string> = new Set<SearchKind>(['photo', 'v
 export const FILE_KINDS: readonly SearchKind[] = ['photo', 'video', 'audio', 'document'];
 
 /**
- * The kinds a thing can be rather than a file. Which of them the Search page finds is the
- * installed modules' to say (`searchableKinds`).
+ * The kinds a thing can be rather than a file. Which of them the Search page finds is
+ * core's and the installed modules' to say (`searchableKinds`).
  */
 export const ENTITY_KINDS: readonly SearchKind[] = ['album', 'person', 'location', 'camera', 'device', 'track'];
 

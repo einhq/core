@@ -7,31 +7,49 @@ import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
 import { guestMayBrowse, readSettings } from '../../../../../lib/config/mod.ts';
 import { accessPreset, isDefaultAccess, isHiddenMode, levelFromMode, MaskACL, MaskGroup, MaskOther, MaskOwner, type Ownership } from '../../../../../lib/mode/mod.ts';
 import { moduleFeatureGroups } from '../../../../../modules/audience.ts';
+import { isPathWithin } from '../../../../../vfs/audit.ts';
 import { NODE_TYPE_DEVICE } from '../../../../../vfs/types/device.ts';
+import { NODE_TYPE_FILE } from '../../../../../vfs/types/file.ts';
 import { newDeviceOwnership } from '../../../../devices/ownership.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { effectiveAccess, readDirectory } from './effective.ts';
+import { hiddenFilesIn } from './hidden-files.ts';
 import { allLinks, describeLink, titleOf, userNames } from './links.ts';
 import { pinnedBelow } from './pinned.ts';
 import { type AccessException, type AccessGrant, type AccessInfo, EXCEPTIONS_SHOWN, type ShareLink } from '../../../../../lib/api/access.ts';
 
 /**
  * The nodes below `path` that have their own access and the caller can read: the first
- * `EXCEPTIONS_SHOWN` found, and how many there are, each hidden one marked so.
+ * `EXCEPTIONS_SHOWN` found, each hidden one marked so, how many there are, and where all of them are.
  */
-const exceptionsBelow = async (cmd: Command, path: string): Promise<{ shown: AccessException[]; count: number }> => {
+const exceptionsBelow = async (cmd: Command, path: string): Promise<{ shown: AccessException[]; count: number; paths: string[] }> => {
   const shown: AccessException[] = [];
+  const paths: string[] = [];
   let count = 0;
   for await (const hit of pinnedBelow(cmd.sys.vfs, cmd.access, path)) {
     count++;
+    paths.push(hit.absPath);
     if (shown.length < EXCEPTIONS_SHOWN) {
       const hidden = isHiddenMode(hit.node.props.mode);
       shown.push({ path: hit.absPath, type: hit.node.type, name: basename(hit.absPath), preset: accessPreset(hit.node.props), ...(hidden ? { hidden } : {}) });
     }
   }
   shown.sort((a, b) => a.path.localeCompare(b.path));
-  return { shown, count };
+  return { shown, count, paths };
+};
+
+/**
+ * The hidden files in the hidden node at `path`: those that show again when the caller shows it again,
+ * and those that stay hidden, which someone else owns, or which have their own access or lie below what has.
+ */
+const hiddenInside = async (cmd: Command, path: string, pinned: string[]): Promise<{ shows: number; stays: number }> => {
+  const found = { shows: 0, stays: 0 };
+  for await (const { absPath, node } of hiddenFilesIn(cmd.sys.vfs, cmd.access, path)) {
+    const stays = (!isAdmin(cmd.access) && node.props.uid !== cmd.access.uid) || pinned.some((at) => isPathWithin(absPath, at));
+    found[stays ? 'stays' : 'shows']++;
+  }
+  return found;
 };
 
 /** The other bits that let everyone with an account read, as the access dialog shows and stores it. */
@@ -122,7 +140,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     }
 
     const featured = canEdit ? await moduleFeatureGroups(cmd.sys.vfs) : new Set<string>();
-    const exceptions = isNew ? { shown: [], count: 0 } : await exceptionsBelow(cmd, path);
+    const exceptions = isNew ? { shown: [], count: 0, paths: [] } : await exceptionsBelow(cmd, path);
 
     const grants: AccessGrant[] = [];
 
@@ -198,6 +216,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       everyone: levelFromMode(node.props.mode, MaskOther),
       pinned: !isNew && isPinned(found),
       hidden: isHiddenMode(node.props.mode),
+      ...(!isNew && isHiddenMode(node.props.mode) && node.type !== NODE_TYPE_FILE ? { hiddenInside: await hiddenInside(cmd, path, exceptions.paths) } : {}),
       grants,
       default: { ...defaults, active: isDefaultAccess(node.props, defaults) },
       // Group memberships and the corresponding effective-person list reveal

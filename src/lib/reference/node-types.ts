@@ -1,8 +1,10 @@
+import { DEV_PATH } from '../paths.ts';
 import type { NodeTypeDoc } from './types.ts';
 
 /**
  * The node types core defines (`src/vfs/types/`), described for a reader of the archive rather
- * than for its code. Modules describe their own (`album`, `person`, …) in `mod.json`.
+ * than for its code. Modules describe their own (`album`, `person`, …) in `mod.json`. A `root` and
+ * `searchable` mean here what they mean there: an `@` completes the type, the Search page finds it.
  */
 export const CORE_NODE_TYPES: NodeTypeDoc[] = [
   {
@@ -116,6 +118,8 @@ export const CORE_NODE_TYPES: NodeTypeDoc[] = [
     type: 'device',
     label: 'Device',
     category: 'system',
+    root: DEV_PATH,
+    searchable: true,
     description:
       'Something that reports or can be switched, under /dev: a phone, a sensor, a plug, a camera. Its endpoints are its children, logs, tracks, controls and streams, and what is written to the device itself goes to its driver, which reads it into them.',
   },

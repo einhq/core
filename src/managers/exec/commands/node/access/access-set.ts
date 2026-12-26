@@ -3,10 +3,12 @@ import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { ACCESS_PINNED_ATTR, resolveDefaultOwnership } from '../../../../../lib/access/mod.ts';
 import type { AccessSetResult } from '../../../../../lib/api/access.ts';
 import { chmodToMode, isHiddenMode } from '../../../../../lib/mode/mod.ts';
+import { NODE_TYPE_FILE } from '../../../../../vfs/types/file.ts';
 import type { Node, NodeAttrsUpdate, NodePropsUpdate } from '../../../../../vfs/mod.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import { editAcl, hasAclEdit, resolveAclEdit, type ResolvedAclEdit, resolveGrantee } from './acl-entries.ts';
+import { hiddenFilesIn } from './hidden-files.ts';
 import { pinnedBelow } from './pinned.ts';
 import { applySubtree, applySubtrees, type SubtreeResult } from './walk.ts';
 
@@ -34,7 +36,8 @@ const MAX_FAILURES = 20;
  * `--hide` and `--unhide` set or clear the hidden bit (EIN-2119) on every node written; otherwise
  * each node keeps its own, whatever mode it is given, so sharing a folder anew shows nothing hidden
  * in it. Only a node's owner or an administrator changes it, and only one that sees hidden things
- * reaches a hidden node to show it again.
+ * reaches a hidden node to show it again. What was put into a hidden folder is hidden like the rest
+ * of it, so `--unhide` shows that too, and says how many files it showed and how many stay hidden.
  *
  * The pin is written to the **named nodes only**. Pinning a folder is a statement
  * about the folder; stamping it onto every file inside would make the next
@@ -126,7 +129,7 @@ export const accessSet = async (cmd: Command): CmdReturn => {
   const interrupt = new AbortController();
   cmd.onInterrupt(() => interrupt.abort());
 
-  const total: AccessSetResult = { ok: true, updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [] };
+  const total: AccessSetResult = { ok: true, updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [], ...(hidden === false ? { unhidden: 0, stillHidden: 0 } : {}) };
   const fail = (path: string, message: string) => {
     total.failed++;
     if (total.failures.length < MAX_FAILURES) total.failures.push({ path, message });
@@ -144,6 +147,7 @@ export const accessSet = async (cmd: Command): CmdReturn => {
     total.skipped += result.skipped;
     total.failed += result.failed - result.failures.length;
     for (const failure of result.failures) fail(failure.path, failure.message);
+    if (total.unhidden !== undefined) total.unhidden += result.unhidden;
   };
 
   // Shared as another node is: its group, bits and access control list, the same for every path,
@@ -225,10 +229,25 @@ export const accessSet = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
+  // Asked afterwards, so that it counts what the walk passed over and what refused it too.
+  if (hidden === false) {
+    const still = new Set<string>();
+    for (const path of paths) {
+      try {
+        if ((await cmd.sys.vfs.get(cmd.access, path)).type === NODE_TYPE_FILE) continue;
+        for await (const { id } of hiddenFilesIn(cmd.sys.vfs, cmd.access, path)) still.add(id);
+      } catch {
+        // Refused or not there, which `failures` says.
+      }
+    }
+    total.stillHidden = still.size;
+  }
+
   if (cmd.json) {
     await cmd.writeJSON(total satisfies AccessSetResult);
   } else {
     await cmd.writeLn(`updated ${total.updated}, kept own access ${total.pinned}, skipped ${total.skipped}, failed ${total.failed}`);
+    if (total.unhidden !== undefined) await cmd.writeLn(`files shown again ${total.unhidden}, still hidden ${total.stillHidden}`);
     for (const failure of total.failures) {
       await cmd.writeError(`access-set: ${failure.path}: ${failure.message}\n`);
     }
@@ -300,7 +319,12 @@ accessSet.spec = {
       description: 'change the nodes below each path that hold their own access (--pin), not the path itself; hidden nodes are left alone',
     },
     { name: 'hide', type: 'bool' as const, description: 'hide the nodes: only a sign-in showing hidden things (hidden on) sees them, whatever else grants them' },
-    { name: 'unhide', type: 'bool' as const, description: 'show hidden nodes again (needs hidden on, as a hidden node is out of reach otherwise)' },
+    {
+      name: 'unhide',
+      type: 'bool' as const,
+      description:
+        'show hidden nodes again, what was added to a hidden folder too, and say how many files that is (needs hidden on, as a hidden node is out of reach otherwise)',
+    },
     { name: 'no-recursive', type: 'bool' as const, description: 'change only this node, not what is below it' },
     { name: 'strict', type: 'bool' as const, description: 'exit non-zero when any node below could not be changed' },
     { name: 'L', type: 'bool' as const, description: 'do not follow symbolic links' },

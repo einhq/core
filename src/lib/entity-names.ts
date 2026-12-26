@@ -31,7 +31,7 @@ export type SearchedName = { value: string; words: string[] };
 type EntityName = { name: string; childName: string; ownership: NodeOwnership; searched: SearchedName[] };
 
 /** The attrs an entity's name comes from. */
-const NAME_ATTRS = ['name', 'title'];
+const NAME_ATTRS = ['name', 'title', 'label'];
 
 /** Entities by their name in the root. */
 type Names = Map<string, EntityName>;
@@ -49,8 +49,8 @@ type Kept = {
 const kept = new WeakMap<ModuleVFS, Map<string, Kept>>();
 
 const entityName = (childName: string, node: Node): EntityName => {
-  const attrs = node.attrs as { name?: string; title?: string };
-  const name = attrs.name?.trim() || attrs.title?.trim() || childName;
+  const attrs = node.attrs as { name?: string; title?: string; label?: string };
+  const name = attrs.name?.trim() || attrs.title?.trim() || attrs.label?.trim() || childName;
   const searched = [...new Set([name, childName])].map((each) => each.toLowerCase()).map((value) => ({ value, words: value.split(WORD_BREAK) }));
   return { name, childName, ownership: nodeOwnership(node), searched };
 };

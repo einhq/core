@@ -20,7 +20,9 @@ Deno.test({ name: 'ui-nav', sanitizeResources: false, sanitizeOps: false }, asyn
 
   try {
     await t.step('with nothing configured the navigation is empty', async () => {
-      assertEquals(await client.execJson<UiNav>('ui-nav'), { sections: [], topbar: [], panels: [], styles: [], layers: [], warnings: [] });
+      const home = `${(await client.exec('echo $HOME')).data}`.trim();
+      const files = [UI_NAV_PATH, `${home}/${HOME_UI_NAV_FILE}`];
+      assertEquals(await client.execJson<UiNav>('ui-nav'), { sections: [], topbar: [], panels: [], styles: [], layers: [], warnings: [], files });
     });
 
     await t.step('fragments, then the administrator, then the user', async () => {
@@ -63,6 +65,7 @@ Deno.test({ name: 'ui-nav', sanitizeResources: false, sanitizeOps: false }, asyn
       try {
         const nav = await anna.execJson<UiNav>('ui-nav');
         assertEquals(nav.sections.map((s) => s.items.map((i) => [i.id, i.label])), [[['ui.media', 'Pictures'], ['sailors.boats', 'Our boats'], ['ui.home', 'Home']]]);
+        assertEquals(nav.files, [UI_NAV_PATH, `${groupHomePath('sailors')}/${HOME_UI_NAV_FILE}`, `${annaHome}/${HOME_UI_NAV_FILE}`]);
       } finally {
         anna.close();
       }

@@ -10,6 +10,15 @@ import {
 } from '@ein/ui/signals';
 
 /**
+ * The key pressed with Alt: a letter as it is typed, or, where Alt makes it another character (⌥T is
+ * † on a Mac) or the layout has no Latin letters, the letter of the key's place.
+ */
+export const altKeyOf = (e: Pick<KeyboardEvent, 'key' | 'code'>): string => {
+  if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase();
+  return /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() ?? e.key;
+};
+
+/**
  * Run the Alt-based terminal shortcut for a keydown event, if any.
  *
  * Both the window listener in `Terminal` and xterm's key handler in
@@ -24,7 +33,7 @@ import {
 export function handleTerminalShortcut(e: KeyboardEvent, tabId?: string): boolean {
   if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return false;
 
-  switch (e.key) {
+  switch (altKeyOf(e)) {
     case 't':
       terminalOpenToggle();
       break;

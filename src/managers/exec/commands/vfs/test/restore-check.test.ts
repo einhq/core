@@ -26,7 +26,11 @@ for (const rootMount of [false, true]) {
     const { vfs } = await testCtx.setup();
     const client = await testCtx.server.createShellClient();
     const cmd = testCommands(client);
-    const check = (flags = '') => client.execJson<RestoreCheck>(`restore-check ${flags}`);
+    /** Its missing files by path: it lists them by id, which is in no order for two made in one millisecond. */
+    const check = async (flags = '') => {
+      const result = await client.execJson<RestoreCheck>(`restore-check ${flags}`);
+      return { ...result, missing: result.missing.toSorted() };
+    };
     const get = async (path: string) => await vfs.get<{ size?: number; sha256?: string; mimetype?: string }>(ADMIN_ACCESS, path);
     const stored = (id: string, root = fileRoot) => join(root, id.slice(-2), id);
     /** Bytes of an id on a tier, written so many hours from now. */
@@ -89,7 +93,7 @@ for (const rootMount of [false, true]) {
         complete: false,
         checked: before + 4,
         unowned: { files: 2, bytes: jpeg.length + 5 },
-        missing: ['/album/gone.txt', '/album/emptied.txt'],
+        missing: ['/album/emptied.txt', '/album/gone.txt'],
         changed: ['/album/longer.txt'],
       };
 
@@ -130,7 +134,7 @@ for (const rootMount of [false, true]) {
           ...empty,
           checked: before + 6,
           complete: false,
-          missing: ['/album/gone.txt', '/album/emptied.txt'],
+          missing: ['/album/emptied.txt', '/album/gone.txt'],
         });
       });
 
@@ -151,7 +155,7 @@ for (const rootMount of [false, true]) {
         const cut = await make('/album/cut.txt', 'A WHOLE FILE');
         await store(cut, 'A WH');
         const { changed, damaged, missing } = await check('--apply --to /inbox/restored');
-        assertEquals([changed, damaged, missing], [['/album/arrived.txt'], ['/album/cut.txt'], ['/album/gone.txt', '/album/emptied.txt']]);
+        assertEquals([changed, damaged, missing], [['/album/arrived.txt'], ['/album/cut.txt'], ['/album/emptied.txt', '/album/gone.txt']]);
         const { attrs } = await get('/album/arrived.txt');
         assertEquals([attrs.size, attrs.sha256], [9, sha('ALL OF IT')]);
         assertEquals((await get('/album/cut.txt')).attrs.sha256, sha('A WHOLE FILE'));

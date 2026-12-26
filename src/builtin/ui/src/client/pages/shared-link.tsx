@@ -87,7 +87,7 @@ export default function SharedLinkPage() {
                   <Title order={2} size='h4'>No page here shows this</Title>
                 </Group>
                 <Text size='sm' c='dimmed'>
-                  The link opens “{unshown}”, which EiN has no page to show. Ask the person who shared it to send you a link to an album instead.
+                  The link opens “{unshown}”, which EiN has no page to show. Ask the person who shared it to send you what is in it another way.
                 </Text>
                 <Button variant='light' leftSection={<IconLogin2 size={16} />} onClick={() => navigate('/login')}>
                   Sign in

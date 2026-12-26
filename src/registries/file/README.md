@@ -31,8 +31,10 @@ IDs starting with `/` are treated as absolute paths relative to the root.
 - `replace()` of a bucketed file notes in `.ein-replacing`, before the content is in place, that it is new, and
   returns what removes that note, for the caller to call once the content is recorded. It costs two more
   syncs of the disk.
+- `noteWrite()` notes a bucketed file that is about to be opened for writing in the same way, by an empty file
+  in `.ein-replacing` whose name says which. It is not synced and costs some 0.1 ms.
 - `init()` finishes the copies a stop or an error cut short, and removes what else a stop left. `finished()`
-  tells the ids of those files and of the ones whose note `replace()` left. The notes stay, and every
+  tells the ids of those files and of the ones whose note `replace()` or `noteWrite()` left. The notes stay, and every
   `init()` tells the ids again, until `settleFinished()` says that the new content is recorded. A mounted folder's registry (`storePath`) keeps its content and notes in the store's folder,
   and leaves both to the store's `init()`.
 

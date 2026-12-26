@@ -420,6 +420,18 @@ no longer held for a boot. After a stop in between, or when the node could not b
 the note and records what the file holds. On the db tier the note is a row of `<mount>_blobs_unrecorded`,
 committed with the content.
 
+A handle open for writing changes the file as it goes, so `open` has the registry note the file before that
+empties it (`noteWrite`), until what the file holds at the close is recorded. A stop in between leaves a part
+of the content, and the next start records that part's size and hash. On disk this note is an empty file whose
+name says which file (`.<uuid>.<bucket>.<name>.open`), not synced; on the db tier it is the same row, its
+commit not waited for.
+
+Writes of one file may overlap: two handles, or a `replace` while a handle is open. What each wrote is then
+not what the file holds, and the close that comes last would record its own bytes. `ContentChanges`
+([src/vfs/content-changes.ts](../src/vfs/content-changes.ts)) keeps the writes of each file under way, and one
+that was not alone reads the file back at its end instead. They record one at a time, and the file's
+note, the latest of them, goes once the last is done. A large file that a stop left is read after the boot.
+
 A file with other hard links, such as an album folder's, keeps its inode: a rename would leave the
 others the old content. Its new content is collected whole in `.ein-replacing`, a note there names the
 file, and the content is copied in; whoever opens the file meanwhile, by any of its names, waits for the
@@ -1282,6 +1294,18 @@ they are once they show hidden things. What a session reads only because it sees
 `get-archive.ts` is cut off when the session hides them again, signs in or out
 (`login`/`logout --session`) or is ended (`sessions.ts`). A node socket closes as whenever its access
 ends (see _What a node socket was opened by_).
+
+**What is put into a hidden folder is hidden too** (EIN-2191), whoever puts it there, so that it is
+found as hidden and stays so wherever it is moved. The VFS gives the bit, from the folder's own: to
+every node created in it, whatever mode it is created with (`createChildren`), a copy's among them,
+and to a node moved there, under the move's locks (`hideMoved`). What a moved folder holds, and the
+links to what moved, follow once the move is made (`settleHidden`: `markBelow`,
+`src/lib/access/hidden-below.ts`, and `matchLinkAccess`), by the outermost VFS. A softlink is left out,
+having its target's access; so is a node with another hard link, which may be in sight there; and so
+is what someone else keeps under a file, a comment, which the file's owner could not show again. `access-set --unhide` clears the bit on all of it and answers how many files show again
+(`unhidden`) and how many do not (`stillHidden`: someone else's, or pinned); `access-info` says
+beforehand (`hiddenInside`), for the access dialog. Core up to 0.3.16 gave no bit to what was added:
+`hidden-repair` finds what lies below hidden nodes without it, and with `--apply` hides it.
 
 Hidden media gives nothing away through what is derived from it (EIN-2042). The VFS refuses to
 unlink a hidden node the caller does not see (`hidesHidden`, `src/vfs/assert-access.ts`), and to
@@ -2249,11 +2273,16 @@ with it too, unless someone has signed in on that guest session since. The answe
 may also reach the browser just after the new cookie and replace it. So for 15 seconds after the token
 is taken (`handoversTaken`, in memory) a document asked for with the old cookie is answered without
 one, and the token still gets the same cookie again for the new cookie itself or for a guest's noted
-before. After all but a sign-out the page posts it a second time as soon as it is taken. The old cookie
+before. After all but a sign-out the page posts it a second time as soon as it is taken, and the page
+the tab loads next posts it once more before its socket opens (`takeHandoverAgain`; the token waits in
+`sessionStorage`), which puts right a cookie replaced in between. What either answers says nothing of
+the sign-in: EiN may have restarted since. A tab takes its handovers one after the other, so the cookie
+of the last sign-in change comes last; only a sign-out does not wait for those before it. The old cookie
 never gets it again: posted with that, the token says that the new cookie was lost on its way, and the
-next document gets the browser a guest's. A page loaded during a handover waits until the other tab is
-done and loads again signed in (`joinSignInElsewhere`). Secrets and tokens are compared in constant
-time (`sameToken`). A `login --session` typed in a page's terminal changes the secret too; the server
+next document gets the browser a guest's; a sign-out whose request fails posts it a second time for
+this. A page loaded during a handover waits until the other tab is done and loads again signed in
+(`joinSignInElsewhere`). Secrets and tokens are compared in constant time (`sameToken`). A `login
+--session` typed in a page's terminal changes the secret too; the server
 sends the token to the page, which takes it up and loads again (`takeTerminalHandover`).
 
 The shell is a single-page app, so moving between its pages loads no document. It asks

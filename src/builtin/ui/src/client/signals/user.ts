@@ -5,7 +5,7 @@ import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
 import { shareLinkUrl } from '../lib/share-link.ts';
-import { exchangeHandover } from './session-handover.ts';
+import { exchangeHandover, handoversHereOver } from './session-handover.ts';
 import { announceSignInChange, reloadWithoutHidden } from './sign-in-channel.ts';
 import type { HeldShareLink, HiddenShown, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, SignInShownAs, UserElevated, Whoami } from '@ein/api';
 
@@ -109,7 +109,7 @@ export async function checkAuth(): Promise<void> {
  * Until then the browser's cookie names the session under its old secret, which signs in nothing. Answers whether
  * the token was taken.
  */
-async function takeHandover({ handover }: SessionHandover, opts?: { retry: boolean }): Promise<boolean> {
+async function takeHandover({ handover }: SessionHandover, opts?: { brief: boolean }): Promise<boolean> {
   if (!handover) return false;
   return await exchangeHandover(handover, opts);
 }
@@ -124,6 +124,8 @@ export async function takeTerminalHandover(handover: string): Promise<void> {
   const wasShown = hiddenShown.value;
   // Only a token the session holds is taken: terminal output that merely looks like one changes nothing.
   if (!await takeHandover({ handover })) return;
+  // The next command of the same line may have changed the sign-in again, and loading the page would cut its handover short.
+  await handoversHereOver();
   const nowShown = (await execCommand<HiddenShown>('hidden').catch(() => ({ on: false }))).on;
   if (!wasShown || nowShown) {
     globalThis.location.reload();
@@ -135,8 +137,8 @@ export async function takeTerminalHandover(handover: string): Promise<void> {
 
 /**
  * Sign this session in. The caller then loads the page again: everything read so far — the
- * navigation, the settings, what the pages hold — was read as the guest. Rejects when the browser did
- * not get the sign-in's cookie, as when another tab signed it in meanwhile: the page loaded again
+ * navigation, the settings, what the pages hold — was read as the guest. Rejects when the sign-in's
+ * token was not taken, as when another tab signed the browser in before it was: the page loaded again
  * would then show someone else, or the guest.
  *
  * Every password here goes on stdin, as `-`: a command line is what `ps` shows, and everyone
@@ -157,8 +159,8 @@ export async function login(username: string, password: string): Promise<void> {
  */
 export async function logout(): Promise<void> {
   try {
-    // Asked once: the session is the guest's by now, and what is on screen and kept here goes at once
-    await takeHandover(await execCommand<SignedOut>('logout --session'), { retry: false });
+    // Not tried for long: the session is the guest's by now, and what is on screen and kept here goes at once
+    await takeHandover(await execCommand<SignedOut>('logout --session'), { brief: true });
   } catch {
     // Ignore errors
   }

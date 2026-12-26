@@ -132,6 +132,53 @@ Deno.test({
       await cmd.shouldSucceed(`share-link remove ${second.link.id}`);
     });
 
+    await t.step('a moved link opens the other node at the same address, and what it opened no more', async () => {
+      await cmd.shouldSucceed('mkdir -p /shut && echo old > /shut/v1.txt && echo new > /shut/v2.txt && access-set /shut --mode 0700 -b');
+      const { link: moved } = await admin.execJson<ShareLinkCreated>('share-link create /shut/v1.txt --never');
+      const guest = await testCtx.server.createShellClient({ login: false });
+      try {
+        await guest.execJson<ShareLinkOpened>(`share-link open ${moved.token} --session`);
+        assertEquals((await guest.exec('cat /shut/v2.txt')).success, false);
+        assertEquals((await guest.exec(`share-link move ${moved.id} /shut/v2.txt`)).success, false);
+
+        const answer = await admin.execJson<ShareLink>(`share-link move ${moved.id} /shut/v2.txt`);
+        assertEquals([answer.path, answer.token, answer.opened, answer.expiresAt], ['/shut/v2.txt', moved.token, 1, undefined]);
+        assertEquals((await guest.exec('cat /shut/v2.txt')).success, true);
+        assertEquals((await guest.exec('cat /shut/v1.txt')).success, false);
+        assertEquals((await guest.exec('ls /shut')).success, false);
+        assertEquals((await guest.execJson<ShareLinkOpened>(`share-link open ${moved.token}`)).path, '/shut/v2.txt');
+        assertEquals((await props('/shut/v1.txt')).acl ?? [], []);
+      } finally {
+        guest.close();
+      }
+      assertEquals((await admin.exec(`share-link move ${moved.id} /shut/none.txt`)).success, false);
+      // Off one in the trash, which stays closed to it once restored.
+      const { entries } = await admin.execJson<{ entries: { id: string }[] }>('trash put /shut/v2.txt');
+      await cmd.shouldSucceed(`share-link move ${moved.id} /shut/v1.txt`);
+      await cmd.shouldSucceed(`trash restore ${entries[0].id}`);
+      assertEquals((await props('/shut/v2.txt')).acl ?? [], []);
+      assertEquals((await props('/shut/v1.txt')).acl?.length, 1);
+      // Neither above nor below what it opens.
+      assertEquals((await admin.exec(`share-link move ${moved.id} /shut`)).success, false);
+      await cmd.shouldSucceed(`share-link remove ${moved.id} && rm -r /shut`);
+    });
+
+    await t.step('a link that opens sockets or a page of its own is moved by who made it alone', async () => {
+      await cmd.shouldSucceed('user-create mover && user-passwd mover --new-password secret1');
+      await cmd.shouldSucceed('mkdir -p /play/one /play/two && access-set /play --mode 0700 -b -m u:mover:rwx');
+      const { link: plain } = await admin.execJson<ShareLinkCreated>('share-link create /play/one');
+      const { link: sockets } = await admin.execJson<ShareLinkCreated>('share-link create /play/one --page /games --sockets');
+      const mover = await testCtx.server.createShellClient({ username: 'mover', password: 'secret1' });
+      try {
+        assertEquals((await mover.exec(`share-link move ${sockets.id} /play/two`)).success, false);
+        assertEquals((await mover.exec(`share-link move ${plain.id} /play/two`)).success, true);
+        assertEquals((await admin.exec(`share-link move ${sockets.id} /play/two`)).success, true);
+      } finally {
+        mover.close();
+      }
+      await cmd.shouldSucceed(`share-link remove ${plain.id} && share-link remove ${sockets.id} && rm -r /play && user-delete mover`);
+    });
+
     await t.step('where visitors may browse, a visitor holding a link sees only what the link opens', async () => {
       await cmd.shouldSucceed('mkdir /visitors && echo hello > /visitors/note.txt');
       await cmd.shouldSucceed("access-set /visitors --mode 0700 -b -m 'g:guest:rx'");

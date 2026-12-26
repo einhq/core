@@ -16,6 +16,7 @@ export const serviceDisable = async (cmd: Command): CmdReturn => {
   const enabledPath = join(servicesPath, 'enabled', serviceName);
 
   if (!await cmd.sys.vfs.exists(cmd.access, enabledPath, { follow: false })) {
+    await cmd.sys.serviceManager?.callOffRestart(serviceName);
     if (cmd.json) {
       await cmd.writeJSON({ ok: true });
     } else {
@@ -26,6 +27,7 @@ export const serviceDisable = async (cmd: Command): CmdReturn => {
 
   try {
     await cmd.sys.vfs.unlink(cmd.access, enabledPath, dirname(enabledPath), { readlink: true });
+    await cmd.sys.serviceManager?.callOffRestart(serviceName);
     if (cmd.json) {
       await cmd.writeJSON({ ok: true });
     } else {
@@ -43,7 +45,7 @@ serviceDisable.spec = {
   name: 'service-disable',
   admin: true,
   effect: 'write' as const,
-  description: 'Disable a service',
+  description: 'Disable a service: EiN no longer starts it, and one that waits to be restarted is stopped',
   args: [
     {
       name: 'name',

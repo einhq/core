@@ -1,10 +1,11 @@
-import { basename, dirname, join } from '@std/path';
+import { basename, dirname, join, resolve } from '@std/path';
 import { isAdmin, isPinned } from '../../../../../lib/access/mod.ts';
 import type { Access } from '../../../../../lib/access/mod.ts';
 import { matchLinkAccess } from '../../../../../lib/access/hidden-links.ts';
 import { isHiddenMode, MODE_HIDDEN, type ModeACL } from '../../../../../lib/mode/mod.ts';
 import { isPathWithin } from '../../../../../vfs/audit.ts';
 import { assertAccess, MODE_OWNER_BITS } from '../../../../../vfs/mod.ts';
+import { NODE_TYPE_FILE } from '../../../../../vfs/types/file.ts';
 import type { Node, NodeAttrsUpdate, NodeEntry, NodeId, NodePath, NodePropsUpdate, NodeResolveOptions, NodeVFS } from '../../../../../vfs/mod.ts';
 
 /** What one node in the subtree could not be given. */
@@ -22,6 +23,8 @@ export type SubtreeResult = {
   skipped: number;
   failed: number;
   failures: SubtreeFailure[];
+  /** Files a change that shows them again showed; what a file itself holds is not counted. */
+  unhidden: number;
 };
 
 /** What the walk writes. */
@@ -77,17 +80,18 @@ const LIST_RATIO = 16;
 /**
  * What one node is written with: the change's props, and its own list and mode edited when the change
  * edits them. The node keeps its own hidden bit whatever mode the change gives, unless the change
- * hides or shows it (`hidden`). With `keepOwnerBits` the node keeps its owner's bits, sticky bit and
+ * hides or shows it (`hidden`), which a softlink below the root (`isLink`) never is by the walk: it has
+ * the access its target calls for (`matchLinkAccess`). With `keepOwnerBits` the node keeps its owner's bits, sticky bit and
  * hidden bit whatever the change gives, as those are its owner's to change.
  */
-const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?: number }, keepOwnerBits: boolean): NodePropsUpdate | undefined => {
+const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?: number; isLink?: boolean }, keepOwnerBits: boolean): NodePropsUpdate | undefined => {
   let props = !change.acl && !change.mode ? change.props : {
     ...change.props,
     ...(change.acl ? { acl: change.acl(own.acl ?? []) } : {}),
     ...(change.mode && own.mode !== undefined ? { mode: change.mode(own.mode) } : {}),
   };
   if (own.mode !== undefined && (props?.mode !== undefined || change.hidden !== undefined)) {
-    const hidden = change.hidden === undefined ? own.mode & MODE_HIDDEN : change.hidden ? MODE_HIDDEN : 0;
+    const hidden = change.hidden === undefined || own.isLink ? own.mode & MODE_HIDDEN : change.hidden ? MODE_HIDDEN : 0;
     props = { ...props, mode: ((props?.mode ?? own.mode) & ~MODE_HIDDEN) | hidden };
   }
   if (!keepOwnerBits || props?.mode === undefined || own.mode === undefined) return props;
@@ -154,7 +158,7 @@ export const applySubtrees = async (
   const { signal } = opts;
   const maxFailures = opts.maxFailures ?? DEFAULT_MAX_FAILURES;
 
-  const results: SubtreeResult[] = rootPaths.map(() => ({ updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [] }));
+  const results: SubtreeResult[] = rootPaths.map(() => ({ updated: 0, pinned: 0, skipped: 0, failed: 0, failures: [], unhidden: 0 }));
   const fail = (root: number, path: NodePath, error: unknown, nodes = 1) => {
     const result = results[root];
     result.failed += nodes;
@@ -187,8 +191,21 @@ export const applySubtrees = async (
   // lose their way through a directory the change has already closed. Each node
   // is counted to the root whose walk reached it first.
   // `count` is how many children a directory holds, those the caller may not read included.
-  type Target = { root: number; entry: NodeEntry; path: NodePath; acl?: ModeACL[]; mode?: number; uid?: number; count?: number };
+  type Target = {
+    root: number;
+    entry: NodeEntry;
+    path: NodePath;
+    acl?: ModeACL[];
+    mode?: number;
+    uid?: number;
+    count?: number;
+    isLink?: boolean;
+    isFile?: boolean;
+    inFile?: boolean;
+  };
   const targets: Target[] = [];
+  // What the hidden links passed over lead to: shown again, a folder may hold links marked with it.
+  const linked = new Set<NodePath>();
 
   if (opts.recursive) {
     const mounted = new Set(vfs.mounts(access).map((mount) => mount.point.absPath));
@@ -202,7 +219,7 @@ export const applySubtrees = async (
     const counts = await Promise.all(roots.map((root) => vfs.childCount(access, root.entry, { all: true }).catch(() => undefined)));
     // A root with nothing below it is not listed: listing takes execute, which a plain file lacks.
     let level: Target[] = roots
-      .map((root, i) => ({ root: root.index, entry: root.entry, path: rootPaths[root.index], count: counts[i] }))
+      .map((root, i) => ({ root: root.index, entry: root.entry, path: rootPaths[root.index], count: counts[i], inFile: root.node.type === NODE_TYPE_FILE }))
       .filter((root) => root.count !== 0);
 
     while (level.length > 0 && !signal?.aborted) {
@@ -237,6 +254,8 @@ export const applySubtrees = async (
           // keeps its own: given the folder's, it would name the node to everyone again.
           if (isPinned(child.node) || (child.node.props.softlink && isHiddenMode(child.node.props.mode))) {
             results[dir.root].pinned++;
+            const { softlink } = child.node.props;
+            if (change.hidden === false && softlink) linked.add(resolve(dir.entry.absPath, softlink));
             continue;
           }
 
@@ -254,6 +273,9 @@ export const applySubtrees = async (
             mode: child.node.props.mode,
             uid: child.node.props.uid,
             count: child.childCount,
+            isLink: child.node.props.softlink !== undefined,
+            isFile: child.node.type === NODE_TYPE_FILE && !dir.inFile,
+            inFile: dir.inFile || child.node.type === NODE_TYPE_FILE,
           };
           targets.push(target);
 
@@ -294,7 +316,7 @@ export const applySubtrees = async (
   // by someone who may write the subtree reaches the group's and everyone else's bits of all of it,
   // as **Can edit** sharing an album of everyone's pictures does. A root is written as asked and
   // refused if that changes its owner's bits: it is the node the caller named.
-  const batchesOf = <T>(items: T[], own: (item: T) => { acl?: readonly ModeACL[]; mode?: number; uid?: number }, descendants: boolean) => {
+  const batchesOf = <T>(items: T[], own: (item: T) => { acl?: readonly ModeACL[]; mode?: number; uid?: number; isLink?: boolean }, descendants: boolean) => {
     const batches = new Map<string, { props?: NodePropsUpdate; items: T[] }>();
     for (const item of items) {
       const node = own(item);
@@ -316,6 +338,11 @@ export const applySubtrees = async (
     }
   };
 
+  /** Count a written file that a change which shows things again showed. */
+  const tally = (root: number, before: number | undefined, after: number) => {
+    if (change.hidden === false && before !== undefined && isHiddenMode(before) && !isHiddenMode(after)) results[root].unhidden++;
+  };
+
   for (const batch of batchesOf(targets.filter((target) => written.has(target.root)), (target) => target, true)) {
     const settled = await vfs.updateMany(writer, batch.items.map((target) => target.entry), { props: batch.props, guard, signal });
 
@@ -323,6 +350,7 @@ export const applySubtrees = async (
       const target = batch.items[i];
       if (outcome.status === 'fulfilled') {
         touch([target.path, target.entry.absPath], target.mode, outcome.value.props.mode);
+        if (target.isFile) tally(target.root, target.mode, outcome.value.props.mode);
         results[target.root].updated++;
       } else if (!(signal?.aborted && outcome.reason === signal.reason)) {
         // A node someone else owns stops here, not the whole walk.
@@ -335,7 +363,7 @@ export const applySubtrees = async (
   // — and `access-info` reads it — is never ahead of its subtree, and a walk cut
   // short leaves it as it was, ready to be run again.
   if (!signal?.aborted) {
-    for (const batch of batchesOf(writable, (root) => root.node.props, false)) {
+    for (const batch of batchesOf(writable, ({ node: { props: { acl, mode, uid } } }) => ({ acl, mode, uid }), false)) {
       const settled = await vfs.updateMany(writer, batch.items.map((root) => root.entry), { props: batch.props, attrs: change.rootAttrs, guard });
       settled.forEach((outcome, i) => {
         const { index, entry, node } = batch.items[i];
@@ -344,6 +372,7 @@ export const applySubtrees = async (
           written.delete(index);
         } else {
           touch([rootPaths[index], entry.absPath], node.props.mode, outcome.value.props.mode);
+          if (node.type === NODE_TYPE_FILE) tally(index, node.props.mode, outcome.value.props.mode);
           results[index].updated++;
         }
       });
@@ -352,7 +381,7 @@ export const applySubtrees = async (
 
   // A path below one already asked for is found with it; sorted, it follows that one.
   const outermost: NodePath[] = [];
-  for (const path of [...hiddenTouched].sort()) {
+  for (const path of [...hiddenTouched, ...linked].sort()) {
     if (!outermost.length || !isPathWithin(path, outermost[outermost.length - 1])) outermost.push(path);
   }
   await matchLinkAccess(vfs, outermost);

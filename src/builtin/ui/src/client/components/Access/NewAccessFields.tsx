@@ -2,7 +2,7 @@ import { Alert, Select, Stack, Switch, Text } from '@mantine/core';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NewAccess } from '../../hooks/useNewAccess.ts';
-import { buildShareCommand, defaultDraft, draftVisibility, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import { buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { LINK_EXPIRIES } from '../../lib/share-link.ts';
 import { nounOf, shareLinkOf } from '../../signals/module-ui.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
@@ -37,13 +37,12 @@ export function NewAccessFields({ access }: { access: NewAccess }) {
   ].map((preset) => ({ ...preset, chosen: same(preset.draft), choose: () => setDraft({ ...preset.draft, hide: draft.hide }) }));
 
   return (
-    <Stack gap='lg'>
+    <Stack gap={36}>
       <AccessWho
         info={info}
         draft={draft}
         onDraft={setDraft}
         onHide={setDraft}
-        visibility={draftVisibility(draft, link !== null, info.guestBrowsing)}
         presets={presets}
         editable={info.canEdit}
         mayHide={info.canEdit}

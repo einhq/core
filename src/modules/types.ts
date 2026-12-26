@@ -141,7 +141,8 @@ export type ModuleManifest = {
      * with `/`): a node whose page shows nothing outside it gets a link that opens just it
      * (`"album": { "shows": "node" }`); one whose page shows what other modules hold gets a link that
      * shows it as an account sees it (`"/archive/dashboards/": { "shows": "account" }`, a display
-     * link). `noun` is what the access dialog calls it. A node no module names gets no link.
+     * link). `noun` is what the access dialog calls it, and `types` the node types a folder's key is for, when
+     * not all under it (`"/archive/documents/": { "shows": "node", "types": ["file"] }`). A node no module names gets no link.
      */
     shareLinks?: Record<string, ShareLinkKind>;
     /**
@@ -155,7 +156,7 @@ export type ModuleManifest = {
 };
 
 /** How a share link opens a node a module names in `ui.shareLinks`. */
-type ShareLinkKind = { shows: 'node' | 'account'; noun?: string };
+type ShareLinkKind = { shows: 'node' | 'account'; noun?: string; types?: string[] };
 
 export const MOD_JSON_NAME = 'mod.json';
 
@@ -170,7 +171,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
  * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.50';
+export const MODULE_API_VERSION = '0.16.54';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

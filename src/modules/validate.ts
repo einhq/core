@@ -192,9 +192,12 @@ export const checkUi = (manifest: ModuleManifest): ValidationResult => {
     } else {
       for (const [key, kind] of Object.entries(shareLinks)) {
         if (key.startsWith('/') && (!key.endsWith('/') || key === '/')) errors.push(`${manifest.name}: ui.shareLinks['${key}'] names a folder, so it ends with /`);
-        const { shows, noun } = (typeof kind === 'object' && kind !== null ? kind : {}) as { shows?: unknown; noun?: unknown };
+        const { shows, noun, types } = (typeof kind === 'object' && kind !== null ? kind : {}) as { shows?: unknown; noun?: unknown; types?: unknown };
         if (shows !== 'node' && shows !== 'account') errors.push(`${manifest.name}: ui.shareLinks['${key}'].shows must be 'node' or 'account'`);
         if (noun !== undefined && (typeof noun !== 'string' || noun === '')) errors.push(`${manifest.name}: ui.shareLinks['${key}'].noun must be a word`);
+        if (types !== undefined && !(Array.isArray(types) && types.length > 0 && types.every((type) => typeof type === 'string' && type !== ''))) {
+          errors.push(`${manifest.name}: ui.shareLinks['${key}'].types must list node types`);
+        }
       }
     }
   }

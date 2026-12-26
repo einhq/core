@@ -30,6 +30,7 @@ import { type AggregateBucket, assertValidAttrRef, type AttrCondition, attrRefOf
 import { matchesCondition } from '../../vfs/query-eval.ts';
 import type { Node, NodeId, NodeType } from '../../vfs/node.ts';
 import { isHiddenMode, type UserId } from '../mode/mod.ts';
+import { NODE_TYPE_DEVICE } from '../../vfs/types/device.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
 import type { Command } from '../../managers/exec/command.ts';
 import type { CmdReturn } from '../../managers/exec/types.ts';
@@ -1771,10 +1772,13 @@ export const search = async (cmd: Command): CmdReturn => {
     // device, track) would return nothing at all. Those page on id instead,
     // which every node has.
     const timeless = isTimeless(kinds);
+    // Devices have a label for a name: asked for alone they are ordered by it, and among other
+    // kinds they follow the named ones.
+    const nameRef = kinds.length > 0 && kinds.every((kind) => kind === NODE_TYPE_DEVICE) ? 'label' : 'name';
     const listDir = sort === 'time' ? ('asc' as const) : ('desc' as const);
     // Reading upward is the same keyset query run the other way from the token.
     const timeOrder = { ref: TAKEN_AT_UTC, dir: above ? (listDir === 'asc' ? 'desc' as const : 'asc' as const) : listDir };
-    const order = undated ? undefined : sort === 'name' ? { ref: 'name', dir: 'asc' as const, collation: await nameLanguage(cmd) } : timeless ? undefined : timeOrder;
+    const order = undated ? undefined : sort === 'name' ? { ref: nameRef, dir: 'asc' as const, collation: await nameLanguage(cmd) } : timeless ? undefined : timeOrder;
     // A match subject (a device), a subtree and a value held (`--has`: the scans found
     // faded, mostly undated) are membership views as much as timelines: with no explicit
     // date window, retain their undated members after the ordered part instead of letting

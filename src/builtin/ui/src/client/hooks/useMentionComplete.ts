@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EntityCompleteHit as EntityCompleteAnswer, EntityCompleteResult } from '@ein/api';
 import { execCommand } from '../signals/shell-client.ts';
 import { shq } from '../lib/shquote.ts';
-import { FILTER_MENTIONS, type Mention, MENTION_KINDS, type MentionChoices, type MentionKind } from '../lib/mentions.ts';
+import { FILTER_MENTION_KINDS, FILTER_MENTIONS, type Mention, type MentionChoices, type MentionKind } from '../lib/mentions.ts';
 import { matchesText } from '../lib/text-match.ts';
 import { useLabels } from './useLabels.ts';
 
@@ -111,7 +111,7 @@ export function useEntityComplete(
  */
 export function useMentionComplete(
   query: string | undefined,
-  kinds: readonly MentionKind[] = MENTION_KINDS,
+  kinds: readonly MentionKind[] = FILTER_MENTION_KINDS,
   choices: MentionChoices = NO_CHOICES,
 ): UseMentionCompleteResult {
   const { labels } = useLabels();

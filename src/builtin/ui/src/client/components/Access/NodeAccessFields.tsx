@@ -2,7 +2,7 @@ import { Alert, Badge, Group, Stack, Text } from '@mantine/core';
 import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NodeAccess } from '../../hooks/useNodeAccess.ts';
-import { buildShareCommand, defaultDraft, draftVisibility, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import { buildShareCommand, defaultDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { nounOf, shareLinkOf } from '../../signals/module-ui.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
@@ -11,9 +11,8 @@ import { LinkSection } from './LinkSection.tsx';
 
 /**
  * Who has access to a node (`useNodeAccess`), for the access dialog and the Access tab of a node's
- * edit dialog, whose Save writes it. Its visibility — public, restricted, private — is what the rows
- * and links add up to, shown as they change; presets set the rows to the configured default access,
- * to the owner alone, or to what holds the node.
+ * edit dialog, whose Save writes it. Presets set the rows to the configured default access, to the
+ * owner alone, or to what holds the node.
  */
 export function NodeAccessFields({ access }: { access: NodeAccess }) {
   const you = useAccessIds();
@@ -43,7 +42,7 @@ export function NodeAccessFields({ access }: { access: NodeAccess }) {
   ];
 
   return (
-    <Stack gap='lg'>
+    <Stack gap={36}>
       {!editable && (
         <Text size='sm' c='dimmed'>
           {you?.showAs !== undefined
@@ -57,7 +56,6 @@ export function NodeAccessFields({ access }: { access: NodeAccess }) {
         draft={draft}
         onDraft={access.setDraft}
         onHide={access.setHide}
-        visibility={draftVisibility(draft, info.links.length > 0, info.guestBrowsing)}
         presets={presets}
         editable={editable}
         mayHide={mayHide}

@@ -16,7 +16,7 @@ import { createSha256 } from '../../lib/hash/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 import { ResourceHandleIf, ResourceMode, ResourceOptions } from '../types.ts';
 import { tierOf } from './tier.ts';
-import { FileRegistryIf, FileStat, FileStatX, FileTier, Settle } from './types.ts';
+import { FileRegistryIf, FileStat, FileStatX, FileTier, Settle, WriteNote } from './types.ts';
 
 type TieredFileRegistryBackends = {
   /** Durable store for originals and frozen RAW versions (required). */
@@ -135,6 +135,10 @@ export class TieredFileRegistry implements FileRegistryIf {
 
   replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void> {
     return this.route(opts).replace(id, content, opts);
+  }
+
+  async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote | void> {
+    return await this.route(opts).noteWrite?.(id, opts);
   }
 
   /**

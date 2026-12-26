@@ -12,7 +12,7 @@ const ALT_KEY = IS_MAC ? '⌥' : 'Alt';
 
 /** The caps of `mod+K` as this keyboard prints them: Cmd on a Mac, Ctrl elsewhere, a letter as on its key. */
 export const keyCaps = (keys: string): string[] =>
-  keys.split('+').map((key) => {
+  keys === '+' ? ['+'] : keys.split('+').map((key) => {
     const name = key.trim().toLowerCase();
     if (name === 'mod') return MOD_KEY;
     if (name === 'alt') return ALT_KEY;

@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals-react';
 import { saveAnswer, savedAnswer } from '../lib/saved-answers.ts';
+import { shellHold } from './shell-hold.ts';
 
 /**
  * Shell client connection status
@@ -66,19 +67,21 @@ let resolveConnect: (() => void) | null = null;
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
-/** Open the shell's WebSocket unless it is open or opening; after a drop it reopens on its own. */
+/** Open the shell's WebSocket unless it is open or opening, or held (`holdShellClient`); after a drop it reopens on its own. */
 export function initShellClient(): void {
   if (ws) {
     return; // Already initialized
   }
   closedByUs = false;
   watchNetwork();
+  startUnreachableTimer();
+  const hold = shellHold();
+  if (hold) return void hold.then(initShellClient);
 
   const protocol = globalThis.location.protocol === 'https:' ? 'wss:' : 'ws:';
   // Host only (host:port) — never the path, so deep-link reloads connect the same.
   ws = new WebSocket(`${protocol}//${globalThis.location.host}/__shell`);
   let opened = false;
-  startUnreachableTimer();
 
   ws.onopen = () => {
     console.log('[ShellClient] Connected');

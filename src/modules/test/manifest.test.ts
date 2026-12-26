@@ -181,10 +181,12 @@ Deno.test('module UI validation', async (t) => {
   });
 
   await t.step('ui.shareLinks names a type or a folder, and whether a link shows the node or an account', () => {
-    const ok = { shareLinks: { album: { shows: 'node' }, '/archive/boards/': { shows: 'account', noun: 'board' } } } as ModuleManifest['ui'];
+    const ok = { shareLinks: { album: { shows: 'node' }, '/archive/boards/': { shows: 'account', noun: 'board', types: ['file'] } } } as ModuleManifest['ui'];
     assertEquals(checkUi(mod('m', { ui: ok })).errors, []);
-    const bad = { shareLinks: { album: { shows: 'everyone' }, '/archive/boards': { shows: 'node' }, board: { shows: 'node', noun: '' } } };
-    assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 3);
+    const bad = {
+      shareLinks: { album: { shows: 'everyone' }, '/archive/boards': { shows: 'node' }, board: { shows: 'node', noun: '' }, file: { shows: 'node', types: 'file' } },
+    };
+    assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 4);
     assertEquals(checkUi(mod('m', { ui: { shareLinks: ['album'] } } as unknown as Partial<ModuleManifest>)).errors.length, 1);
   });
 

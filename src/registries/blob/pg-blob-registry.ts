@@ -17,7 +17,7 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 import { ensureResource, type ResourceMode, ResourceNotFoundError, type ResourceOptions } from '../types.ts';
 import { PgBlobHandle } from './pg-blob-handle.ts';
-import type { BlobRegistryIf, BlobStat, BlobStatX, Settle } from './types.ts';
+import type { BlobRegistryIf, BlobStat, BlobStatX, Settle, WriteNote } from './types.ts';
 
 // PostgreSQL large object mode flags
 const INV_READ = 0x00040000;
@@ -41,7 +41,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
     return `${this.config.prefix}_blobs`;
   }
 
-  /** A note for each object `replace` gave new content, until that is settled. */
+  /** A note for each object that `replace` gave new content or that is open for writing, until that is settled. */
   private get unrecordedTable(): string {
     return `${this.config.prefix}_blobs_unrecorded`;
   }
@@ -192,6 +192,19 @@ export class PgBlobRegistry implements BlobRegistryIf {
       }
     });
     return () => this.settle(id, note);
+  }
+
+  /** The note's commit does not wait for the disk: any change of the object is committed after it, and does. */
+  async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote> {
+    await ensureResource(this, id, opts, 'w');
+    const note = crypto.randomUUID();
+    // A row that was updated, not made, has the transaction that did so as its xmax
+    const { rows: [{ is_overdue }] } = await this.config.pool.query<{ is_overdue: boolean }>(
+      `INSERT INTO ${this.unrecordedTable} (node_id, note) VALUES ($1, $2) ON CONFLICT (node_id) DO UPDATE SET note = EXCLUDED.note
+       RETURNING xmax <> 0 AS is_overdue, set_config('synchronous_commit', 'off', true)`,
+      [id, note],
+    );
+    return { settle: () => this.settle(id, note), isOverdue: is_overdue };
   }
 
   async exists(id: string): Promise<boolean> {

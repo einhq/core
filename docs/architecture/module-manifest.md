@@ -247,14 +247,14 @@ an `@` mention in the search box completes to, by its type:
 Typing `@ann` lists the names of nodes of every such type directly under its root that match.
 `mod setup` registers the types with a root and `mod remove` drops them
 ([contributions/registry.ts](../../src/lib/contributions/registry.ts)); a type is the first
-module's to claim it. `completion-entity` answers from names kept in memory, listed once per type and kept up to date by the
+module's to claim it, and core's own come before any (`CORE_NODE_TYPES`: `device` under `/dev`). `completion-entity` answers from names kept in memory, listed once per type and kept up to date by the
 VFS's events ([entity-names.ts](../../src/lib/entity-names.ts)), since it runs on every keystroke.
 
 A type with a root may also be `searchable`: the Search page finds its nodes and offers it as a
 choice of what to show, by its `plural` (the label with an `s` when there is none). `ui-build`
 carries these into the UI manifest as the module's `search`, in the order of `nodeTypes`, so
-without the module the page neither searches for its types nor names them; with fewer than two
-the choice is left out. The kind must be one the `search` command takes as `--kind`.
+without the module the page neither searches for its types nor names them; core's own are the
+manifest's `search`, after every module's, and with fewer than two the choice is left out. The kind must be one the `search` command takes as `--kind`.
 
 ```json
 { "type": "person", "label": "Person", "category": "content", "root": "/archive/people", "searchable": true, "plural": "People", "description": "…" }
@@ -363,13 +363,14 @@ Which nodes the access dialog offers a share link for, keyed as `ui.open` is —
 folder starting and ending with `/`, the longest winning — and how the link opens one:
 
 ```json
-"shareLinks": { "album": { "shows": "node" }, "/archive/dashboards/": { "shows": "account", "noun": "dashboard" } }
+"shareLinks": { "album": { "shows": "node" }, "/archive/dashboards/": { "shows": "account", "noun": "dashboard" }, "/archive/documents/": { "shows": "node", "noun": "document", "types": ["file"] } }
 ```
 
 `node` is a link that opens the node and what is below it, for a page that shows nothing from
 elsewhere (an album). `account` is a display link (`share-link create --as`): the page shows what
 other modules hold, so the link shows it as an account the person sharing picks sees it, and the
-dialog asks which. `noun` is what the dialog calls the node. A node no module names gets no link
+dialog asks which. `noun` is what the dialog calls the node, and `types` the node types under the
+folder a link is offered for, when not all are (the files, not the folders they are in). A node no module names gets no link
 in the dialog; `share-link` itself makes one for any node its caller may change.
 
 ## Not in the manifest: the module's folders

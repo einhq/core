@@ -128,6 +128,8 @@ export type { ToolParameterSchema, ToolSchema } from '../managers/exec/tool-sche
 /* Access and permissions */
 export type { Access, AccessLevel } from '../lib/access/types.ts';
 export { ADMIN_ACCESS } from '../lib/access/constants.ts';
+/** Whether a uid in an access list is a share link's rather than an account's. */
+export { isLinkUid } from '../lib/access/constants.ts';
 export { isAdmin, isVisitor, nodeOwnership, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 /** The access an account signs in with, for work done on its behalf: `accessOfUser(vfs, access, username)`. */
 export { accessOfUser } from '../lib/auth/member-gids.ts';

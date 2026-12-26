@@ -80,6 +80,7 @@ import { label, labels } from './node/label.ts';
 import { logAppend } from './node/log-append.ts';
 import { logRead } from './node/log-read.ts';
 import { deviceHistory, devices, deviceShow } from './devices/read.ts';
+import { searchDevice } from './devices/search-device.ts';
 import { deviceApp, deviceConfig, deviceCreate, deviceForget, deviceKey, deviceLabel } from './devices/manage.ts';
 import { streamFile } from './devices/stream-file.ts';
 import { streamPage } from './devices/stream-page.ts';
@@ -128,6 +129,7 @@ import { accessLog } from './vfs/access-log.ts';
 import { accessLogPurge } from './vfs/access-log-purge.ts';
 import { unmount } from './vfs/unmount.ts';
 import { restoreCheck } from './vfs/restore-check.ts';
+import { hiddenRepair } from './vfs/hidden-repair.ts';
 import { tierRepair } from './vfs/tier-repair.ts';
 import { volatileCheck } from './vfs/volatile-check.ts';
 import { mknode } from './node/mknode.ts';
@@ -351,6 +353,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   resolveId,
   reachCheck,
   restoreCheck,
+  hiddenRepair,
   tierRepair,
   volatileCheck,
   audit,
@@ -374,6 +377,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   devices,
   deviceShow,
   deviceHistory,
+  searchDevice,
   deviceCreate,
   deviceConfig,
   deviceLabel,

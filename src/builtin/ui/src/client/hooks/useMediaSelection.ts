@@ -30,6 +30,7 @@ const MEDIA_GRID_SHORTCUTS = [
   { keys: 'mod+A', label: 'Select all' },
   { keys: 'Esc', label: 'Clear the selection' },
   { keys: 'Enter', label: 'Open the focused picture' },
+  { keys: 'Space', label: 'Open the focused picture' },
 ];
 
 export function useMediaSelection(items: MediaItem[]): MediaSelection {

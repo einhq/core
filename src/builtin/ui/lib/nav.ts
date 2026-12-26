@@ -105,7 +105,7 @@ type TopbarEntry = {
   /** The tooltip of a button, the text of a dropdown row. */
   title: string;
   icon: string;
-  /** A Mantine palette name for the icon (`blue`, `grape`). */
+  /** A palette's name for the icon (`blue`, `grape`), one of `COLORS`. */
   color?: string;
   /** A dropdown's heading. */
   label?: string;
@@ -270,6 +270,11 @@ export type UiNav = {
   layers: MapLayerEntry[];
   /** What was left out and why: a missing field, an unknown section, an unreadable file. */
   warnings: string[];
+  /**
+   * The overlays' files, there or not, which `ui-nav` fills in: a change of one of them changes the
+   * answer.
+   */
+  files?: string[];
 };
 
 /** Where a layer came from, for warnings: a module name or a file path. */
@@ -334,16 +339,33 @@ const isAction = (value: unknown): value is NavAction => {
 
 const MODIFIERS = ['alt', 'ctrl', 'meta', 'mod', 'shift'];
 
-/** A shortcut as one key's name, `alt+r` for `Alt+R` and `r+alt`, or undefined when it is not modifiers and one key. */
-const hotkey = (shortcut: string): string | undefined => {
+/** The names Mantine's hotkeys give a key that may also be written as here. */
+const KEY_NAMES: Record<string, string> = { esc: 'escape', '[plus]': 'plus', '-': 'minus', '*': 'asterisk', '/': 'slash' };
+
+/**
+ * The key presses a shortcut answers to, each spelt one way: `alt+r` for `Alt+R`, `r+alt` and
+ * `alt+KeyR`, and Ctrl's, Cmd's and both for `mod`. Two shortcuts that share one would both act on
+ * it. Undefined when it is not modifiers and one key.
+ */
+const keyPresses = (shortcut: string): string[] | undefined => {
   const parts = shortcut.toLowerCase().split('+').map((part) => part.trim());
   const keys = parts.filter((part) => !MODIFIERS.includes(part));
   if (keys.length !== 1 || keys[0] === '' || new Set(parts).size !== parts.length) return undefined;
-  return parts.sort().join('+');
+  const name = keys[0].replace(/^key(?=.)/, '');
+  const key = KEY_NAMES[name] ?? name;
+  const held = ['alt', 'shift'].filter((modifier) => parts.includes(modifier));
+  const commands = parts.includes('mod') ? [['ctrl'], ['meta'], ['ctrl', 'meta']] : [['ctrl', 'meta'].filter((modifier) => parts.includes(modifier))];
+  return commands.map((command) => [...held, ...command, key].join('+'));
 };
 
-/** The shell's own keys — the finder, the shortcut list, the terminal's — which no entry may take. */
-const SHELL_KEYS = ['mod+K', 'shift+?', ...['T', 'N', 'M', 'W', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map((key) => `alt+${key}`)];
+/**
+ * The shell's own keys — the finder, the shortcut list, the terminal's — which no entry may take.
+ * `?` with and without Shift: which of them types it is the keyboard's.
+ */
+const SHELL_KEYS = ['mod+K', 'shift+?', '?', ...['T', 'N', 'M', 'W', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].map((key) => `alt+${key}`)];
+
+/** What an entry's `color` may be: Mantine's palettes and the shell's own (`marine`). */
+const COLORS = ['blue', 'cyan', 'dark', 'grape', 'gray', 'green', 'indigo', 'lime', 'marine', 'orange', 'pink', 'red', 'teal', 'violet', 'yellow'];
 
 /** Order by `order`, then by where the entry first appeared. */
 const byOrder = <T extends { order?: number }>(entries: T[]): T[] =>
@@ -424,6 +446,10 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
         warnings.push(`${entry.id}: action is none of navigate, dialog, drawer, fullscreen or run`);
         return false;
       }
+      if ((kind === 'topbar' || kind === 'sidebar') && entry.color !== undefined && !COLORS.includes(entry.color as string)) {
+        warnings.push(`${entry.id}: color ${JSON.stringify(entry.color)} is none of ${COLORS.join(', ')}`);
+        delete entry.color;
+      }
       if (kind === 'styles' && !isTiles(entry.tiles)) {
         warnings.push(`${entry.id}: tiles is not a list of { url, options }`);
         return false;
@@ -450,6 +476,8 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
 
   const sections = byOrder(visible('sections') as unknown as NavSection[]);
   const known = new Set(sections.map((section) => section.id));
+  // A section hidden, or not this reader's to see, takes its entries with it, quietly.
+  const closed = new Set([...hidden, ...withheld]);
 
   // Each entry where it is drawn: given in the sidebar first, so that is the order of arrival.
   const linked: NavLink[] = [];
@@ -469,8 +497,7 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
     } else if (known.has(entry.section)) {
       const { place: _place, ...link } = entry;
       linked.push({ ...link, list: 'sidebar', order });
-    } // A hidden section takes its entries with it, which is what hiding it is for.
-    else if (!hidden.has(entry.section)) warnings.push(`${entry.id}: no section ${entry.section}`);
+    } else if (!closed.has(entry.section)) warnings.push(`${entry.id}: no section ${entry.section}`);
   }
   for (const entry of visible('topbar') as unknown as TopbarEntry[]) {
     const order = entry.order ?? DEFAULT_ORDER;
@@ -483,7 +510,7 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
         const { title, action, color: _color, label: _label, phone: _phone, ...link } = rest;
         linked.push({ ...link, list: 'topbar', order, section, label: title, to: route, ...(action && !('navigate' in action) ? { action } : {}) });
         continue;
-      } else if (section !== undefined && hidden.has(section)) continue;
+      } else if (section !== undefined && closed.has(section)) continue;
       else warnings.push(`${entry.id}: no section ${section ?? 'named'}`);
     }
     barred.push({ ...rest, list: 'topbar', order, ...(place === 'search' ? { place } : {}) });
@@ -509,16 +536,17 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
    * Keep an entry's shortcut if it can be bound and is free, or drop it with a warning and keep the
    * entry.
    */
-  const claimed = new Map(SHELL_KEYS.map((key) => [hotkey(key)!, 'the shell']));
+  const claimed = new Map(SHELL_KEYS.flatMap((key) => keyPresses(key)!).map((press) => [press, 'the shell']));
   const keyed = <T extends { id: string; shortcut?: string; menu?: unknown[] }>(entry: T): T => {
     if (entry.shortcut === undefined) return entry;
     const { shortcut, ...rest } = entry;
-    const key = typeof shortcut === 'string' ? hotkey(shortcut) : undefined;
-    if (key === undefined) warnings.push(`${entry.id}: shortcut ${JSON.stringify(shortcut)} is not modifiers and one key joined by +`);
+    const presses = typeof shortcut === 'string' ? keyPresses(shortcut) : undefined;
+    const taken = presses?.find((press) => claimed.has(press));
+    if (presses === undefined) warnings.push(`${entry.id}: shortcut ${JSON.stringify(shortcut)} is not modifiers and one key joined by +`);
     else if (entry.menu) warnings.push(`${entry.id}: a dropdown has no shortcut, its rows may`);
-    else if (claimed.has(key)) warnings.push(`${entry.id}: shortcut ${shortcut} is already ${claimed.get(key)}'s`);
+    else if (taken !== undefined) warnings.push(`${entry.id}: shortcut ${shortcut} is already ${claimed.get(taken)}'s`);
     else {
-      claimed.set(key, entry.id);
+      for (const press of presses) claimed.set(press, entry.id);
       return entry;
     }
     return rest as T;

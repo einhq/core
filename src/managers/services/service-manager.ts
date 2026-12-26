@@ -85,6 +85,15 @@ export class ServiceManager implements ManagerIf {
     await this.locks.withLocks([name], () => this.stopLocked(name));
   }
 
+  /** Stop a service that waits to be restarted, also when that restart has just begun. Any other is left as it is. */
+  async callOffRestart(name: string): Promise<void> {
+    if (!this.services.get(name)?.restarting) return;
+    await this.locks.withLocks([name], async () => {
+      const instance = this.services.get(name);
+      if (instance?.restarting || instance?.status === 'running') await this.stopLocked(name);
+    });
+  }
+
   async restart(name: string, env: Record<string, string>): Promise<void> {
     await this.locks.withLocks([name], async () => {
       // Stop is best-effort: an instance that has already exited makes stopLocked
@@ -121,6 +130,11 @@ export class ServiceManager implements ManagerIf {
 
   private getEnabledPath(name: string): string {
     return join(this.servicesPath, 'enabled', name);
+  }
+
+  /** Asks for the link itself: the service of a module whose folder is away is enabled still. */
+  private isEnabled(name: string): Promise<boolean> {
+    return this.vfs.exists(ADMIN_ACCESS, this.getEnabledPath(name), { follow: false });
   }
 
   private async loadConfig(name: string): Promise<ServiceConfig> {
@@ -334,6 +348,7 @@ export class ServiceManager implements ManagerIf {
    * Start the service of an instance that has ended again, after a delay that grows with each restart
    * in the window. A start that throws is an attempt like one whose script fails, and is followed by
    * the next until the restart limit is reached. A stop, or a start someone asks for, ends the wait.
+   * A service that is not enabled when the wait is over stays failed.
    */
   private async restartAfterFailure(instance: ServiceInstance, env: Record<string, string>): Promise<void> {
     const { name } = instance;
@@ -356,6 +371,11 @@ export class ServiceManager implements ManagerIf {
         if (this.services.get(name) !== instance) return true;
 
         try {
+          if (!await this.isEnabled(name)) {
+            instance.restarting = false;
+            logger.info(`Service '${name}' is disabled and is not restarted`);
+            return true;
+          }
           await this.startLocked(name, env, {
             restartCount: instance.restartCount,
             restartTimes: instance.restartTimes,
@@ -559,8 +579,7 @@ export class ServiceManager implements ManagerIf {
   async getInfo(name: string): Promise<ServiceInfo> {
     const instance = this.services.get(name);
     const config = await this.loadConfig(name);
-    // The link itself: the service of a module whose folder is away is enabled still.
-    const enabled = await this.vfs.exists(ADMIN_ACCESS, this.getEnabledPath(name), { follow: false });
+    const enabled = await this.isEnabled(name);
 
     return {
       name,

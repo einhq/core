@@ -4,7 +4,17 @@
  */
 
 import { assertEquals } from '@std/assert';
-import { applyCompletion, FILTER_MENTIONS, filtersFromMentions, type Mention, mentionAtCaret, parseMentions, textFromFilters } from '../mentions.ts';
+import {
+  applyCompletion,
+  FILTER_MENTION_KINDS,
+  FILTER_MENTIONS,
+  filtersFromMentions,
+  type Mention,
+  mentionAtCaret,
+  opensOnPick,
+  parseMentions,
+  textFromFilters,
+} from '../mentions.ts';
 
 const nils: Mention = { kind: 'person', label: 'Nils J Lund-Berg', value: 'Nils_J_Lund' };
 const anna: Mention = { kind: 'person', label: 'Anna', value: 'anna' };
@@ -103,4 +113,10 @@ Deno.test('mentions: @hidden narrows to hidden media, and a link puts it back in
   const filters = filtersFromMentions({}, parsed);
   assertEquals([filters.query, filters.hidden], ['boats', true]);
   assertEquals(textFromFilters({ hidden: true }, () => undefined).text, '@hidden');
+});
+
+Deno.test('mentions: a device opens its page, and no search box offers it unasked', () => {
+  assertEquals(opensOnPick('device'), true);
+  assertEquals(FILTER_MENTION_KINDS.includes('device'), false);
+  assertEquals(FILTER_MENTION_KINDS.some(opensOnPick), false);
 });

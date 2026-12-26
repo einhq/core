@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.50
+MODULE_API_VERSION 0.16.54
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -414,7 +414,7 @@ src/builtin/ui/src/client/hooks/mod.ts useLocalDay dd3b444eb293
 src/builtin/ui/src/client/hooks/mod.ts useLogFollow 2262a87fe706
 src/builtin/ui/src/client/hooks/mod.ts useLogTail c442c479f0e1
 src/builtin/ui/src/client/hooks/mod.ts useMediaSelection 88a1d931da33 0|94d5131d984e=94d5131d984e,@signature=8177a37317c2
-src/builtin/ui/src/client/hooks/mod.ts useMentionComplete c3fbdfb51d20
+src/builtin/ui/src/client/hooks/mod.ts useMentionComplete f20cada6ffe5
 src/builtin/ui/src/client/hooks/mod.ts useModuleReference 0d719d8f1391
 src/builtin/ui/src/client/hooks/mod.ts useNewAccess d9022d287496
 src/builtin/ui/src/client/hooks/mod.ts useNodeAccess 9eab9f4dc38a
@@ -481,6 +481,7 @@ src/builtin/ui/src/client/lib/mod.ts EntityKind aff31cb36091
 src/builtin/ui/src/client/lib/mod.ts EntityKindStyle 574c06517e1f color=a71a40934adf,icon=999ce76ad2a6,label=af04505f402e
 src/builtin/ui/src/client/lib/mod.ts FILE_KINDS e59c52657c7b
 src/builtin/ui/src/client/lib/mod.ts FILTER_MENTIONS c4ff9ba9bff4
+src/builtin/ui/src/client/lib/mod.ts FILTER_MENTION_KINDS 79f78f844acb
 src/builtin/ui/src/client/lib/mod.ts FamilyGraph 1ee06f9f94c2 nodes=2e2268994de0,root=065cd6568225
 src/builtin/ui/src/client/lib/mod.ts FamilyNode 837406ee6209 born=750fdfc93149,bornQualifier=1ed8a4f25a5a,childCount=6c573ebdd234,children=129e89216a24,died=455fdbbe44b8,diedQualifier=c51140bedde2,fullname=75a996d1b3b6,gender=64b782cb3e05,name=6d0c36381511,parentCount=09c95b801b74,parentKinds=5bee273e4cf2,parents=1ebb614f6c90,partners=194295fa0f74,path=3fd20668ef6e
 src/builtin/ui/src/client/lib/mod.ts FlatAttr bf88b2d1be57 key=fdb05a1ff54c,value=f1318c9b28fe
@@ -498,7 +499,7 @@ src/builtin/ui/src/client/lib/mod.ts MAX_PANES dbd840972c7a
 src/builtin/ui/src/client/lib/mod.ts MEDIA_DRAG_MIME 185b2eb76f6f
 src/builtin/ui/src/client/lib/mod.ts MEDIA_KINDS f07881348eb9
 src/builtin/ui/src/client/lib/mod.ts MEDIA_KIND_FILTERS 8fbce08f21af
-src/builtin/ui/src/client/lib/mod.ts MENTION_KINDS c4f1f1c5f183
+src/builtin/ui/src/client/lib/mod.ts MENTION_KINDS feddc0764919
 src/builtin/ui/src/client/lib/mod.ts MIN_FIT_SCALE bae4bb64bbba
 src/builtin/ui/src/client/lib/mod.ts MONTHS d21685b85d62
 src/builtin/ui/src/client/lib/mod.ts MapPosition e8d338bbca9c lat=ab04728f0de4,lng=7ef8fe750a12,zoom=6b5199a70b3c
@@ -684,6 +685,7 @@ src/builtin/ui/src/client/lib/mod.ts onSessionHandover e28c62269d1a 0|ebdb116f4a
 src/builtin/ui/src/client/lib/mod.ts openNodeSocket cb28dd881e73
 src/builtin/ui/src/client/lib/mod.ts openPane 74aad83db859 0|fcd5397ec702=fcd5397ec702,1|473959244f57=473959244f57,@signature=4a482637e623
 src/builtin/ui/src/client/lib/mod.ts openTargetFor 6e8cd638a3b6 0|79b0508f5116=79b0508f5116,1|336e2b46aff6=336e2b46aff6,2|a0729bc06cb9=a0729bc06cb9,2|e47c90b8d195=e47c90b8d195,@signature=2518061308ea
+src/builtin/ui/src/client/lib/mod.ts opensOnPick a95631c0ee4b 0|42eae09e0e35=42eae09e0e35,@signature=b4cb5271a081
 src/builtin/ui/src/client/lib/mod.ts paramsFromFilters 7bd4305ce2b8
 src/builtin/ui/src/client/lib/mod.ts parentPath a90ef74a89ee 0|336e2b46aff6=336e2b46aff6,@signature=54e821d71f57
 src/builtin/ui/src/client/lib/mod.ts parseAttrsJson da31e86ff4da 0|336e2b46aff6=336e2b46aff6,@signature=2d0eb50f83ab
@@ -788,7 +790,7 @@ src/builtin/ui/src/client/signals/mod.ts SurfaceKind fc7f2753e285
 src/builtin/ui/src/client/signals/mod.ts TERMINAL_WORKSPACE_KEY c2a59a76c585
 src/builtin/ui/src/client/signals/mod.ts TerminalTab 127047f17daa connected=c374fd2d9976,id=752fa5797ebe,initialCommand=f87740187249,pwd=ef0c2a772ffc,title=f6007128d157
 src/builtin/ui/src/client/signals/mod.ts Toast 785512419ede action=ac294cc3717d,busy=145a4cae4327,color=ead8596887c0,id=1a4af43267b0,message=ef0bf4d895db,progress=e24bc97d8b72
-src/builtin/ui/src/client/signals/mod.ts UiNav 34abb690e354 layers=26e98a03f410,panels=7a10cf5ac8e3,sections=9a3a0fc1dafa,styles=08ebef7b6b03,topbar=1b979ecf949b,warnings=9e8d69c3a0d6
+src/builtin/ui/src/client/signals/mod.ts UiNav e368c776f058 files=f2db7ebfd4ae,layers=26e98a03f410,panels=7a10cf5ac8e3,sections=9a3a0fc1dafa,styles=08ebef7b6b03,topbar=1b979ecf949b,warnings=9e8d69c3a0d6
 src/builtin/ui/src/client/signals/mod.ts accessModalLink 0a752fffac0f
 src/builtin/ui/src/client/signals/mod.ts accessModalPath 0a752fffac0f
 src/builtin/ui/src/client/signals/mod.ts activateNodesTab f6f88bb02fa4 0|badb793e217b=badb793e217b,1|336e2b46aff6=336e2b46aff6,@signature=a4c7e29d3544
@@ -1174,7 +1176,7 @@ src/client/mod.ts ToolParameterSchema a3d15af2d756 description=c4833b0d92ac,item
 src/client/mod.ts ToolSchema 2e707f82cedc description=c4833b0d92ac,name=6d0c36381511,parameters=0a75cab0287f
 src/client/mod.ts TrackSummary 27a5d46f549c bbox=344e610c302e,firstTs=31a2357dd2a8,lastTs=182dd5369c80,points=e56ba6c8a255
 src/client/mod.ts UNLISTED_ATTR 51f4fee69c37
-src/client/mod.ts UiNav 34abb690e354 layers=26e98a03f410,panels=7a10cf5ac8e3,sections=9a3a0fc1dafa,styles=08ebef7b6b03,topbar=1b979ecf949b,warnings=9e8d69c3a0d6
+src/client/mod.ts UiNav e368c776f058 files=f2db7ebfd4ae,layers=26e98a03f410,panels=7a10cf5ac8e3,sections=9a3a0fc1dafa,styles=08ebef7b6b03,topbar=1b979ecf949b,warnings=9e8d69c3a0d6
 src/client/mod.ts UserAttrs 0e053f0f3061
 src/client/mod.ts UserId 701cc16d35f7
 src/client/mod.ts WithinMatch 8f507a04a664
@@ -1196,6 +1198,7 @@ src/client/mod.ts isAdmin 70860d386e5f 0|e05c872d6b52=e05c872d6b52,@signature=f5
 src/client/mod.ts isCaptureTime 09d89603cb5a 0|336e2b46aff6=336e2b46aff6,@signature=4bfc1674af74
 src/client/mod.ts isGpx 5f8eb1d296fe
 src/client/mod.ts isHiddenMode f145e1ebd71b 0|b5125d1204ac=b5125d1204ac,@signature=0342a26f3643
+src/client/mod.ts isLinkUid 5e1afbb7b96c 0|803a222e6f94=803a222e6f94,0|b3d9da3d9fc5=b3d9da3d9fc5,@signature=93a5935f7e54
 src/client/mod.ts isOriginalMedia 255627aa6503 0|c10d90c22e70=c10d90c22e70,@signature=e3f68757bee2
 src/client/mod.ts isPublicAddress 749800a2ff2e 0|336e2b46aff6=336e2b46aff6,@signature=c1d00a7737d3
 src/client/mod.ts isRawExtension 2dd2c253d5ca 0|336e2b46aff6=336e2b46aff6,@signature=bfc5ef97287c
@@ -1261,13 +1264,13 @@ src/lib/api/mod.ts AUDIT_RECENT_DAYS 0ed4e1eb122e
 src/lib/api/mod.ts AccessEvent 89feba00b170
 src/lib/api/mod.ts AccessException b613fb26b42f hidden=f1b24d1eef9e,name=6d0c36381511,path=3fd20668ef6e,preset=ada53f95f6cc,type=e22be5ee8605
 src/lib/api/mod.ts AccessGrant ac8fa42abf26 admins=2c1818d58981,id=1fc1576a213d,kind=2e3b33b5a162,level=6bc5018bff19,members=43fa641cea6c,name=6d0c36381511,path=c29ab32b39f5,personPath=5ad26cc58ba7,role=9af6fa252533,source=649202b27368,title=22df3e6ba489
-src/lib/api/mod.ts AccessInfo 8f1b015ae577 canEdit=1edb6ed8f779,default=c8dd03d2b9d0,displayAccounts=f5d88a1a5d08,effective=cf9e07daad54,everyone=9cbfa1efd9c3,exceptionCount=04e9865a691d,exceptions=7cb8ff86b7a9,grants=eb49999b849b,group=497aad8b8698,groups=11c637b65b8b,guestBrowsing=b8a77d59247a,hidden=b08989c63960,links=94bd6505b471,mode=63788613056a,owner=b416c8b1b993,path=3fd20668ef6e,pinned=38fda2e5a754,preset=ada53f95f6cc,title=f6007128d157,type=e22be5ee8605,users=d0e4d80a33c4
+src/lib/api/mod.ts AccessInfo 0a655a567a84 canEdit=1edb6ed8f779,default=c8dd03d2b9d0,displayAccounts=f5d88a1a5d08,effective=cf9e07daad54,everyone=9cbfa1efd9c3,exceptionCount=04e9865a691d,exceptions=7cb8ff86b7a9,grants=eb49999b849b,group=497aad8b8698,groups=11c637b65b8b,guestBrowsing=b8a77d59247a,hidden=b08989c63960,hiddenInside=8307e68baf84,links=94bd6505b471,mode=63788613056a,owner=b416c8b1b993,path=3fd20668ef6e,pinned=38fda2e5a754,preset=ada53f95f6cc,title=f6007128d157,type=e22be5ee8605,users=d0e4d80a33c4
 src/lib/api/mod.ts AccessLogEntry de5ed451a390
 src/lib/api/mod.ts AccessLogPurge bb55b3bf6757 before=2397da189928
 src/lib/api/mod.ts AccessLogQuery dd167d603a1a after=e4bacfe86e34,events=c5dc8eff92dc,from=c8d7e716465d,id=8928287dddd7,limit=5762b15e167e,linkId=379ec9984adf,pathPrefix=ef0fcc2fd4b8,sid=08f4ee703802,since=cd1f8da9a999,uid=af4adc33e4ac,until=e8b9162312a1
 src/lib/api/mod.ts AccessPreset c4b1ce8ba1bd
 src/lib/api/mod.ts AccessRecord 403a432519f4 count=5f7a2d24acdb,event=a78beb31f184,from=c8d7e716465d,id=752fa5797ebe,linkId=379ec9984adf,method=d3cb05470b4b,path=80bab4427ac6,reason=20bc6d7ee727,sid=08f4ee703802,timestamp=7c04c15af263,uid=af4adc33e4ac,via=cbd5cb0a3f7a
-src/lib/api/mod.ts AccessSetResult 6b2ae8a1fd77 failed=759801f9d7dc,failures=dfd39cddf80b,ok=d78521b3c9bb,pinned=886265bda2ab,skipped=00f17ad73148,updated=9a2d615ca6b3
+src/lib/api/mod.ts AccessSetResult 4cfd46730d5e failed=759801f9d7dc,failures=dfd39cddf80b,ok=d78521b3c9bb,pinned=886265bda2ab,skipped=00f17ad73148,stillHidden=a24172f0b0e0,unhidden=a3521217f607,updated=9a2d615ca6b3
 src/lib/api/mod.ts AccessVia 9c8e22463530
 src/lib/api/mod.ts AppPassword fdd38e12b1e4 createdAt=87095eba9b73,id=752fa5797ebe,label=af04505f402e,lastFrom=7318cab8f341,lastUsedAt=c70462c75727,password=f95238c15a95,uploads=79a149112692,username=02356e67b2c7
 src/lib/api/mod.ts AppSignIn 260c94a7ac66 allowed=5a07c95eb358,app=be919a7af8e0,elsewhere=be8fa190f2fe,expiresAt=d1388c5dac28,from=c8d7e716465d,kind=088e5047c6ec,startedAt=4e4642f81a31,uploads=79a149112692,username=02356e67b2c7
@@ -1359,6 +1362,7 @@ src/lib/api/mod.ts HealthAnswer de40d03136a4 checks=48a536f48872,summary=6acb71c
 src/lib/api/mod.ts HealthCheck 7576ea5ad3c4 docs=6c84c121a80f,name=6d0c36381511,reason=5fb458d38f74,service=8f8407357b77,state=7cb924224846
 src/lib/api/mod.ts HeldKind 60468bc626c6 at=8cd35eed1400,kind=9089229b6341,pool=4ea6b92ac704,reason=5fb458d38f74,restingUntil=83fa4c111b76,since=4272066b42ba,waiting=082ccac1d31d
 src/lib/api/mod.ts HeldShareLink 1b14c149047b expiresAt=7f1dc30637cf,id=752fa5797ebe,path=3fd20668ef6e,route=1d810b4693d8,title=f6007128d157,type=e22be5ee8605
+src/lib/api/mod.ts HiddenRepair e8f9d9e07c84 checked=9493c66be7c9,complete=7fa795bc4e60,failed=759801f9d7dc,files=77829de4e38a,hidden=10e7777f3ee4
 src/lib/api/mod.ts HiddenShown b3b007f6f598 on=636de91c3d89
 src/lib/api/mod.ts HistoryAggregate b21795ccfd3a
 src/lib/api/mod.ts HostMetrics 614dc8597492 cpu=af2d62a38378,device=dc9837b78932,lag=df22a4b0150c,memory=3736b7daf7fa,sampled=f8c4a3271656

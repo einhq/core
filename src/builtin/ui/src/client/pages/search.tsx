@@ -60,8 +60,8 @@ const searchLabel = (filters: SearchFilters, text: string, choices: readonly Kin
 /**
  * Search: the things that hold media, rather than the media itself.
  *
- * The kinds the installed modules mark `searchable` in their `nodeTypes` (`searchableKinds`) —
- * with the archive, its albums, people, locations and cameras: the entities a picture hangs off.
+ * The kinds core and the installed modules mark `searchable` (`searchableKinds`): devices, and with
+ * the archive its albums, people, locations and cameras, the entities a picture hangs off.
  * The pictures are on the Media page, which is the same query pointed at files; splitting them
  * is what lets each side have controls that suit it, instead of one page whose filters are
  * half-relevant whatever you are looking for. The choice of what to show lists those kinds, and
@@ -83,15 +83,15 @@ export default function SearchPage() {
   // Nothing asked yet: the landing instead of a search for everything.
   const landing = !hasAnyFilter(filters);
 
-  // What the installed modules have the page find: their searchable node types.
+  // What the page finds: core's searchable node types and the installed modules'.
   const findable = searchableKinds.value;
   const allKinds = useMemo(() => findable.map((entry) => entry.kind), [findable]);
   const kindChoices = useMemo((): KindFilter[] => [
     { value: 'all', label: 'All', kinds: allKinds },
     ...findable.map((entry) => ({ value: entry.kind, label: entry.label, kinds: [entry.kind] })),
   ], [findable, allKinds]);
-  // An `@` resolves to a label, or to a person, location or camera the page finds; an album is a
-  // result here, not a filter for it.
+  // An `@` resolves to a label, or to a person, location or camera the page finds, or opens a
+  // device; an album is a result here, not a filter for it.
   const mentionKinds = useMemo(
     () => MENTION_KINDS.filter((kind) => kind === 'label' || (kind !== 'album' && (allKinds as readonly string[]).includes(kind))),
     [allKinds],

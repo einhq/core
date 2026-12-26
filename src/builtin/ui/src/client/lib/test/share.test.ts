@@ -10,7 +10,6 @@ import {
   buildReferenceCommand,
   buildShareCommand,
   defaultDraft,
-  draftVisibility,
   everyoneLevel,
   grantKey,
   groupLevel,
@@ -22,12 +21,14 @@ import {
   ownershipAudience,
   ownershipVisibility,
   privateDraft,
+  unhideExplain,
   visitorsSee,
   withEveryoneLevel,
   withGrant,
   withGroupLevel,
   withoutGrant,
   withVisitors,
+  yourGroups,
 } from '../share.ts';
 import type { AccessGrant, ShareDraft } from '../share.ts';
 
@@ -164,13 +165,20 @@ Deno.test('visibility is public with a link, restricted short of every account, 
   assertEquals(at(0o705, 2000, undefined, true), null);
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }], true), 'public');
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }]), 'restricted');
+});
 
-  const users: AccessGrant = { kind: 'group', id: 1002, name: 'users', source: 'acl', level: 'view' };
-  const family: AccessGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'view' };
-  assertEquals(draftVisibility(draft(0o700, [family]), false, false), 'restricted');
-  assertEquals(draftVisibility(draft(0o700, [family, users]), false, false), null);
-  assertEquals(draftVisibility(draft(0o700, [{ ...family, level: 'none' }]), false, false), 'private');
-  assertEquals(draftVisibility(draft(0o700, [{ ...family, level: 'none' }]), true, false), 'public');
+Deno.test('your groups are those you are in, without built-in, feature and personal ones', () => {
+  const groups = [
+    { groupname: 'users', gid: 1002, members: 4, role: 'everyone' as const },
+    { groupname: 'devices', gid: 1500, members: 2, feature: true as const },
+    { groupname: 'jon', gid: 2000, members: 1 },
+    { groupname: 'sailing', gid: 2002, title: 'Sailing club', members: 3 },
+    { groupname: 'cousins', gid: 2003, members: 5 },
+    { groupname: 'work', gid: 2004, members: 2 },
+    { groupname: 'cousins-too', gid: 2003, members: 5 },
+  ];
+  assertEquals(yourGroups(groups, { uid: 2000, gids: [2000, 1002, 1500, 2002, 2003] }).map((group) => group.groupname), ['cousins', 'sailing']);
+  assertEquals(yourGroups(groups, null), []);
 });
 
 Deno.test("an audience names the access list's groups and people, and the node's group unless it is its owner's primary", () => {
@@ -268,4 +276,13 @@ Deno.test('the owner alone gets their bits back, rather than nobody seeing it at
   const primary: AccessGrant = { kind: 'group', id: 7501, name: 'family', source: 'primary', level: 'edit' };
   const stored = openingDraft({ mode: 0o070, grants: [primary], groups: [] });
   assertEquals(buildShareCommand('/a/1.jpg', privateDraft(stored)), "access-set '/a/1.jpg' --mode 0700 -b");
+});
+
+Deno.test('unhideExplain: says how many files show again and how many stay hidden', () => {
+  assertEquals(unhideExplain({ shows: 1, stays: 0 }), '1 hidden file in it shows again with it, whether hidden with it, added later or hidden by itself.');
+  assertEquals(
+    unhideExplain({ shows: 12, stays: 2 }),
+    '12 hidden files in it show again with it, whether hidden with it, added later or hidden by itself. 2 files stay hidden: someone else owns them, or they have their own access.',
+  );
+  assertEquals(unhideExplain({ shows: 0, stays: 1 }), 'No hidden file in it shows again with it. 1 file stays hidden: someone else owns it, or it has its own access.');
 });

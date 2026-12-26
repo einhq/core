@@ -287,6 +287,44 @@ Deno.test('ui-nav: a sidebar page takes a key before the top bar, under the same
   ]);
 });
 
+Deno.test("ui-nav: a key is the shell's, or another entry's, in any spelling that answers to the same press", () => {
+  const taken = (shortcuts: string[]) => {
+    const layer = { topbar: shortcuts.map((shortcut, index) => ({ id: `m.${index}`, title: 'X', icon: 'x', action: { navigate: '/' }, shortcut })) };
+    return resolveNav([{ source: 'm', layer }], [], user).topbar.map((entry) => entry.shortcut);
+  };
+  for (const shortcut of ['ctrl+K', 'meta+k', 'K + Mod', 'mod+KeyK', 'ctrl+meta+K', 'mod+ctrl+K', '?', 'shift+?', 'alt+KeyT', 'arrowleft+alt']) {
+    assertEquals(taken([shortcut]), [undefined], shortcut);
+  }
+  for (const shortcut of ['mod+shift+K', 'alt+K', 'ctrl+alt+T', 'alt+shift+T', 'K']) assertEquals(taken([shortcut]), [shortcut], shortcut);
+  assertEquals(taken(['ctrl+J', 'mod+J', 'meta+J']), ['ctrl+J', undefined, 'meta+J']);
+  assertEquals(taken(['alt+esc', 'alt+Escape', 'alt+/', 'alt+slash']), ['alt+esc', undefined, 'alt+/', undefined]);
+});
+
+Deno.test('ui-nav: a color that is no palette is dropped with a warning, the entry kept', () => {
+  const topbar = [
+    { id: 'm.good', title: 'Good', icon: 'x', action: { navigate: '/' }, color: 'grape' },
+    { id: 'm.bad', title: 'Bad', icon: 'x', action: { navigate: '/' }, color: 'purple' },
+    { id: 'm.odd', title: 'Odd', icon: 'x', action: { navigate: '/' }, color: 7 as never },
+  ];
+  const nav = resolveNav([{ source: 'm', layer: { topbar } }], [], user);
+  assertEquals(nav.topbar.map((entry) => entry.color), ['grape', undefined, undefined]);
+  assertEquals(nav.warnings.map((warning) => warning.split(' is none of ')[0]), ['m.bad: color "purple"', 'm.odd: color 7']);
+});
+
+Deno.test('ui-nav: a section kept from the reader takes its entries with it, quietly', () => {
+  const moved: NamedLayer = {
+    source: 'm',
+    layer: { topbar: [{ id: 'm.moved', title: 'Moved', icon: 'x', action: { navigate: '/moved' }, place: 'sidebar', section: 'browse' }] },
+  };
+  const overlay = (fields: Record<string, unknown>): NamedLayer => ({ source: '/etc/ui/nav.json', layer: { sections: [{ id: 'browse', ...fields }] } });
+  const forAdmins = resolveNav([ui, moved], [overlay({ admin: true })], user);
+  assertEquals(ids(forAdmins), [['main', ['ui.home']]]);
+  assertEquals(forAdmins.topbar.some((entry) => entry.id === 'm.moved'), false);
+  assertEquals(forAdmins.warnings, []);
+  assertEquals(resolveNav([ui, moved], [overlay({ signedIn: true })], guest).warnings, []);
+  assertEquals(ids(resolveNav([ui, moved], [overlay({ admin: true })], admin))[1][0], 'browse');
+});
+
 Deno.test('ui-nav: a file that is not a navigation object is a warning', () => {
   const nav = resolveNav([ui, { source: 'odd', layer: [] as never }, { source: 'odd2', layer: { sidebar: 'x' as never } }], [], user);
   assertEquals(nav.warnings, ['odd: not a navigation object', 'odd2: sidebar is not a list']);

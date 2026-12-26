@@ -14,8 +14,15 @@ import { crossfadePages } from './lib/page-crossfade.ts';
 import { routes } from './routes.tsx';
 import { caughtError } from './signals/caught-error.ts';
 import { modulePatcher, registerShellRouting } from './signals/module-ui.ts';
+import { watchNav } from './signals/nav-watch.ts';
 import { registerServiceWorker, watchReconnect } from './signals/offline.ts';
+import { takeHandoverAgain } from './signals/session-handover.ts';
+import { holdShellClient } from './signals/shell-hold.ts';
 import { watchUiUpdates } from './signals/ui-update.ts';
+
+// Before the router, which may read who is signed in to find a module's page: the socket is of the
+// session the cookie names as it opens.
+holdShellClient(takeHandoverAgain());
 
 const router = createBrowserRouter(routes, {
   // A path none of the shell's routes match may be a module's: its routes are added
@@ -31,6 +38,9 @@ registerShellRouting(routes, router);
 
 // A page left open across an update of EiN or of a module reloads to run what EiN now serves.
 watchUiUpdates();
+
+// A sidebar or top bar changed in its file is drawn as the file says now.
+watchNav();
 
 // The Web UI opens without a connection, and a page that showed what this device saved offers to
 // reload once EiN answers again.

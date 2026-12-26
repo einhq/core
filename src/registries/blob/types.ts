@@ -1,8 +1,8 @@
 import type { Content } from '../content.ts';
-import type { Settle } from '../file/types.ts';
+import type { Settle, WriteNote } from '../file/types.ts';
 import { RegistryIf, ResourceOptions } from '../types.ts';
 
-export type { Settle };
+export type { Settle, WriteNote };
 
 /** Synchronous get/set IO pair used by in-memory handles. */
 export interface BlobIO {
@@ -31,7 +31,15 @@ export interface BlobRegistryIf extends RegistryIf<ResourceOptions, BlobStat, Bl
    */
   replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void>;
 
-  /** The ids whose new content `replace` put in place and was not settled before a stop, or an error. */
+  /**
+   * Keeps note that the content of `id`, which is made when it is not there, is about to change through an
+   * open handle. To be called before the handle is opened, since that may empty the object.
+   * @returns with `settle` to call once what the object then holds is recorded: until then a later `init` tells `id`
+   * in {@link finished}
+   */
+  noteWrite?(id: string, opts: ResourceOptions): Promise<WriteNote | void>;
+
+  /** The ids whose new content `replace` put in place, or `noteWrite` told of, and was not settled before a stop, or an error. */
   finished?(): string[];
 
   /** Says that what `id`, one of {@link finished}, holds now is recorded wherever it is to be known. */

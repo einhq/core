@@ -159,3 +159,28 @@ Deno.test('a page shown again drops a socket that does not answer, and keeps one
   FakeSocket.last().fail();
   assert(shellUnreachable.value);
 });
+
+Deno.test('a held client opens no socket until it is let go, and then only one that was asked for', async () => {
+  const { execCommand, shellClientConnected } = await import('../shell-client.ts');
+  const { holdShellClient } = await import('../shell-hold.ts');
+  FakeSocket.last().open();
+  FakeSocket.last().fail();
+  const made = FakeSocket.made.length;
+  const hold = Promise.withResolvers<void>();
+  holdShellClient(hold.promise);
+  await clock.tick(2000);
+  const asked = execCommand<string>('ls /');
+  await flush();
+  assertEquals([FakeSocket.made.length, shellClientConnected.value], [made, false]);
+  hold.resolve();
+  await flush();
+  assertEquals(FakeSocket.made.length, made + 1);
+  FakeSocket.last().open();
+  await flush();
+  FakeSocket.last().answer(FakeSocket.last().sent.at(-1)!.id, 'home');
+  assertEquals(await asked, 'home');
+
+  holdShellClient(Promise.resolve());
+  await flush();
+  assertEquals(FakeSocket.made.length, made + 1);
+});

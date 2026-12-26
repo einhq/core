@@ -13,7 +13,7 @@ import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { RouterManager } from '../../managers/router/mod.ts';
 import { MemoryBlobRegistry, PgBlobRegistry } from '../../registries/blob/mod.ts';
 import { DiskFileRegistry, TieredFileRegistry } from '../../registries/file/mod.ts';
-import type { FileTier } from '../../registries/file/types.ts';
+import type { FileRegistryIf, FileTier } from '../../registries/file/types.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
 import { PgStore } from '../../stores/pg/index.ts';
 import { pgTest, pgTestContext } from '../../testing/gates.ts';
@@ -663,3 +663,238 @@ pgTest('new content of a file in the database a stop kept from its node is recor
     await teardown();
   }
 });
+
+/** What a stop, or a write that fails, leaves of files open for writing, and what the next start makes of it. */
+const openWriteSteps = async (
+  tier: 'disk' | 'db',
+  makeStore: () => NodeStore,
+  makeDb: () => FileRegistryIf,
+  db?: Pick<ReturnType<typeof pgTestContext>, 'pool' | 'prefix'>,
+): Promise<void> => {
+  const { pool, prefix } = db ?? {};
+  const dbNotes = async () => (await pool!.query(`SELECT 1 FROM ${prefix}_blobs_unrecorded`)).rows.length;
+  const root = await Deno.makeTempDir({ prefix: 'mrx-open-' });
+  const routerManager = new RouterManager();
+  await routerManager.init();
+  routerManager.release();
+  const start = async (router = routerManager) => {
+    const store = makeStore();
+    const vfs = new LocalNodeVFS(store, router, { file: new TieredFileRegistry({ disk: new DiskFileRegistry({ rootPath: root }), db: makeDb() }) });
+    await vfs.initialize();
+    return { vfs, store };
+  };
+  const notes = async () => tier === 'db' ? await dbNotes() : (await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`)).catch(() => [])).length;
+  const recorded = async (vfs: LocalNodeVFS, path: string) => {
+    const { size, sha256 } = (await vfs.get(ADMIN_ACCESS, path)).attrs;
+    return [size, sha256];
+  };
+  const of = (text: string) => [text.length, createHash('sha256').update(text).digest('hex')];
+
+  try {
+    const { vfs } = await start();
+    const make = async (name: string, text: string) => {
+      await vfs.create(ADMIN_ACCESS, 'file', '/', name, { props: { tier }, attrs: { name, size: 0 } });
+      if (text) await vfs.replace(ADMIN_ACCESS, `/${name}`, enc.encode(text));
+    };
+
+    // Stopped with the file emptied, partly written, overwritten in place, appended to, or new
+    for (
+      const [name, before, mode, text, after] of [
+        ['emptied', 'the old text', 'w', '', ''],
+        ['partly', 'the old text', 'w', 'the n', 'the n'],
+        ['inplace', 'the old text', 'r+', 'THE', 'THE old text'],
+        ['grown', 'the old text', 'a', ', more', 'the old text, more'],
+        ['new', '', 'w', 'the n', 'the n'],
+      ] as const
+    ) {
+      await make(name, before);
+      assertEquals([name, await notes()], [name, 0]);
+      const handle = await vfs.open(ADMIN_ACCESS, `/${name}`, { mode });
+      if (text) await handle.write(enc.encode(text));
+      assertEquals([name, await notes(), (await vfs.get(ADMIN_ACCESS, `/${name}`)).attrs.size], [name, 1, before.length]);
+
+      const { vfs: next } = await start();
+      assertEquals([name, ...await recorded(next, `/${name}`), await notes()], [name, ...of(after), 0]);
+      await handle.close();
+    }
+
+    // Closed, but not recorded
+    const { vfs: failing, store } = await start();
+    const { updateNode } = store;
+    store.updateNode = () => Promise.reject(new Error('the database is gone'));
+    try {
+      const handle = await failing.open(ADMIN_ACCESS, '/partly', { mode: 'w' });
+      await handle.write(enc.encode('unrecorded'));
+      await handle.close();
+    } finally {
+      store.updateNode = updateNode;
+    }
+    assertEquals([await notes(), (await vfs.get(ADMIN_ACCESS, '/partly')).attrs.size], [1, 5]);
+
+    // One that opens it and writes nothing leaves the note, or records what it stood for
+    await (await failing.open(ADMIN_ACCESS, '/partly', { mode: 'a' })).close();
+    if (tier === 'db') {
+      assertEquals([...await recorded(vfs, '/partly'), await notes()], [...of('unrecorded'), 0]);
+      await vfs.update(ADMIN_ACCESS, '/partly', { attrs: { size: 5 } });
+      await pool!.query(`INSERT INTO ${prefix}_blobs_unrecorded SELECT node_id, 'left' FROM ${prefix}_blobs WHERE node_id = $1`, [
+        (await vfs.get(ADMIN_ACCESS, '/partly')).id,
+      ]);
+    }
+    assertEquals(await notes(), 1);
+
+    // Recorded by a start that ends before the event of it is out, and by one that does not
+    const held = new RouterManager();
+    assertEquals([...await recorded((await start(held)).vfs, '/partly'), await notes()], [...of('unrecorded'), 1]);
+    await held.dispose();
+    await start();
+    assertEquals(await notes(), 0);
+
+    // Opened and closed, or deleted while it is open, a file leaves no note
+    await (await vfs.open(ADMIN_ACCESS, '/partly', { mode: 'a' })).close();
+    assertEquals([...await recorded(vfs, '/partly'), await notes()], [...of('unrecorded'), 0]);
+    if (tier === 'disk') {
+      const handle = await vfs.open(ADMIN_ACCESS, '/partly', { mode: 'w' });
+      await handle.write(enc.encode('gone soon'));
+      await vfs.unlink(ADMIN_ACCESS, '/partly', '/');
+      await handle.close();
+      assertEquals(await notes(), 0);
+    }
+
+    // Of writes at the same time, whichever ends last, the node says what the file holds
+    const content = async (path: string) => {
+      const handle = await vfs.open(ADMIN_ACCESS, path, { mode: 'r' });
+      const text = await toText(handle.readable);
+      await handle.close();
+      return text;
+    };
+    const replace = (text: string) => vfs.replace(ADMIN_ACCESS, '/new', enc.encode(text));
+    for (
+      const [name, write] of Object.entries({
+        'a replace while it is open': async () => {
+          const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+          await handle.write(enc.encode('through the handle'));
+          await replace('put in place');
+          await handle.close();
+        },
+        'a rewrite while it is open, and a sync after it': async () => {
+          const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+          await handle.write(enc.encode('handle'));
+          await vfs.rewrite(ADMIN_ACCESS, '/new', () => 'a longer rewritten text');
+          await handle.write(enc.encode('!'));
+          await handle.sync();
+          await handle.close();
+        },
+        'an open while content comes for a replace': async () => {
+          const coming = async function* () {
+            yield enc.encode('content ');
+            const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+            await handle.write(enc.encode('through the handle'));
+            await handle.close();
+            yield enc.encode('that came');
+          };
+          await vfs.replace(ADMIN_ACCESS, '/new', ReadableStream.from(coming()));
+        },
+        'two handles': async () => {
+          const [one, two] = [await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' }), await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' })];
+          await one.write(enc.encode('a longer text'));
+          await two.write(enc.encode('short'));
+          await two.close();
+          await one.close();
+        },
+      })
+    ) {
+      // On the db tier an open from within a replace waits for its transaction
+      if (tier === 'db' && name.startsWith('an open while')) continue;
+      await replace('before');
+      await write();
+      assertEquals([name, ...await recorded(vfs, '/new'), await notes()], [name, ...of(await content('/new')), 0]);
+    }
+
+    // Notes do not pile up while one handle stays open, which has the content that came meanwhile keep its hash
+    const idle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'a' });
+    for (const text of ['one', 'the second', 'three']) {
+      await replace(text);
+      const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+      await handle.write(enc.encode(text));
+      await handle.close();
+      assertEquals([...await recorded(vfs, '/new'), await notes()], [...of(text), 1]);
+    }
+    await idle.close();
+    assertEquals([...await recorded(vfs, '/new'), await notes()], [...of('three'), 0]);
+
+    // A note that cannot be removed does not take the one of the content put in after it along
+    if (tier === 'db') {
+      const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'r+' });
+      const { query } = pool!;
+      let failed = 0;
+      pool!.query = ((...args: Parameters<typeof query>) => {
+        if (String(args[0]).startsWith('DELETE') && failed++ === 0) return Promise.reject(new Error('the connection is lost'));
+        return query.apply(pool, args);
+      }) as typeof query;
+      try {
+        await replace('put in meanwhile');
+      } finally {
+        pool!.query = query;
+      }
+      await handle.close();
+      assertEquals([failed > 0, ...await recorded(vfs, '/new'), await notes()], [true, ...of('put in meanwhile'), 0]);
+    }
+
+    // Another store on the same folder leaves the note of a file it has no node of
+    if (tier === 'disk') {
+      const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'a' });
+      const other = new LocalNodeVFS(new InMemoryStore({}), routerManager, { file: new DiskFileRegistry({ rootPath: root }) });
+      await other.initialize();
+      assertEquals(await notes(), 1);
+      await handle.close();
+    }
+
+    // A file too large to read during a boot is recorded after it
+    if (tier === 'disk') {
+      const large = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+      const { id } = await vfs.get(ADMIN_ACCESS, '/new');
+      await Deno.truncate(`${root}/${id.slice(-2)}/${id}`, 65 * 1024 * 1024);
+      const booting = new RouterManager();
+      const { vfs: next } = await start(booting);
+      assertEquals([(await next.get(ADMIN_ACCESS, '/new')).attrs.size, await notes()], [5, 1]);
+      booting.release();
+      while (await notes() > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      assertEquals((await next.get(ADMIN_ACCESS, '/new')).attrs.size, 65 * 1024 * 1024);
+      await booting.dispose();
+      await large.close();
+    }
+
+    // Whoever hears of a write may write the same file before that write returns
+    let heard = 0;
+    const subscription = await vfs.subscribe(() => ADMIN_ACCESS, async (event) => {
+      if (event.path !== '/new' || event.type !== 'updated' || heard++ > 0) return;
+      const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+      await handle.write(enc.encode('by the handler'));
+      await handle.close();
+    });
+    const handle = await vfs.open(ADMIN_ACCESS, '/new', { mode: 'w' });
+    await handle.write(enc.encode('heard of'));
+    await handle.close();
+    await subscription.unsubscribe();
+    assertEquals([...await recorded(vfs, '/new'), await notes()], [...of('by the handler'), 0]);
+  } finally {
+    await routerManager.dispose();
+    await Deno.remove(root, { recursive: true });
+  }
+};
+
+Deno.test('a file whose write through an open handle a stop cut short has its node say what it holds after the next start', async () => {
+  const store = new InMemoryStore({});
+  await openWriteSteps('disk', () => store, () => new MemoryBlobRegistry());
+});
+
+for (const tier of ['disk', 'db'] as const) {
+  pgTest(`a file whose write through an open handle a stop cut short has its node say what it holds after the next start (pg, ${tier})`, async () => {
+    const { pool, prefix, teardown } = pgTestContext();
+    try {
+      await openWriteSteps(tier, () => new PgStore({ pgPool: pool, name: prefix }), () => new PgBlobRegistry({ pool, prefix }), { pool, prefix });
+    } finally {
+      await teardown();
+    }
+  });
+}

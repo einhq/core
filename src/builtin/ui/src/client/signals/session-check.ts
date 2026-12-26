@@ -1,6 +1,6 @@
 import { effect } from '@preact/signals-react';
 import { loginUrlFor } from '../lib/login-return.ts';
-import { handoverUnderWay } from './session-handover.ts';
+import { handoversHereOver, handoverUnderWay } from './session-handover.ts';
 import { execCommand, shellClientEpoch } from './shell-client.ts';
 import { handoversElsewhereOver } from './sign-in-channel.ts';
 import { isAuthenticated } from './user.ts';
@@ -69,6 +69,8 @@ export async function checkSession(force = false, { answerMs, socketUser = whoSo
  */
 export async function joinSignInElsewhere(answerMs?: number): Promise<void> {
   try {
+    // This tab's own is heard on the channel too, and is no reason to load again
+    await handoversHereOver();
     if (!await handoversElsewhereOver(answerMs) || isAuthenticated.value) return;
     const { status } = await fetch('/__session', { cache: 'no-store' });
     if (status === 204 && !isAuthenticated.value && !handoverUnderWay()) globalThis.location.reload();

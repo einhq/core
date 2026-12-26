@@ -4,13 +4,13 @@ import { IconEyeOff, IconLock, IconUsers, IconWorld } from '@tabler/icons-react'
 import { useRef, useState } from 'react';
 import type { NodeOwnership } from '@ein/api';
 import { displayName } from '../../lib/accounts.ts';
-import { type Audience, audienceWords, isHiddenNode, otherGroups, ownershipAudience, ownershipVisibility, type Visibility } from '../../lib/share.ts';
+import { type Audience, audienceWords, isHiddenNode, otherGroups, ownershipAudience, ownershipVisibility } from '../../lib/share.ts';
 import { useIdentities } from '../../hooks/useIdentities.ts';
 import { openAccessModal } from '../../signals/share.ts';
 import { guestBrowsing } from '../../signals/user.ts';
 
 /** Each visibility's word, colour, icon, and what it means. */
-export const VISIBILITY = {
+const VISIBILITY = {
   public: { label: 'Public', color: 'green', Icon: IconWorld, explain: 'Anyone with its link, or any visitor, can see it without signing in' },
   restricted: { label: 'Restricted', color: 'orange', Icon: IconUsers, explain: 'Only some of the people with an account can see it' },
   private: { label: 'Private', color: 'red', Icon: IconLock, explain: 'Only its owner can see it' },
@@ -21,29 +21,6 @@ const HIDDEN = { color: 'grape', Icon: IconEyeOff } as const;
 
 /** What a hidden node means. */
 export const hiddenExplain = 'Seen only while hidden things are shown, by whoever may see it';
-
-/**
- * A visibility as a badge, nothing for the default, where every account sees it; and beside it
- * **Hidden** when the node is (`hidden`), which is apart from who may see it.
- */
-export function VisibilityBadge({ visibility, hidden = false }: { visibility: Visibility; hidden?: boolean }) {
-  const shown = visibility ? VISIBILITY[visibility] : undefined;
-  if (!shown && !hidden) return null;
-  return (
-    <Group gap={6} wrap='nowrap'>
-      {shown && (
-        <Badge variant='light' color={shown.color} leftSection={<shown.Icon size={12} />} style={{ textTransform: 'none' }}>
-          {shown.label}
-        </Badge>
-      )}
-      {hidden && (
-        <Badge variant='light' color={HIDDEN.color} leftSection={<HIDDEN.Icon size={12} />} style={{ textTransform: 'none' }}>
-          Hidden
-        </Badge>
-      )}
-    </Group>
-  );
-}
 
 /** What a node shared with every account says. */
 const EVERYONE = { label: 'All logged-in users', color: 'gray', Icon: IconUsers, explain: 'Every account can see it, and nobody who is not signed in' } as const;

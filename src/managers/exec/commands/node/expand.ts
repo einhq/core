@@ -230,7 +230,7 @@ export const writeStream = async (
   const frozen = !!opts.frozenUploads && freezes(opts.frozenUploads, computed.mimetype);
   const attrs = { ...computed, ...(opts.writtenAt ? { writtenAt: opts.writtenAt.toISOString() } : {}), ...(frozen ? { frozen } : {}) };
   await vfs.update<FileAttrs>(access, path, { attrs });
-  return computed.size;
+  return collector.size;
 };
 
 /**

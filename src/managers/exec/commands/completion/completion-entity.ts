@@ -4,7 +4,7 @@
  * What backs the `@`-mention popup in the search box. It answers the one
  * question a completion asks — "which people, locations, albums or devices are
  * called something like this?" — and deliberately answers *only* that. The kinds
- * are the installed modules' node types that have a root.
+ * are core's and the installed modules' node types that have a root.
  *
  * `search` is the wrong tool for a keystroke: it fans out to every provider,
  * each in its own subshell, and several embed the query with a model. A
@@ -23,8 +23,8 @@ import { entityNames, type SearchedName, WORD_BREAK } from '../../../../lib/enti
 import type { EntityCompleteHit, EntityCompleteResult } from '../../../../lib/api/mod.ts';
 
 /**
- * The kinds an `@` can resolve to, and where each lives: the installed modules' node types that
- * have a `root` (`mod.json` `nodeTypes`), read at each call so a module set up later is completable at once.
+ * The kinds an `@` can resolve to, and where each lives: the node types that have a `root`,
+ * core's (`CORE_NODE_TYPES`) and the installed modules' (`mod.json` `nodeTypes`), read at each call so a module set up later is completable at once.
  */
 type EntityKind = string;
 const entities = (): Record<EntityKind, { type: NodeType; root: string }> => completions();
@@ -70,7 +70,7 @@ const wordsMatchAt = (queryWords: string[], words: string[]): number => {
  * `k strand` a word prefix of it.
  *
  * The VFS child name and `attrs.name` (else `attrs.title`, which a recipe
- * keeps its title in) are both searched. The latter is the label shown in the
+ * keeps its title in, or `attrs.label`, a device's) are both searched. The latter is the label shown in the
  * UI, while the former remains a useful way to find an entity whose
  * human-friendly name was changed after it was created.
  */
@@ -182,7 +182,7 @@ completeEntity.spec = {
     {
       name: 'kind',
       type: 'string' as const,
-      description: 'restrict to these kinds, comma-separated: whichever the installed modules declare (person, location, album, device)',
+      description: 'restrict to these kinds, comma-separated: device, and whichever the installed modules declare (person, location, album)',
     },
     { name: 'limit', type: 'string' as const, description: `maximum suggestions (default ${DEFAULT_LIMIT})` },
   ],

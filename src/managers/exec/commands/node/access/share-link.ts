@@ -5,6 +5,7 @@
  *                                                         make one; it expires in 30 days unless told
  *   share-link list [<path>]                              a node's links, or every link you made
  *   share-link set <id> --expires <date>|--never          change when one expires
+ *   share-link move <id> <path>                           have one open another node instead
  *   share-link remove <id>                                turn one off
  *   share-link open <token> [--session]                   hold the link the token names
  *   share-link reap                                       turn off every expired link
@@ -23,6 +24,10 @@
  * visitor writes nothing. Only the account itself, or an administrator, makes one, and never as
  * an account a link may not show things as (`displayRefusal`); one that may no longer opens nothing.
  *
+ * A link is moved to the node that takes the place of what it opens, a new version of a document:
+ * its address, its end and how often it was opened stay, and what it opened is closed to it. Moved to
+ * where it is, it passes through the folders its node was put in since.
+ *
  * A link opens at the page the node's type or folder has, or at `--page`, a page of the Web UI that
  * shows it (a game's folder, at the game's page); its visitor is held to that page. With `--sockets`
  * its visitors may also connect to the socket nodes under what it opens, as its creator, to take part
@@ -31,12 +36,14 @@
 
 import { dirname, join, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { type Access, ADMIN_ACCESS, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { type Access, ADMIN_ACCESS, ADMIN_UID, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { readSettings, secondsSetting } from '../../../../../lib/config/mod.ts';
 import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../lib/api/access.ts';
 import { isToken, newToken, sameToken } from '../../../../../lib/token/mod.ts';
 import { NODE_TYPE_SHARE_LINK, type ShareLinkAttrs } from '../../../../../vfs/types/share-link.ts';
+import { endLinkSockets } from '../../../../../lib/links/mod.ts';
+import { isPathWithin } from '../../../../../vfs/audit.ts';
 import type { Command } from '../../../command.ts';
 import type { CmdReturn } from '../../../types.ts';
 import {
@@ -56,9 +63,10 @@ import {
   updateHeld,
   userNames,
 } from './links.ts';
-import { applySubtree } from './walk.ts';
+import { applySubtree, type SubtreeResult } from './walk.ts';
 
-const USAGE = 'Usage: share-link <create|list|set|remove|open|reap> [<path>|<id>|<token>] [--expires <date>|--never] [--as <user>] [--page <route>] [--sockets] [--session]';
+const USAGE =
+  'Usage: share-link <create|list|set|move|remove|open|reap> [<path>|<id>|<token>] [--expires <date>|--never] [--as <user>] [--page <route>] [--sockets] [--session]';
 
 /** Whether `page` is a page of the Web UI's own: a path from its root, without `..` or a second `/` to start another host. */
 const isPage = (page: string): boolean => /^\/(?!\/)\S*$/.test(page) && page.length <= 512 && !page.split(/[/?#]/).includes('..');
@@ -97,6 +105,21 @@ const closedAbove = async (
   return closed;
 };
 
+/**
+ * Let the link whose principal is `uid` open the node at `path` and everything below it the caller may
+ * change, passing through `closed`, the folders above it that are shut to the link.
+ */
+const letIn = async (cmd: Command, path: string, uid: number, closed: Awaited<ReturnType<typeof closedAbove>>, signal: AbortSignal): Promise<SubtreeResult> => {
+  for (const folder of closed) {
+    await cmd.sys.vfs.update(cmd.access, folder.path, { props: { acl: [...(folder.props.acl ?? []), { uid, mode: PASS_MODE }] } });
+  }
+  // Beside whatever each node lists already; a node that has its own access is left out
+  // with everything below it, and so is one the caller may not change.
+  return await applySubtree(cmd.sys.vfs, cmd.access, path, {
+    acl: (current) => [...current.filter((entry) => entry.uid !== uid), { uid, mode: LINK_MODE }],
+  }, { recursive: true, signal });
+};
+
 /** Whether the caller may change the link `link` opens: whoever may change the node, or, once it is gone, whoever made the link. */
 const mayManage = async (cmd: Command, link: ShareLinkAttrs): Promise<boolean> => {
   if (isAdmin(cmd.access)) return true;
@@ -108,7 +131,7 @@ const mayManage = async (cmd: Command, link: ShareLinkAttrs): Promise<boolean> =
 
 export const shareLink = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { string: ['expires', 'as', 'page'], boolean: ['never', 'session', 'sockets'] });
-  const [sub, arg] = flags._;
+  const [sub, arg, to] = flags._;
   const fail = async (message: string): Promise<number> => {
     await cmd.writeError(`share-link: ${message}\n`);
     return 1;
@@ -167,14 +190,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
 
       let result;
       try {
-        for (const folder of closed) {
-          await cmd.sys.vfs.update(cmd.access, folder.path, { props: { acl: [...(folder.props.acl ?? []), { uid, mode: PASS_MODE }] } });
-        }
-        // Beside whatever each node lists already; a node that has its own access is left out
-        // with everything below it, and so is one the caller may not change.
-        result = await applySubtree(cmd.sys.vfs, cmd.access, path, {
-          acl: (current) => [...current.filter((entry) => entry.uid !== uid), { uid, mode: LINK_MODE }],
-        }, { recursive: true, signal: interrupt.signal });
+        result = await letIn(cmd, path, uid, closed, interrupt.signal);
       } catch (error) {
         await removeLink(cmd, id, uid);
         throw error;
@@ -246,6 +262,57 @@ export const shareLink = async (cmd: Command): CmdReturn => {
       return 0;
     }
 
+    if (sub === 'move') {
+      if (!arg || !to) return await fail("move needs a link's id and the path of the node it is to open");
+      const record = await readLink(cmd, arg);
+      if (!record) return await fail(`${arg}: no such link`);
+      if (!(await mayManage(cmd, record.attrs))) return await fail(`${arg}: only someone who may change what it opens can change the link`);
+      // Such a link opens a page of its own, or gives more than its node: whoever made it says where.
+      const { as, page, sockets, createdBy } = record.attrs;
+      if ((as !== undefined || page !== undefined || sockets) && createdBy !== cmd.access.uid && !isAdmin(cmd.access)) {
+        return await fail(`${arg}: only who made it can move a link made with --as, --page or --sockets`);
+      }
+      const path = resolve(cmd.cwd, to);
+      const node = await cmd.sys.vfs.get(cmd.access, path);
+      if (!verifyAccess(cmd.access, node.props, 'w')) return await fail(`${path}: only someone who may change it can share it by link`);
+
+      const { uid } = record.attrs;
+      let closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
+      const shut = closed.find((folder) => !verifyAccess(cmd.access, folder.props, 'w'));
+      if (shut) return await fail(`${path}: whoever opens the link could not pass through ${shut.path}, and only someone who may change it can let them`);
+
+      const interrupt = new AbortController();
+      cmd.onInterrupt(() => interrupt.abort());
+
+      const left = node.id === record.attrs.target ? undefined : await targetPath(cmd, record.attrs);
+      if (left && (isPathWithin(path, left) || isPathWithin(left, path))) return await fail(`${path}: one of it and ${left} is inside the other; make a new link`);
+
+      if (!left && node.id !== record.attrs.target) {
+        // What it opened is in a trash or gone: closed to it by its uid, so that it stays so when put back.
+        await cmd.sys.vfs.releaseOwner(ADMIN_ACCESS, { kind: 'uid', id: uid, to: ADMIN_UID });
+        closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
+      }
+
+      const close = (at: string) => applySubtree(cmd.sys.vfs, ADMIN_ACCESS, at, { acl: (current) => current.filter((entry) => entry.uid !== uid) }, { recursive: true });
+      const opened = await letIn(cmd, path, uid, closed, interrupt.signal);
+      if (opened.failed > 0) await cmd.writeError(`share-link: ${opened.failed} node(s) under ${path} could not be opened to it\n`);
+      if (node.id !== record.attrs.target) {
+        if (interrupt.signal.aborted) {
+          await close(path);
+          return await fail(`${arg}: interrupted; it opens what it did`);
+        }
+        await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, arg), { attrs: { target: node.id } });
+        // As the administrator: what the link opened is closed to it whoever owns it now.
+        if (left) await close(left);
+        endLinkSockets(arg, 'the link was moved');
+      }
+
+      const link = await describeLink(cmd.sys.vfs, arg, { ...record.attrs, target: node.id }, path, true, await userNames(cmd.sys.vfs, cmd.env.USERS_PATH));
+      if (cmd.json) await cmd.writeJSON(link satisfies ShareLink);
+      else await cmd.writeLn(`${arg} opens ${path}`);
+      return 0;
+    }
+
     if (sub === 'open') {
       // One answer for a token that names nothing and one that names an expired link would tell a
       // guesser which tokens once existed; they get the same.
@@ -312,8 +379,14 @@ shareLink.spec = {
   effect: 'read' as const,
   description: 'Make, list, change and turn off links that open a node without signing in',
   args: [
-    { name: 'subcommand', type: 'string' as const, writes: ['create', 'set', 'remove', 'open', 'reap'], description: 'create | list | set | remove | open | reap' },
-    { name: 'target', type: 'path' as const, description: 'create and list: the node; set and remove: the link id; open: the token' },
+    {
+      name: 'subcommand',
+      type: 'string' as const,
+      writes: ['create', 'set', 'move', 'remove', 'open', 'reap'],
+      description: 'create | list | set | move | remove | open | reap',
+    },
+    { name: 'target', type: 'path' as const, description: 'create and list: the node; set, move and remove: the link id; open: the token' },
+    { name: 'to', type: 'path' as const, optional: true, description: 'move: the node the link is to open instead' },
   ],
   flags: [
     { name: 'expires', type: 'string' as const, description: 'create and set: when the link stops working, a date or epoch ms (default: 30 days)' },
@@ -341,7 +414,8 @@ shareLink.spec = {
     'share-link create /archive/dashboards/Kitchen.yaml --as display --never',
     'share-link create /groups/family/game --page /games --sockets',
     'share-link list /archive/albums/Exempelalbum',
+    "share-link move 0123456789abcdef '/archive/documents/2025/Kestrel Mutual/policy.pdf'",
     'share-link remove 0123456789abcdef',
   ],
-  returns: 'create: the link and how many nodes it reached (ShareLinkCreated); list: ShareLink[]; set: ShareLink; open: what it opens (ShareLinkOpened).',
+  returns: 'create: the link and how many nodes it reached (ShareLinkCreated); list: ShareLink[]; set and move: ShareLink; open: what it opens (ShareLinkOpened).',
 };

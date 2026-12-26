@@ -40,6 +40,7 @@ import { NodeNotFoundError } from '@ein/client';
 import { dirname, join, normalize } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import type { Command } from '../../../managers/exec/command.ts';
+import { CORE_NODE_TYPES } from '../../../lib/reference/node-types.ts';
 import { moduleGroupGids } from '../../../modules/audience.ts';
 import { SHARED_GLOBAL, sharedSpecifiers, uiRuntime } from './shared.ts';
 import {
@@ -68,9 +69,9 @@ type Manifest = {
   nodeTypes?: Partial<NodeTypeDoc>[];
 };
 
-/** The node types the Search page offers, from the module's `nodeTypes` marked `searchable`, as their readers call several. */
-const searchableOf = (manifest: Manifest): SearchableKind[] =>
-  (manifest.nodeTypes ?? []).flatMap((doc) =>
+/** The node types the Search page offers, those of `nodeTypes` marked `searchable`, as their readers call several. */
+const searchableOf = (nodeTypes: Partial<NodeTypeDoc>[] = []): SearchableKind[] =>
+  nodeTypes.flatMap((doc) =>
     doc?.searchable === true && typeof doc.type === 'string' && typeof doc.root === 'string'
       ? [{ kind: doc.type, label: typeof doc.plural === 'string' && doc.plural ? doc.plural : `${doc.label ?? doc.type}s` }]
       : []
@@ -485,7 +486,7 @@ export const buildModuleUi = async (cmd: Command, modulePath: string): Promise<B
       workers.push({ name, script, ...collected });
     }
 
-    const search = searchableOf(manifest);
+    const search = searchableOf(manifest.nodeTypes);
     const types = typesOf(manifest);
     const key = await sha256(JSON.stringify([
       BUILD_FORMAT,
@@ -642,7 +643,12 @@ export const writeUiManifest = async (cmd: Command, modules: string[]): Promise<
     };
   }
   const licences = await isReadable(cmd, UI_LICENCES_PATH);
-  const manifest: UiManifest = { runtime: uiRuntime().id, modules: entries, ...(licences ? { licences: fileUrl(UI_LICENCES_PATH) } : {}) };
+  const manifest: UiManifest = {
+    runtime: uiRuntime().id,
+    modules: entries,
+    search: searchableOf(CORE_NODE_TYPES),
+    ...(licences ? { licences: fileUrl(UI_LICENCES_PATH) } : {}),
+  };
   await writeVfsFile(cmd, UI_CACHE_PATH, UI_MANIFEST_PATH.slice(UI_CACHE_PATH.length + 1), new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`), {
     mimetype: 'application/json',
   });

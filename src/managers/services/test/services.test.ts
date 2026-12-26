@@ -310,8 +310,7 @@ Deno.test({
       // Asking for a start that throws too does not end the wait
       await cmd.shouldFail('service restart flaky-svc');
       assertEquals(manager.get('flaky-svc')?.restarting, true);
-      await cmd.shouldFail('service disable flaky-svc && service remove flaky-svc');
-      await cmd.shouldSucceed('service enable flaky-svc');
+      assertStringIncludes((await client.exec('service remove flaky-svc')).error ?? '', 'is running, stop it first');
 
       // What the start failed on is mended, and nobody starts the service
       await vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/start.sh', () => 'sleep 3600\n');
@@ -350,8 +349,65 @@ Deno.test({
       await new Promise((resolve) => setTimeout(resolve, 300));
       assertEquals(manager.get('flaky-svc'), undefined);
 
+      // Disabling it during the delay calls the restart off too
+      await client.exec(`rm ${stderrLog}`);
+      await cmd.shouldSucceed('service start flaky-svc');
+      await waitFor(() => manager.get('flaky-svc')?.restartCount === 2, 'the wait for the second restart');
+      const disabled = manager.get('flaky-svc')!;
       await cmd.shouldSucceed('service disable flaky-svc');
+      assertEquals(await listed(), ['stopped', undefined]);
+      assertEquals(disabled.hangup.signal.aborted, true);
+
+      // Disabling it as the restart begins stops what was started: the restart is held at reading its config
+      await client.exec(`rm ${stderrLog}`);
+      await cmd.shouldSucceed('service enable flaky-svc');
+      await cmd.shouldSucceed('service start flaky-svc');
+      await waitFor(() => manager.get('flaky-svc')?.restarting === true, 'the wait for the first restart');
+      await vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/start.sh', () => 'sleep 3600\n');
+      await client.exec(`rm ${stderrLog}`);
+      const reading = Promise.withResolvers<void>();
+      const read = Promise.withResolvers<void>();
+      const open = vfs.open;
+      vfs.open = async (...args) => {
+        if (args[1] === `${SERVICES_PATH}/available/flaky-svc/config.json`) {
+          reading.resolve();
+          await read.promise;
+        }
+        return await open.apply(vfs, args);
+      };
+      try {
+        await reading.promise;
+        const disabling = cmd.shouldSucceed('service disable flaky-svc');
+        await waitFor(async () => !await vfs.exists(ADMIN_ACCESS, `${SERVICES_PATH}/enabled/flaky-svc`, { follow: false }), 'the disable');
+        read.resolve();
+        await disabling;
+      } finally {
+        read.resolve();
+        vfs.open = open;
+      }
+      assertEquals(await listed(), ['stopped', undefined]);
       await cmd.shouldSucceed('service remove flaky-svc');
+    });
+
+    await t.step('a service that fails after it was disabled is not restarted', async () => {
+      const manager = harness.serviceManager!;
+      await client.exec('mkdir -p /opt/disabled-svc && echo "uuid >> /tmp/disabled-starts; sleep 3600; false" > /opt/disabled-svc/start.sh');
+      await client.exec(`echo '{"restartPolicy":"on-failure"}' > /opt/disabled-svc/config.json`);
+      await cmd.shouldSucceed('service add disabled-svc /opt/disabled-svc');
+      await cmd.shouldSucceed('service enable disabled-svc');
+      await cmd.shouldSucceed('service start disabled-svc');
+      await waitFor(async () => (await client.exec('test -s /tmp/disabled-starts')).success, 'the first start');
+
+      // Disabling leaves a running service running
+      await cmd.shouldSucceed('service disable disabled-svc');
+      const instance = manager.get('disabled-svc')!;
+      assertEquals(instance.status, 'running');
+
+      await cem.signal(instance.shell.name, 'SIGTERM');
+      await waitFor(() => instance.status === 'failed' && instance.restarting === false, 'the restart to be given up');
+      assertEquals(manager.get('disabled-svc'), instance);
+      assertEquals((await client.execString('cat /tmp/disabled-starts')).trim().split('\n').length, 1);
+      await cmd.shouldSucceed('service remove disabled-svc');
     });
 
     await t.step('a start that throws leaves the service failed, and in health', async () => {

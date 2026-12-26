@@ -121,6 +121,7 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
 
     await t.step('lists the node types marked searchable, by their plural', () => {
       assertEquals(manifest!.modules.uifix.search, [{ kind: 'thing', label: 'Things' }, { kind: 'gadget', label: 'Gizmos' }]);
+      assertEquals(manifest!.search, [{ kind: 'device', label: 'Devices' }]);
     });
 
     await t.step('names every node type, by its noun or its label, with its pattern', () => {

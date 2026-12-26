@@ -1,16 +1,17 @@
-import { Button, Group, Stack, Switch, Text, Tooltip } from '@mantine/core';
+import { Button, Group, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { IconEyeOff } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import type { AccessInfo } from '@ein/api';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
-import { isHiddenNode, type ShareDraft, type Visibility } from '../../lib/share.ts';
-import { hiddenExplain, VISIBILITY, VisibilityBadge } from './AccessChip.tsx';
+import { isHiddenNode, type ShareDraft, unhideExplain } from '../../lib/share.ts';
+import { hiddenExplain } from './AccessChip.tsx';
 import { PeopleEditor } from './PeopleEditor.tsx';
 
-/** A titled part of the dialog. */
+/** A titled part of the dialog, with `aside` at the right of its title, or under it where there is no room. */
 export function AccessSection({ title, aside, children }: { title: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
     <Stack gap='xs'>
-      <Group gap='xs' justify='space-between' wrap='nowrap'>
+      <Group gap='xs' justify='space-between'>
         <Text size='md' fw={600}>{title}</Text>
         {aside}
       </Group>
@@ -39,22 +40,20 @@ type AccessWhoProps = {
   onDraft: (draft: ShareDraft) => void;
   /** The Hidden switch, which leaves the rest of the draft and the preset chosen as they are. */
   onHide: (draft: ShareDraft) => void;
-  visibility: Visibility;
   presets: AccessPresetChoice[];
   editable: boolean;
   /** Whether the reader may hide it: its owner, or an administrator. */
   mayHide: boolean;
   busy?: boolean;
-  /** Said between the switch and the presets. */
+  /** Said above the people. */
   note?: ReactNode;
 };
 
 /**
- * Who may see and change a node, as a draft: its visibility in a word, the Hidden switch and the
- * presets, then its owner — the configured one, when the draft gives it that — and everyone given
- * access.
+ * Who may see and change a node, as a draft: its owner — the configured one, when the draft gives it
+ * that — and everyone given access, with the presets beside the heading, then the Hidden switch.
  */
-export function AccessWho({ info, draft, onDraft, onHide, visibility, presets, editable, mayHide, busy = false, note }: AccessWhoProps) {
+export function AccessWho({ info, draft, onDraft, onHide, presets, editable, mayHide, busy = false, note }: AccessWhoProps) {
   const access = useAccessIds();
   // Hidden as stored, or as the draft will make it.
   const hidden = draft.hide ?? isHiddenNode(info);
@@ -63,37 +62,21 @@ export function AccessWho({ info, draft, onDraft, onHide, visibility, presets, e
 
   return (
     <>
-      <AccessSection title='Who can see it' aside={<VisibilityBadge visibility={visibility} hidden={hidden} />}>
-        <Text size='sm' c='dimmed'>
-          {visibility ? VISIBILITY[visibility].explain : 'Everyone with an account can see it'}.
-        </Text>
-        {(mayHide || hidden) && (
-          <Switch
-            checked={hidden}
-            disabled={!mayHide || busy}
-            onChange={(event) => {
-              const next = event.currentTarget.checked;
-              onHide({ ...draft, hide: next === isHiddenNode(info) ? undefined : next });
-            }}
-            label='Hidden'
-            description={`${hiddenExplain}${info.type === 'file' ? '' : ', with everything in it'}.`}
-          />
-        )}
-        {note}
-        {editable && (
+      <AccessSection
+        title='People with access'
+        aside={editable && (
           <Group gap='xs'>
             {presets.map((preset) => (
               <Tooltip key={preset.label} label={preset.explain} withArrow>
-                <Button variant={preset.chosen ? 'light' : 'default'} size='compact-sm' onClick={preset.choose} disabled={busy}>
+                <Button variant={preset.chosen ? 'light' : 'default'} size='compact-sm' aria-pressed={preset.chosen} onClick={preset.choose} disabled={busy}>
                   {preset.label}
                 </Button>
               </Tooltip>
             ))}
           </Group>
         )}
-      </AccessSection>
-
-      <AccessSection title='People with access'>
+      >
+        {note}
         <PeopleEditor
           draft={draft}
           onChange={onDraft}
@@ -110,6 +93,28 @@ export function AccessWho({ info, draft, onDraft, onHide, visibility, presets, e
           showMembers={access?.admin === true}
         />
       </AccessSection>
+
+      {(mayHide || hidden) && (
+        <AccessSection title='Hidden'>
+          <Group gap='sm' wrap='nowrap'>
+            <ThemeIcon size={32} radius='xl' variant='light' color={hidden ? 'grape' : 'gray'} style={{ flex: 'none' }}>
+              <IconEyeOff size={18} />
+            </ThemeIcon>
+            <Text size='sm' style={{ flex: 1, minWidth: 0 }}>{hiddenExplain}{info.type === 'file' ? '' : ', with everything in it'}.</Text>
+            <Switch
+              checked={hidden}
+              disabled={!mayHide || busy}
+              onChange={(event) => {
+                const next = event.currentTarget.checked;
+                onHide({ ...draft, hide: next === isHiddenNode(info) ? undefined : next });
+              }}
+              aria-label='Hidden'
+              style={{ flex: 'none' }}
+            />
+          </Group>
+          {hidden !== isHiddenNode(info) && info.hiddenInside && <Text size='sm' c='dimmed'>{unhideExplain(info.hiddenInside)}</Text>}
+        </AccessSection>
+      )}
     </>
   );
 }

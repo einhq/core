@@ -86,7 +86,8 @@ const keyFor = (table: Record<string, unknown>, type: string, path: string): str
 /** How a share link opens the node, or undefined when no installed module offers a link for it. */
 export const shareLinkOf = (type: string, path: string): ShareLinkKind | undefined => {
   const key = keyFor(shareLinkKinds.value, type, path);
-  return key === undefined ? undefined : shareLinkKinds.value[key];
+  const kind = key === undefined ? undefined : shareLinkKinds.value[key];
+  return kind?.types && !kind.types.includes(type) ? undefined : kind;
 };
 
 /** Core's own node types the shell names in a sentence, and the patterns of their pages. */
@@ -143,8 +144,8 @@ export const openRoute = (type: string, path: string): string | null => {
 
 /**
  * The node types the Search page finds, from every module's `nodeTypes` marked `searchable`, in
- * module order: what it searches for and offers as choices of what to show. Filled when the
- * manifest is read; empty when no installed module has any.
+ * module order, then core's own: what it searches for and offers as choices of what to show. Filled
+ * when the manifest is read.
  */
 export const searchableKinds = signal<SearchableKind[]>([]);
 
@@ -196,7 +197,7 @@ export const loadUiManifest = (): Promise<UiManifest | null> => {
       if (manifest) shareLinkKinds.value = Object.assign({}, ...Object.values(manifest.modules).map((entry) => entry.shareLinks ?? {}));
       if (manifest) moduleRoutePaths.value = new Set(Object.values(manifest.modules).flatMap((entry) => entry.routes.map((route) => route.path)));
       if (manifest) nodeTypeLooks.value = Object.assign({}, ...Object.values(manifest.modules).map((entry) => entry.types ?? {}), CORE_TYPES);
-      if (manifest) searchableKinds.value = Object.values(manifest.modules).flatMap((entry) => entry.search ?? []);
+      if (manifest) searchableKinds.value = Object.values(manifest.modules).flatMap((entry) => entry.search ?? []).concat(manifest.search ?? []);
       if (manifest && manifest.runtime !== runtime) {
         console.warn(`module bundles were built for UI runtime ${manifest.runtime}, this shell is ${runtime}: run ui-build --all`);
       }

@@ -1,19 +1,22 @@
 import { ActionIcon, Badge, CloseButton, Group, Loader, Pill, PillsInput, Popover, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { IconAlbum, IconArrowRight, IconCamera, IconEyeOff, IconMapPin, IconSearch, IconTag, IconUser } from '@tabler/icons-react';
+import { IconAlbum, IconArrowRight, IconCamera, IconEyeOff, IconMapPin, IconPlug, IconSearch, IconTag, IconUser } from '@tabler/icons-react';
 import { type ChangeEvent, type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMentionComplete } from '../../hooks/useMentionComplete.ts';
 import { usePhone } from '../../hooks/usePhone.ts';
 import {
   applyCompletion,
+  FILTER_MENTION_KINDS,
   filtersFromMentions,
   type Mention,
-  MENTION_KINDS,
   mentionAtCaret,
   type MentionChoices,
   type MentionKind,
+  opensOnPick,
   parseMentions,
 } from '../../lib/mentions.ts';
 import type { SearchFilters } from '../../lib/search-filters.ts';
+import { openRoute } from '../../signals/module-ui.ts';
 
 const KIND_ICON: Record<MentionKind, React.ReactNode> = {
   person: <IconUser size={14} />,
@@ -21,6 +24,7 @@ const KIND_ICON: Record<MentionKind, React.ReactNode> = {
   label: <IconTag size={14} />,
   camera: <IconCamera size={14} />,
   album: <IconAlbum size={14} />,
+  device: <IconPlug size={14} />,
   filter: <IconEyeOff size={14} />,
 };
 
@@ -39,7 +43,7 @@ export type SearchInputProps = {
   onCommit: (filters: SearchFilters, unresolved: string[]) => void;
   /** The filters already on screen; mentions merge into these rather than replacing them. */
   filters?: SearchFilters;
-  /** Which kinds an `@` may resolve to here. The map has no use for an album. */
+  /** Which kinds an `@` may resolve to here: those that narrow a search, unless the page says otherwise. */
   kinds?: readonly MentionKind[];
   /** What an `@` picks from, for the kinds the page knows better than the archive; see `MentionChoices`. */
   choices?: MentionChoices;
@@ -82,7 +86,8 @@ const withoutBox = (filters: SearchFilters): SearchFilters => ({
  * Typing `@` opens a list of people, locations, labels, cameras and albums;
  * picking one writes `@Their Name` into the text and remembers what it resolved
  * to. Committing splits the two apart — see `lib/mentions.ts`, which owns that
- * codec and is where the round trip is tested.
+ * codec and is where the round trip is tested. A pick that narrows nothing (a device, on the Search
+ * page) opens its page instead.
  *
  * Every page gets the `@` completion. A page that also reads the words as natural language
  * (`useSearchBox` with `natural`) gets the text left after the mentions, and turns what it
@@ -103,7 +108,7 @@ export function SearchInput({
   onMentionsChange,
   onCommit,
   filters = {},
-  kinds = MENTION_KINDS,
+  kinds = FILTER_MENTION_KINDS,
   choices,
   placeholder: fullPlaceholder = 'Search — type @ for a person, location, label or camera',
   shortPlaceholder = 'Search…',
@@ -114,6 +119,7 @@ export function SearchInput({
   submitIcon = <IconArrowRight size={size === 'sm' ? 16 : 18} />,
   autoFocus,
 }: SearchInputProps) {
+  const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
   const placeholder = usePhone() ? shortPlaceholder : fullPlaceholder;
@@ -146,6 +152,11 @@ export function SearchInput({
 
   const choose = useCallback((mention: Mention) => {
     if (!run) return;
+    if (opensOnPick(mention.kind)) {
+      const route = openRoute(mention.kind, mention.value);
+      if (route) navigate(route);
+      return;
+    }
     const next = applyCompletion(value, caret, run, mention);
     onChange(next.text);
     setTyped(next.text);
@@ -159,7 +170,7 @@ export function SearchInput({
       inputRef.current?.setSelectionRange(next.caret, next.caret);
       setCaret(next.caret);
     });
-  }, [run, value, caret, mentions, onChange, onMentionsChange]);
+  }, [run, value, caret, mentions, onChange, onMentionsChange, navigate]);
 
   const commit = useCallback(() => {
     const parsed = parseMentions(value, mentions);

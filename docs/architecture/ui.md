@@ -239,7 +239,14 @@ with nothing drawn in it is still answered, empty, for arranging to drop into; t
 only then. A sidebar entry, a button or a row may name a `shortcut` (`alt+R`,
 Mantine's hotkey form): `ui-nav` keeps it for the first entry to name that key, the sidebar's in
 order and then the top bar's, and drops it with a warning from a dropdown, a later entry, a key it
-cannot read or one of the shell's own (`SHELL_KEYS`); an overlay's `null` takes it away.
+cannot read or one of the shell's own (`SHELL_KEYS`), whichever way it is spelt: two shortcuts are the
+same when one key press answers to both (`ctrl+K` and `mod+K`). An overlay's `null` takes it away. A
+`color` that is no palette's name is dropped with a warning, and the entries of a section the reader
+may not see go with it without one.
+
+`ui-nav` also answers which files the overlays are (`files`), there or not. The page watches their
+folders ([signals/nav-watch.ts](../../src/builtin/ui/src/client/signals/nav-watch.ts)) and runs
+`ui-nav` again when one of them is written, made or removed, and when the socket comes back.
 
 **Arranging.** _Arrange navigation_ in the account menu (`navArranging` in
 [signals/nav-arrange.ts](../../src/builtin/ui/src/client/signals/nav-arrange.ts)) keeps the menu

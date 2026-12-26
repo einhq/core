@@ -7,12 +7,13 @@
  *   .<uuid>.size  names that file too, with the size it has, while room is made in it for the content
  *   .<uuid>.done  names a file that has its new content, or is about to, until {@link ReplacingFolder.settle} is told
  *   .<uuid>.at    names a temporary file outside the folder, beside the file it is to be renamed over
+ *   .<uuid>.<bucket>.<name>.open  empty: the file `<bucket>/<name>` of the store is open for writing, or was at a stop
  *
- * All but the first are notes for {@link ReplacingFolder.recover}, in JSON, which one cut short is not: the
- * path, relative to the folder, as a string, or `{ path, size }`.
+ * All but the first and the last are notes for {@link ReplacingFolder.recover}, in JSON, which one cut short
+ * is not: the path, relative to the folder, as a string, or `{ path, size }`.
  */
 
-import { basename, join, relative, resolve } from '@std/path';
+import { basename, dirname, join, relative, resolve } from '@std/path';
 import { createLogger } from '../../managers/logger/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 
@@ -20,6 +21,7 @@ const logger = createLogger('replacing-folder');
 
 const TEMPORARY = /^\.([0-9a-f-]{36})\.tmp$/;
 const NOTE = /^\.([0-9a-f-]{36})\.(at|done|size|to)$/;
+const OPEN_NOTE = /^\.[0-9a-f-]{36}\.([^./]+)\.([^/]+)\.open$/;
 const CHUNK = 256 * 1024;
 
 /** The uuids this process is at work with, which another registry on the same folder leaves alone. */
@@ -341,7 +343,8 @@ export class ReplacingFolder {
    * Finishes the copies that a stop or an error cut short and removes what else a stop left. One that
    * cannot be finished, as when the file may not be written, is kept for the next time. It throws nothing:
    * the store may be one EiN only reads.
-   * @returns the files whose copies it finished, and those given new content earlier that are not settled
+   * @returns the files whose copies it finished, and those given new content or opened for writing earlier
+   * that are not settled
    */
   async recover(): Promise<Replaced[]> {
     if (this.path === undefined) return [];
@@ -394,6 +397,11 @@ export class ReplacingFolder {
     }
 
     for (const name of names) {
+      const [, bucket, file] = name.match(OPEN_NOTE) ?? [];
+      if (file !== undefined) finished.push({ path: resolve(folder, '..', bucket, file), note: join(folder, name) });
+    }
+
+    for (const name of names) {
       const [, uuid] = name.match(TEMPORARY) ?? [];
       if (uuid !== undefined && !active.has(uuid) && !kept.has(uuid)) await Deno.remove(join(folder, name)).catch(() => {});
     }
@@ -412,6 +420,29 @@ export class ReplacingFolder {
     } catch (error) {
       if (error instanceof Deno.errors.PermissionDenied) return undefined;
       throw error;
+    }
+  }
+
+  /**
+   * Notes that the file at `path`, in a bucket beside this folder, is about to be opened for writing. The note
+   * is a name alone, and not synced, which costs some 0.1 ms: a filesystem that keeps the order of its
+   * changes has it on the disk before the file is emptied. Where it cannot be made, as in a store EiN only
+   * reads or on a full disk, the write goes on without it.
+   */
+  async noteOpen(path: string): Promise<Replaced | undefined> {
+    if (this.path === undefined) return undefined;
+    const note = join(this.path, `.${crypto.randomUUID()}.${basename(dirname(path))}.${basename(path)}.open`);
+    const make = async () => (await Deno.open(note, { write: true, createNew: true, mode: 0o600 })).close();
+    try {
+      await make().catch(async (error) => {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        await Deno.mkdir(this.path!, { recursive: true });
+        await make();
+      });
+      return { path, note };
+    } catch (error) {
+      logger.warn('no note of a file that is opened for writing', { path, error });
+      return undefined;
     }
   }
 

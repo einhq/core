@@ -1,6 +1,6 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { checkSession, joinSignInElsewhere } from '../session-check.ts';
-import { exchangeHandover, handoverUnderWay } from '../session-handover.ts';
+import { exchangeHandover, handoversHereOver, handoverUnderWay, takeHandoverAgain } from '../session-handover.ts';
 import { handoversElsewhereOver, sayHandoverUnderWay } from '../sign-in-channel.ts';
 import { currentUser } from '../user.ts';
 
@@ -39,10 +39,10 @@ Deno.test('a handover the server fails or that does not reach it is asked for ag
   assertEquals(server.bodies, Array(5).fill({ handover: TOKEN }));
 });
 
-Deno.test('a handover taken is asked for once more, which only a refusal makes a failure', async () => {
-  for (const [again, taken] of [[204, true], [500, true], [undefined, true], [403, false]] as const) {
+Deno.test('a handover taken is asked for once more, whose answer says nothing of the sign-in', async () => {
+  for (const again of [204, 500, undefined, 403]) {
     const server = fakeServer([204, again]);
-    assertEquals(await exchangeHandover(TOKEN, { io: server.io }), taken);
+    assertEquals(await exchangeHandover(TOKEN, { io: server.io }), true);
     assertEquals([server.bodies.length, server.clock()], [2, 0]);
   }
 });
@@ -68,12 +68,89 @@ Deno.test("a handover that keeps failing is given up within the token's minute",
   }
 });
 
-Deno.test('a handover asked for without a retry is asked for once', async () => {
-  for (const status of [500, 204]) {
-    const server = fakeServer([status, 204]);
-    assertEquals(await exchangeHandover(TOKEN, { retry: false, io: server.io }), status === 204);
-    assertEquals(server.bodies.length, 1);
+Deno.test("a sign-out's handover is asked for at most twice, soon, and not again once taken", async () => {
+  for (const [answers, taken, asked] of [[[204], true, 1], [[403], false, 1], [[undefined, 403], false, 2], [[500, 204], true, 2], [[500], false, 2]] as const) {
+    const server = fakeServer([...answers]);
+    assertEquals(await exchangeHandover(TOKEN, { brief: true, io: server.io }), taken);
+    assertEquals([server.bodies.length, server.clock() < 1000], [asked, true]);
+    await takeHandoverAgain(server.io);
+    assertEquals(server.bodies.length, asked);
   }
+});
+
+Deno.test('the next page asks once more for a handover that was taken, and for no other', async () => {
+  for (const [answer, again] of [[204, true], [403, false], [500, false]] as const) {
+    await exchangeHandover(TOKEN, { io: fakeServer([answer]).io });
+    for (const next of [204, 403, 500, undefined]) {
+      const server = fakeServer([next]);
+      await takeHandoverAgain(server.io);
+      assertEquals(server.bodies, again && next === 204 ? [{ handover: TOKEN }] : []);
+    }
+  }
+
+  // Loaded before the first try is answered
+  let answerFirst = (_: Response) => {};
+  const first = exchangeHandover(TOKEN, { io: { ...fakeServer([403]).io, fetch: () => new Promise((resolve) => answerFirst = resolve) } });
+  const server = fakeServer([undefined]);
+  await takeHandoverAgain(server.io);
+  assertEquals(server.bodies.length, 1);
+  answerFirst(new Response(null, { status: 403 }));
+  await first;
+});
+
+Deno.test('the handovers of a tab are taken one after the other, and the last is the one the next page asks for', async () => {
+  const LATER = 'C'.repeat(22);
+  const asked: string[] = [];
+  const waiting: ((answer: Response) => void)[] = [];
+  const io = {
+    fetch: (_url: string, init: RequestInit) => {
+      asked.push(JSON.parse(String(init.body)).handover);
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    },
+    sleep: () => new Promise<void>(() => {}),
+    now: () => 0,
+  };
+  const answer = async (status: number) => {
+    waiting.shift()!(new Response(null, { status }));
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  const first = exchangeHandover(TOKEN, { io });
+  const second = exchangeHandover(LATER, { io });
+  let over = false;
+  const allOver = handoversHereOver(io).then(() => void (over = true));
+  await answer(204);
+  assertEquals(asked, [TOKEN, TOKEN]);
+  await answer(403);
+  assertEquals([await first, over, asked], [true, false, [TOKEN, TOKEN, LATER]]);
+  await answer(204);
+  await answer(204);
+  assertEquals(await second, true);
+  await allOver;
+
+  const next = fakeServer([204]);
+  await takeHandoverAgain(next.io);
+  assertEquals(next.bodies, [{ handover: LATER }]);
+});
+
+Deno.test('a handover does not wait for ever for the one before it', async () => {
+  let answerFirst = (_: Response) => {};
+  const first = exchangeHandover(TOKEN, { io: { ...fakeServer([403]).io, fetch: () => new Promise((resolve) => answerFirst = resolve) } });
+  const server = fakeServer([204]);
+  assertEquals(await exchangeHandover(TOKEN, { io: server.io }), true);
+  assertEquals(server.clock() < 30_000, true);
+
+  // Nor a sign-out at all; and the first is still waited for by who asks for all of them
+  const signOut = fakeServer([204]);
+  assertEquals(await exchangeHandover(TOKEN, { brief: true, io: signOut.io }), true);
+  assertEquals(signOut.clock(), 0);
+  let over = false;
+  await handoversHereOver({ sleep: () => Promise.resolve() });
+  const allOver = handoversHereOver({ sleep: () => new Promise(() => {}) }).then(() => void (over = true));
+  await new Promise((resolve) => setTimeout(resolve));
+  assertEquals(over, false);
+  answerFirst(new Response(null, { status: 403 }));
+  await first;
+  await allOver;
 });
 
 /** Someone signed in on a page whose `GET /__session` is answered by `answer`; hands `run` the addresses the page was loaded again at. */

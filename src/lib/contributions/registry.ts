@@ -1,5 +1,6 @@
 import { createLogger } from '../../managers/logger/mod.ts';
 import { ARCHIVE_PATH } from '../paths.ts';
+import { CORE_NODE_TYPES } from '../reference/node-types.ts';
 import { NAME_LANGUAGES } from '../../vfs/query.ts';
 import type { Completion, Contributions } from './types.ts';
 
@@ -21,6 +22,9 @@ const completionOf = (nodeType: NonNullable<Contributions['nodeTypes']>[number])
 
 const completionsOf = (declared: Contributions): Record<string, Completion> =>
   Object.fromEntries((declared.nodeTypes ?? []).map(completionOf).filter((entry) => entry !== undefined));
+
+/** What core's own node types complete to (`CORE_NODE_TYPES`), whatever is installed. */
+const CORE_COMPLETIONS = completionsOf({ nodeTypes: CORE_NODE_TYPES });
 
 const NAME = /^[A-Za-z0-9][\w-]*$/;
 const ATTR = /^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$/;
@@ -63,8 +67,8 @@ export const contributionsOf = (manifest: Contributions): Contributions => ({
 });
 
 /**
- * Register a module's contributions, replacing what it registered before. A node type another
- * module registered first is declined: the first owner keeps it. False
+ * Register a module's contributions, replacing what it registered before. A node type core or
+ * another module has first is declined: the first owner keeps it. False
  * when the declarations are invalid and nothing was registered — nor may their indexes or roots
  * be created, which are names spliced into DDL and paths.
  */
@@ -73,7 +77,7 @@ export const registerContributions = (owner: string, declared: Contributions): b
   if (problems.length > 0) logger.warn('module contributions ignored', { owner, problems });
   if (problems.length > 0) return false;
 
-  const taken = new Set([...byOwner].filter(([name]) => name !== owner).flatMap(([, value]) => Object.keys(completionsOf(value))));
+  const taken = new Set([CORE_COMPLETIONS, ...[...byOwner].filter(([name]) => name !== owner).map(([, value]) => completionsOf(value))].flatMap((each) => Object.keys(each)));
   byOwner.set(owner, {
     ...declared,
     nodeTypes: declared.nodeTypes?.filter((nodeType) => {
@@ -89,5 +93,5 @@ export const registerContributions = (owner: string, declared: Contributions): b
 /** Drop what a module registered. */
 export const unregisterContributions = (owner: string): boolean => byOwner.delete(owner);
 
-/** Every completable entity kind, by the word typed after the `@`. */
-export const completions = (): Record<string, Completion> => Object.assign({}, ...[...byOwner.values()].map(completionsOf));
+/** Every completable entity kind, core's and the modules', by its node type. */
+export const completions = (): Record<string, Completion> => Object.assign({}, ...[...byOwner.values()].map(completionsOf), CORE_COMPLETIONS);

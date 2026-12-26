@@ -34,7 +34,7 @@ export type ModuleUi = {
   /** Which of its routes opens a node of a type (`mod.json` `ui.open`): `{ "person": "/people/{name}" }`. */
   open?: Record<string, string>;
   /** Which nodes a share link may open, and how (`mod.json` `ui.shareLinks`): `{ "album": { "shows": "node" } }`. */
-  shareLinks?: Record<string, { shows: 'node' | 'account'; noun?: string }>;
+  shareLinks?: Record<string, { shows: 'node' | 'account'; noun?: string; types?: string[] }>;
   /** Its node types, by type (`mod.json` `nodeTypes`): what the shell calls one, and the pattern its dialogs are headed in. */
   types?: Record<string, NodeTypeLook>;
   /** Its node types the Search page finds (`mod.json` `nodeTypes` marked `searchable`), in their order. */
@@ -51,6 +51,8 @@ export type UiManifest = {
   /** The id of the shell runtime the bundles were built against. */
   runtime: string;
   modules: Record<string, ModuleUi>;
+  /** Core's own node types the Search page finds (`CORE_NODE_TYPES` marked `searchable`), whatever is installed. */
+  search?: SearchableKind[];
   /** The URL of the installation's third-party notices, when `ui-build` has written them. */
   licences?: string;
 };

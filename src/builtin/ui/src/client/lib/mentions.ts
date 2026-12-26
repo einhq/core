@@ -4,7 +4,7 @@
  * The box holds a plain string — `sunglasses @Nils J Lund-Berg` — and
  * beside it a list of the entities that were actually picked from the
  * completion popup. Committing splits the two apart: the mentions become
- * filters (`--subject <kind>:…` for a person, a location or a device, `--tag`,
+ * filters (`--subject <kind>:…` for a person, a location or a camera, `--tag`,
  * `--under`), and whatever text is left over is the free-text query.
  *
  * Why a string and a side-list rather than a rich editor: a mention label
@@ -26,10 +26,17 @@ import { type SearchFilters, subjectArg, subjectRefs } from './search-filters.ts
 
 /**
  * What an `@` can resolve to. Mirrors the `search` command's own kinds, and `filter`, a narrowing
- * of the search by a word of its own (`FILTER_MENTIONS`) rather than by a thing in the archive.
+ * of the search by a word of its own (`FILTER_MENTIONS`) rather than by a thing in the archive. A
+ * `device` narrows nothing, since no picture has one: picking it opens it (`opensOnPick`).
  */
-export const MENTION_KINDS = ['person', 'location', 'label', 'camera', 'album', 'filter'] as const;
+export const MENTION_KINDS = ['person', 'location', 'label', 'camera', 'album', 'device', 'filter'] as const;
 export type MentionKind = typeof MENTION_KINDS[number];
+
+/** Whether picking a mention of `kind` opens its page instead of adding it to the search. */
+export const opensOnPick = (kind: MentionKind): boolean => kind === 'device';
+
+/** The kinds an `@` narrows a search by, which every search box offers unless it says otherwise. */
+export const FILTER_MENTION_KINDS: readonly MentionKind[] = MENTION_KINDS.filter((kind) => !opensOnPick(kind));
 
 /** The mention kinds that are subjects, `--subject <kind>:<value>`; a label is a tag and an album a container. */
 const SUBJECT_MENTION_KINDS: readonly MentionKind[] = ['person', 'location', 'camera'];
@@ -42,7 +49,7 @@ export type Mention = {
    * The value the filter carries.
    *
    * A slug for a person or location, a bare word for a label, and a full path for a
-   * device or album — matching what each `search` flag expects.
+   * camera, album or device — matching what each `search` flag expects.
    */
   value: string;
 };

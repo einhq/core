@@ -108,7 +108,8 @@ Deno.test({
     await client.exec('chmod 644 /work/a.bin');
     const subject = await vfs.get(ADMIN_ACCESS, '/work/a.bin');
 
-    await waitFor(async () => !!(await created('/work/a.bin.inline')) && !!(await created('/work/a.bin.pooled')), 'both steps to write');
+    // The inline step writes `.redirect` last.
+    await waitFor(async () => !!(await created('/work/a.bin.redirect')) && !!(await created('/work/a.bin.pooled')), 'both steps to write');
     const instance = await vfs.get<PipelineInstanceAttrs>(ADMIN_ACCESS, `${PIPELINE_INSTANCES_PATH}/test-attribution/${subject.id}`);
     const triggerWrite = instance.attrs.triggerWrite;
     assertExists(triggerWrite);
@@ -151,7 +152,7 @@ Deno.test({
       });
       // The trigger is an update.
       await vfs.update(ADMIN_ACCESS, '/work/c.bin', { props: { mode: 0o644 } });
-      await waitFor(async () => !!(await created('/work/c.bin.inline')) && !!(await created('/work/c.bin.pooled')), 'both steps to write');
+      await waitFor(async () => !!(await created('/work/c.bin.redirect')) && !!(await created('/work/c.bin.pooled')), 'both steps to write');
       for (const path of ['/work/c.bin.inline', '/work/c.bin.redirect', '/work/c.bin.pooled']) {
         const node = await vfs.get(ADMIN_ACCESS, path);
         assertEquals([path, node.props.birthtime.uid, node.props.uid], [path, PERSON_UID, ADMIN_UID]);

@@ -1,21 +1,22 @@
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from './mime.ts';
 
 type ComputedFileAttrs = {
-  size: number;
   mimetype: string;
 };
 
 type FileAttrsCollector = {
   stream: TransformStream<Uint8Array, Uint8Array>;
+  /** How many bytes have passed so far. */
+  readonly size: number;
   finalize(): Promise<ComputedFileAttrs>;
 };
 
 /**
- * Pass-through stream that computes size and content-sniffed mimetype for the
- * bytes flowing through it, of the file called `name` (which a camera RAW's or
- * a sidecar's mimetype is told by). Call finalize() after the stream
- * completes. It does not hash: a VFS write handle records the sha256 of what
- * it wrote.
+ * Pass-through stream that counts the bytes flowing through it and sniffs their
+ * mimetype, of the file called `name` (which a camera RAW's or a sidecar's
+ * mimetype is told by). Call finalize() after the stream completes. The size and
+ * sha256 are not among the attrs: a VFS write records those itself, and again
+ * from here they could be of content that another write has replaced since.
  */
 export function createFileAttrsCollector(name?: string): FileAttrsCollector {
   let size = 0;
@@ -42,9 +43,11 @@ export function createFileAttrsCollector(name?: string): FileAttrsCollector {
 
   return {
     stream,
+    get size() {
+      return size;
+    },
     async finalize(): Promise<ComputedFileAttrs> {
       return {
-        size,
         // Trimmed to what was actually read — a short file must not be sniffed
         // against a tail of zero padding.
         mimetype: await getMimeFromBuffer(sample.subarray(0, sampled), name),
