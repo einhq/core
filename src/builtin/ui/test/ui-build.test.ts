@@ -9,6 +9,7 @@ import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToString } from 'react-dom/server';
 import type { UiManifest } from '@ui/ui-cache';
+import type { FileRegistryIf } from '../../../registries/file/types.ts';
 
 const testCtx = createTestContext();
 
@@ -25,6 +26,7 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
   const client: ShellClient = await testCtx.server.createShellClient();
   const modules = `${(await client.exec('echo $MOD_PATH')).data}`.trim();
   const root = `${modules}/uifix`;
+  const www = `${(await client.exec('echo $WWW_PATH')).data}`.trim();
 
   const put = async (path: string, text: string) => {
     await client.exec(`mkdir -p ${path.slice(0, path.lastIndexOf('/'))}`);
@@ -141,6 +143,7 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
         '@mantine/hooks': {},
         '@preact/signals-react': {},
         '@preact/signals-react/runtime': {},
+        '@ein/api': {},
         '@ein/paths': {},
         '@ein/ui/components': {},
         '@ein/ui/hooks': {},
@@ -308,7 +311,6 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
     });
 
     await t.step("writes the installation's third-party notices where the shell is served, and the manifest names them", async () => {
-      const www = `${(await client.exec('echo $WWW_PATH')).data}`.trim();
       await put(`${www}/ui/public/licences.txt`, 'EiN: third-party notices\n');
       await build('uifix');
       const text = await read('/var/cache/ui/licences.txt');
@@ -316,6 +318,57 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
       assertStringIncludes(text, "The modules' own packages (");
       assertEquals((JSON.parse(await read('/var/cache/ui/manifest.json')) as UiManifest).licences, '/file/var/cache/ui/licences.txt');
       await client.exec(`rm -rf ${www}/ui`);
+    });
+
+    await t.step('a stored file whose content is lost is made again, whichever module is built', async () => {
+      const other = `${modules}/uiother`;
+      await put(`${other}/mod.json`, JSON.stringify({ name: 'uiother', version: '0.1.0', ui: { routes: { '/uiother': 'ui/page.tsx' }, workers: { idle: 'ui/idle.ts' } } }));
+      await put(`${other}/ui/page.tsx`, `${imp('styles', './page.module.css')}\nexport default function Page() {\n  return <p className={styles.other} />;\n}\n`);
+      await put(`${other}/ui/page.module.css`, '.other { color: blue; }\n');
+      await put(`${other}/ui/idle.ts`, 'self.onmessage = () => {};\n');
+      await put(`${www}/ui/public/licences.txt`, 'EiN: third-party notices\n');
+      assertEquals((await build('uiother')).uiother.state, 'built');
+
+      const { file } = (vfs as unknown as { regs: { file: FileRegistryIf } }).regs;
+      /** Take the content of a stored file away, and leave its node. */
+      const lose = async (path: string) => assertEquals(await file.delete((await vfs.get(ADMIN_ACCESS, path)).id), true, path);
+      const manifestNow = async () => JSON.parse(await read('/var/cache/ui/manifest.json')) as UiManifest;
+      /** What is stored of the module: its `build.json`, and the bundle, stylesheet and worker of its last build. */
+      const stored = async (): Promise<string[]> => {
+        const { url, css, workers } = (await manifestNow()).modules.uiother;
+        return ['/var/cache/ui/uiother/build.json', ...[url, css!, workers!.idle].map((one) => one.replace(/^\/file/, ''))];
+      };
+
+      for (const index of (await stored()).keys()) {
+        const path = (await stored())[index];
+        await lose(path);
+        const outcomes = await build('uifix');
+        assertEquals([outcomes.uifix.state, outcomes.uiother?.state], ['cached', 'built'], path);
+        for (const file of await stored()) assert(await read(file), file);
+      }
+      for (const path of await stored()) await lose(path);
+      assertEquals((await build('--all')).uiother.state, 'built');
+
+      const before = await manifestNow();
+      await lose('/var/cache/ui/manifest.json');
+      await lose('/var/cache/ui/licences.txt');
+      assertEquals(await build('uifix'), { uifix: { state: 'cached' } });
+      assertStringIncludes(await read('/var/cache/ui/licences.txt'), 'EiN: third-party notices');
+      assertEquals(await manifestNow(), before);
+
+      // One cut short counts as lost, though its node still describes it whole.
+      await file.replace((await vfs.get(ADMIN_ACCESS, '/var/cache/ui/licences.txt')).id, new Uint8Array(), {});
+      await build('uifix');
+      assertStringIncludes(await read('/var/cache/ui/licences.txt'), 'EiN: third-party notices');
+
+      // Runs at once that each make it again leave the files of one of them, all of them.
+      for (let round = 0; round < 5; round++) {
+        await lose('/var/cache/ui/uiother/build.json');
+        const outcomes = await Promise.all([build('uifix'), build('--all'), build('uiother')]);
+        assertEquals(outcomes.filter((outcome) => outcome.uiother?.state === 'built').length, 1);
+        for (const path of await stored()) assert(await read(path), path);
+      }
+      await client.exec(`rm -rf ${other} ${www}/ui`);
     });
 
     await t.step('--all forgets a module that is gone', async () => {

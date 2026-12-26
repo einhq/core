@@ -16,9 +16,16 @@ import { createLogger } from '../../managers/logger/mod.ts';
 
 const logger = createLogger('pg-extensions');
 
+/** A client whose lost connection fails its query and nothing else: an `error` nobody hears is thrown. */
+const newClient = (connectionString: string): Client => {
+  const client = new Client({ connectionString });
+  client.on('error', () => {});
+  return client;
+};
+
 /** Each installed extension whose version is older than the server's, by name. */
 const outdated = async (connectionString: string): Promise<string[]> => {
-  const client = new Client({ connectionString });
+  const client = newClient(connectionString);
   await client.connect();
   try {
     const result = await client.query<{ name: string }>(
@@ -36,7 +43,7 @@ const outdated = async (connectionString: string): Promise<string[]> => {
 export const updateExtensions = async (connectionString: string): Promise<string[]> => {
   const updated: string[] = [];
   for (const name of await outdated(connectionString)) {
-    const client = new Client({ connectionString });
+    const client = newClient(connectionString);
     await client.connect();
     try {
       await client.query(`ALTER EXTENSION "${name.replaceAll('"', '""')}" UPDATE`);

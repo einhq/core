@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { execCommand } from '@ein/ui/signals';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { formatUptime } from '../../lib/format.ts';
-import type { ServiceEntry } from '@ein/api';
+import { type ServiceEntry, serviceState } from '@ein/api';
 import { formatDateTime } from '../../lib/datetime.ts';
 
 type Service = ServiceEntry;
@@ -16,13 +16,14 @@ type Props = {
   onChanged?: () => void;
 };
 
-/** The colour of a service's status badge. */
+/** The colour of a service's badge, by its `serviceState`. */
 export const SERVICE_STATUS_COLOR: Record<string, string> = {
   running: 'teal',
   starting: 'blue',
   stopping: 'blue',
   stopped: 'gray',
   failed: 'red',
+  restarting: 'orange',
 };
 
 /**
@@ -33,7 +34,8 @@ export const SERVICE_STATUS_COLOR: Record<string, string> = {
  * instance it is also the only row that is not identical to its neighbours. A
  * disabled service is listed but never flagged — it is off on purpose, and it
  * gets no start button either, because `service start` refuses one that is not
- * enabled rather than enabling it silently.
+ * enabled rather than enabling it silently. A failed one that EiN is about to
+ * start again says so, and can be stopped, which calls the restart off.
  *
  * Uptime is shown rather than a start timestamp. "running" alone cannot
  * distinguish a service that has been up for weeks from one that crash-looped
@@ -71,7 +73,7 @@ export function ServicesHealth({ services, onChanged }: Props) {
   };
 
   const rank = (service: Service) => {
-    if (service.enabled && service.status === 'failed') return 0;
+    if (service.enabled && serviceState(service) === 'failed') return 0;
     if (service.enabled && service.status !== 'running') return 1;
     if (service.restartCount > 0) return 2;
     return 3;
@@ -141,16 +143,18 @@ export function ServicesHealth({ services, onChanged }: Props) {
                     )}
                   </Table.Td>
 
-                  <Table.Td ta='right' style={{ width: 120 }}>
+                  <Table.Td ta='right' style={{ width: 144 }}>
                     <Group gap={6} justify='flex-end' wrap='nowrap'>
                       {service.restartCount > 0 && (
                         <Tooltip label={`Restarted ${service.restartCount} time(s)`} withArrow>
                           <Text size='xs' c='dimmed'>×{service.restartCount}</Text>
                         </Tooltip>
                       )}
-                      <Badge size='sm' variant='light' color={SERVICE_STATUS_COLOR[service.status] ?? 'gray'}>
-                        {service.enabled ? service.status : 'disabled'}
-                      </Badge>
+                      <Tooltip label='It failed, and EiN starts it again in a few seconds' withArrow disabled={!service.enabled || !service.restarting}>
+                        <Badge size='sm' variant='light' color={SERVICE_STATUS_COLOR[serviceState(service)] ?? 'gray'}>
+                          {service.enabled ? serviceState(service) : 'disabled'}
+                        </Badge>
+                      </Tooltip>
                     </Group>
                   </Table.Td>
 
@@ -205,18 +209,11 @@ function Actions(
     <Group gap={2} justify='flex-end' wrap='nowrap'>
       {running
         ? (
-          <>
-            <Tooltip label='Restart' withArrow>
-              <ActionIcon variant='subtle' size='sm' onClick={() => run(service.name, 'restart')} aria-label={`Restart ${service.name}`}>
-                <IconRefresh size={15} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label='Stop' withArrow>
-              <ActionIcon variant='subtle' size='sm' color='red' onClick={() => run(service.name, 'stop')} aria-label={`Stop ${service.name}`}>
-                <IconPlayerStop size={15} />
-              </ActionIcon>
-            </Tooltip>
-          </>
+          <Tooltip label='Restart' withArrow>
+            <ActionIcon variant='subtle' size='sm' onClick={() => run(service.name, 'restart')} aria-label={`Restart ${service.name}`}>
+              <IconRefresh size={15} />
+            </ActionIcon>
+          </Tooltip>
         )
         : (
           <Tooltip label='Start' withArrow>
@@ -225,6 +222,13 @@ function Actions(
             </ActionIcon>
           </Tooltip>
         )}
+      {(running || service.restarting) && (
+        <Tooltip label={running ? 'Stop' : 'Stop: do not start it again'} withArrow>
+          <ActionIcon variant='subtle' size='sm' color='red' onClick={() => run(service.name, 'stop')} aria-label={`Stop ${service.name}`}>
+            <IconPlayerStop size={15} />
+          </ActionIcon>
+        </Tooltip>
+      )}
     </Group>
   );
 }

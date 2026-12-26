@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from 'pg';
-import { migrate } from '../../lib/pg/mod.ts';
+import { migrate, PgListener } from '../../lib/pg/mod.ts';
 import { ensureResource, ResourceMode } from '../types.ts';
 import { resolvePolicy, tallyCounts, validateVector } from './lib.ts';
 import { PoolHandle } from './pool-handle.ts';
@@ -91,12 +91,10 @@ type JobRow = {
 export class PgPoolRegistry implements PoolRegistryIf {
   private initialized = false;
   private pool: Pool;
-  private listenPool: Pool;
   private tablePrefix: string;
 
   // Shared LISTEN connection — one connection for all waiters.
-  private listenerConn?: PoolClient;
-  private listenerReady?: Promise<void>;
+  private listener: PgListener;
   private listeners = new Map<string, Set<() => void>>();
   /** Per pool, so a busy pool's sweep cadence cannot starve a quiet one's. */
   private lastSweep = new Map<string, number>();
@@ -110,7 +108,13 @@ export class PgPoolRegistry implements PoolRegistryIf {
 
     this.tablePrefix = name;
     this.pool = config.pool;
-    this.listenPool = config.listenPool ?? config.pool;
+    this.listener = new PgListener({
+      pool: config.listenPool ?? config.pool,
+      channels: [this.jobsChannel],
+      onNotification: (_channel, poolId) => {
+        if (poolId) this.notifyLocal(poolId);
+      },
+    });
   }
 
   private get poolsTable(): string {
@@ -140,7 +144,7 @@ export class PgPoolRegistry implements PoolRegistryIf {
   }
 
   async dispose(): Promise<void> {
-    this.resetListener();
+    this.listener.close();
     this.listeners.clear();
   }
 
@@ -378,7 +382,7 @@ export class PgPoolRegistry implements PoolRegistryIf {
     // POLL_MS is therefore the upper bound on scheduling latency for time-based
     // eligibility, not merely a lost-notification backstop. As in the queue, a
     // transient error must never resolve null: consumers read null as EOF.
-    await this.ensureListener().catch(() => {});
+    await this.listener.ready().catch(() => {});
 
     return await new Promise<PoolJob | null>((resolve) => {
       let settled = false;
@@ -406,10 +410,7 @@ export class PgPoolRegistry implements PoolRegistryIf {
             settle(job);
           }
         } catch {
-          // Transient error — drop the possibly dead listener so it reconnects
-          // and let the poll retry. Never resolve here.
-          this.resetListener();
-          void this.ensureListener().catch(() => {});
+          // Transient error — let the poll retry. Never resolve here.
         } finally {
           polling = false;
         }
@@ -769,9 +770,11 @@ export class PgPoolRegistry implements PoolRegistryIf {
     // the first row. `= ANY` cannot provide the sort order, so it falls back to
     // the pool-wide index and filters — still correct and still ordered, but it
     // walks the non-matching head. Cheap next to any real step.
-    const kinds = req.kinds && req.kinds.length > 0 ? req.kinds : null;
+    const except = req.exceptKinds ?? [];
+    const kinds = req.kinds && req.kinds.length > 0 ? req.kinds.filter((kind) => !except.includes(kind)) : null;
+    if (kinds?.length === 0) return null;
     const [kindPredicate, kindParam] = kinds === null
-      ? ['($4::text IS NULL)', null]
+      ? except.length > 0 ? ['c.kind <> ALL($4::text[])', except] : ['($4::text IS NULL)', null]
       : kinds.length === 1
       ? ['c.kind = $4::text', kinds[0]]
       : [`c.kind = ANY($4::text[])`, kinds];
@@ -815,49 +818,6 @@ export class PgPoolRegistry implements PoolRegistryIf {
     );
 
     return result.rows.length > 0 ? toJob(result.rows[0]) : null;
-  }
-
-  private ensureListener(): Promise<void> {
-    if (this.listenerReady) return this.listenerReady;
-
-    this.listenerReady = (async () => {
-      const conn = await this.listenPool.connect();
-
-      conn.on('notification', (msg) => {
-        if (msg.channel !== this.jobsChannel) return;
-        const poolId = msg.payload;
-        if (!poolId) return;
-        this.notifyLocal(poolId);
-      });
-
-      // The LISTEN connection can drop (e.g. Postgres restart). Drop it so the
-      // next ensureListener reconnects; waiters keep progressing via the poll.
-      conn.on('error', () => this.resetListener());
-      await conn.query(`LISTEN ${this.jobsChannel}`);
-      this.listenerConn = conn;
-    })().catch((err) => {
-      // Don't cache a rejected promise — reconnect on the next call.
-      this.listenerReady = undefined;
-      throw err;
-    });
-
-    return this.listenerReady;
-  }
-
-  private resetListener(): void {
-    const conn = this.listenerConn;
-    this.listenerConn = undefined;
-    this.listenerReady = undefined;
-
-    if (conn) {
-      try {
-        conn.removeAllListeners('notification');
-        conn.removeAllListeners('error');
-        conn.release(true); // destroy — the connection may be broken
-      } catch {
-        // ignore
-      }
-    }
   }
 
   private addListener(poolId: string, callback: () => void): () => void {

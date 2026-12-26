@@ -326,10 +326,11 @@ export class FilesystemStore implements NodeStore {
           node: await this.fileInfoToNode<T>(childStat, childPath, relative(this.rootPath, childPath)),
           name: link.name,
           position: link.position,
-          childCount: !lookup && childStat.isDirectory ? await this.countChildren(link.id) : 0,
+          childCount: !lookup && childStat.isDirectory ? await this.countChildren(link.id).catch(() => 0) : 0,
         };
-      } catch {
-        // Skip children we can't access
+      } catch (error) {
+        // One the host cannot tell of is left out of a listing, and fails a lookup of it alone
+        if (lookup && !isNotThere(error)) throw error;
         return undefined;
       }
     };
@@ -365,7 +366,8 @@ export class FilesystemStore implements NodeStore {
 
       try {
         await Deno.lstat(join(parent.absolutePath, name));
-      } catch {
+      } catch (error) {
+        if (!isNotThere(error)) throw error;
         return [];
       }
       return [{ id, name }];
@@ -389,6 +391,7 @@ export class FilesystemStore implements NodeStore {
       if (error instanceof Deno.errors.NotFound) {
         throw new NodeNotFoundError(parentId);
       }
+      if (!isNotThere(error)) throw error;
       // Permission denied and the like: nothing readable here
       return [];
     }
@@ -426,9 +429,15 @@ export class FilesystemStore implements NodeStore {
 
     try {
       this.assertPathWithinRoot(absolutePath);
+    } catch {
+      return false;
+    }
+
+    try {
       await Deno.lstat(absolutePath);
       return true;
-    } catch {
+    } catch (error) {
+      if (!isNotThere(error)) throw error;
       return false;
     }
   }
@@ -674,6 +683,17 @@ export class FilesystemStore implements NodeStore {
 
 /** A name one directory entry can have: not empty, not `.` or `..`, and holding no `/`. */
 const isEntryName = (name: string): boolean => name !== '' && name !== '.' && name !== '..' && !name.includes('/');
+
+/** The host's error codes that say there is no such entry, or none this process may see. */
+const NOT_THERE_CODES = ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ELOOP'];
+
+/**
+ * Whether the host's error says that an entry is not there for this process. Any other, such as a
+ * network mount's I/O error, says nothing of the entry, which may be read the next time.
+ */
+const isNotThere = (error: unknown): boolean =>
+  error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied ||
+  error instanceof Error && NOT_THERE_CODES.includes((error as { code?: string }).code ?? '');
 
 /** A softlink's target, or undefined when it cannot be read. */
 async function readSoftlink(absolutePath: string): Promise<string | undefined> {

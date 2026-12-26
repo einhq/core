@@ -59,8 +59,8 @@ export function globToRegex(pattern: string, opts: GlobOptions = {}): RegExp {
         // No closing bracket, treat as literal
         regex += '\\[';
       }
-    } else if ('.+^${}()|\\'.includes(char)) {
-      // Escape regex special chars (not including [ which is handled above)
+    } else if ('.+^${}()|\\]'.includes(char)) {
+      // Escape regex special chars (not including [, which is handled above)
       regex += '\\' + char;
     } else {
       regex += char;

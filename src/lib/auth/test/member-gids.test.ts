@@ -1,12 +1,15 @@
 /**
  * `accessOfUser`: the access an account signs in with, read from its user node, for work done on
- * its behalf; and `withGroupsOfNow`: a sign-in's access without what its account has lost since.
+ * its behalf, refused when the store fails while its groups are read; `withGroupsOfNow`: a
+ * sign-in's access without what its account has lost since; and `membershipOf` and `isMemberOf`:
+ * whether an account is in a group, and what each answers when the store fails.
  */
 
 import { assertEquals, assertRejects } from '@std/assert';
 import { type Access, ADMIN_ACCESS, GUEST_ACCESS, LINK_UID_BASE, USERS_GID } from '../../access/mod.ts';
 import { createTestContext, testCommands } from '../../../testing/mod.ts';
-import { accessOfUser, withGroupsOfNow } from '../member-gids.ts';
+import { accessOfUser, isMemberOf, membershipOf, withGroupsOfNow } from '../member-gids.ts';
+import type { UserAttrs } from '../../../vfs/types/user.ts';
 
 const testCtx = createTestContext({ boot: true });
 
@@ -36,6 +39,37 @@ Deno.test({
       await assertRejects(() => accessOfUser(vfs, ADMIN_ACCESS, 'nobody-here'));
       await cmd.shouldSucceed('mkdir -p /etc/users/not-a-user');
       await assertRejects(() => accessOfUser(vfs, ADMIN_ACCESS, 'not-a-user'), Error, 'not a user');
+    });
+
+    await t.step('a store that fails while the groups are read refuses, rather than leave groups out', async () => {
+      const children = vfs.children.bind(vfs);
+      for (const failing of ['/etc/groups', '/etc/groups/family/users']) {
+        vfs.children = ((access, ref, opts) => ref === failing ? Promise.reject(new Error('connection lost')) : children(access, ref, opts)) as typeof vfs.children;
+        try {
+          await assertRejects(() => accessOfUser(vfs, ADMIN_ACCESS, 'anna'), Error, 'connection lost');
+        } finally {
+          vfs.children = children;
+        }
+      }
+    });
+
+    await t.step('membership that cannot be read throws, or is none for whoever asks to give something', async () => {
+      const anna = await vfs.get<UserAttrs>(ADMIN_ACCESS, '/etc/users/anna');
+      const asked = (group: string) => [membershipOf, isMemberOf].map((ask) => ask(vfs, ADMIN_ACCESS, group, 'anna', anna));
+      assertEquals(await Promise.all(asked('family')), [true, true]);
+      assertEquals(await Promise.all(asked('sudo')), [false, false]);
+      assertEquals(await Promise.all(asked('no-such-group')), [false, false]);
+
+      const get = vfs.get.bind(vfs);
+      for (const failing of ['/etc/groups/family', '/etc/groups/family/users/anna']) {
+        vfs.get = ((access, ref, opts) => ref === failing ? Promise.reject(new Error('connection lost')) : get(access, ref, opts)) as typeof vfs.get;
+        try {
+          await assertRejects(() => membershipOf(vfs, ADMIN_ACCESS, 'family', 'anna', anna), Error, 'connection lost');
+          assertEquals(await isMemberOf(vfs, ADMIN_ACCESS, 'family', 'anna', anna), false);
+        } finally {
+          vfs.get = get;
+        }
+      }
     });
 
     await t.step('a sign-in keeps the groups and roles its account still has, gains none, and is over with the account', async () => {

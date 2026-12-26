@@ -173,6 +173,20 @@ export function poolConformanceTests(name: string, setup: () => Promise<PoolSetu
         assertNotEquals(await registry.claim('free', { owner: 'w' }), null);
       });
 
+      await t.step('exceptKinds leaves those kinds where they are, named in kinds or not', async () => {
+        await registry.touch('except', {});
+        await registry.add('except', { kind: 'held', priority: 9 });
+        const free = await registry.add('except', { kind: 'free', priority: 1 });
+        const held = { owner: 'w', exceptKinds: ['held'] };
+
+        assertEquals(await registry.claim('except', { ...held, kinds: ['held'] }), null);
+        assertEquals((await registry.claim('except', { ...held, kinds: ['held', 'free'] }))?.id, free.id);
+        assertEquals(await registry.claim('except', held), null);
+        const later = await registry.add('except', { kind: 'free' });
+        assertEquals((await registry.claim('except', held))?.id, later.id);
+        assertEquals((await registry.claim('except', { owner: 'w', exceptKinds: [] }))?.kind, 'held');
+      });
+
       await t.step('kinds narrows without changing relative order', async () => {
         await registry.touch('kinds', {});
         await registry.add('kinds', { kind: 'x', priority: 9 });

@@ -1,11 +1,9 @@
-import { basename, dirname } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID } from '../../lib/access/mod.ts';
-import { NODE_TYPE_SESSION, SessionAttrs } from '../../vfs/types/session.ts';
 import { createLogger } from '../logger/mod.ts';
 import type { ManagerIf } from '../types.ts';
 import type { EventSubscription } from '../../vfs/types.ts';
 import { watchElevations } from './elevations.ts';
 import { Shell, ShellConfig } from './shell.ts';
+import { ensureSystemSession } from './system-session.ts';
 
 const logger = createLogger('shell-manager');
 
@@ -57,30 +55,7 @@ export class ShellManager implements ShellManagerIf {
     const outDecoder = new TextDecoder();
     const errDecoder = new TextDecoder();
 
-    await this.config.vfs.ensure<SessionAttrs>(
-      ADMIN_ACCESS,
-      NODE_TYPE_SESSION,
-      dirname(opts.sessionPath),
-      basename(opts.sessionPath),
-      {
-        props: {
-          mode: 0o700,
-        },
-        attrs: {
-          secret: crypto.randomUUID().replaceAll('-', ''),
-          // The system's own work, which sees hidden nodes as `ADMIN_ACCESS` does.
-          access: {
-            uid: ADMIN_UID,
-            gid: ADMIN_GID,
-            gids: [ADMIN_GID],
-            seesHidden: true,
-          },
-          createdAt: Date.now(),
-          lastActivity: Date.now(),
-          env: {},
-        },
-      },
-    );
+    await ensureSystemSession(this.config.vfs, opts.sessionPath);
 
     const shell = await this.createShell(opts);
 

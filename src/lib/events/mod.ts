@@ -35,7 +35,7 @@ export const isDomainEvent = (value: unknown): value is DomainEvent => {
 };
 
 /** `deviceSerial` -> `DEVICE_SERIAL`, `mimetype` -> `MIMETYPE`. */
-const toEnvName = (key: string): string =>
+export const toEnvName = (key: string): string =>
   key
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replace(/[^A-Za-z0-9_]/g, '_')

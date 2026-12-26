@@ -4,10 +4,12 @@
  */
 
 import { assertEquals, assertStringIncludes } from '@std/assert';
-import type { ServiceEntry } from '../../../lib/api/system.ts';
+import type { HealthAnswer, ServiceEntry } from '../../../lib/api/system.ts';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
+import { SERVICES_PATH } from '../../../lib/paths.ts';
 import { SystemTestHarness, testCommands } from '../../../testing/mod.ts';
 import { NODE_TYPE_LOG } from '../../../vfs/types/log.ts';
+import type { SessionAttrs } from '../../../vfs/types/session.ts';
 import { PATIENCE_MS } from '../../../testing/patience.ts';
 import type { CmdFunction } from '../../exec/types.ts';
 
@@ -168,6 +170,20 @@ Deno.test({
       assertEquals((await client.execString('tail -n 1 /tmp/fixture-mode')).trim(), 'set');
     });
 
+    await t.step('a session kept from an older release gets the access of the system, hidden nodes included', async () => {
+      const sessionPath = `${SERVICES_PATH}/sessions/fixture-svc/session`;
+      const secret = (await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath)).attrs.secret;
+      await cmd.shouldSucceed('service stop fixture-svc');
+      await vfs.update<SessionAttrs>(ADMIN_ACCESS, sessionPath, { attrs: { access: { uid: 0, gid: 0, gids: [0] } } });
+
+      await cmd.shouldSucceed('service start fixture-svc');
+
+      const session = await vfs.get<SessionAttrs>(ADMIN_ACCESS, sessionPath);
+      assertEquals(session.attrs.access, { uid: 0, gid: 0, gids: [0], seesHidden: true });
+      assertEquals(session.attrs.secret, secret);
+      assertEquals(harness.serviceManager?.get('fixture-svc')?.shell.getAccess().seesHidden, true);
+    });
+
     await t.step('service stop halts the service', async () => {
       await cmd.shouldSucceed('service stop fixture-svc');
 
@@ -232,11 +248,9 @@ Deno.test({
 
       await waitFor(() => {
         const instance = harness.serviceManager?.get('crashing-svc');
-        return instance?.status === 'failed' && instance.restartCount === 2;
+        // `failed` is also the state during the retry delay, which `restarting` tells apart.
+        return instance?.status === 'failed' && !instance.restarting && instance.restartCount === 2;
       }, 'crashing service to exhaust its restart limit');
-      // `failed` is also the state during the retry delay. Wait through that
-      // delay so the assertion observes the final, rejected restart.
-      await new Promise((resolve) => setTimeout(resolve, 1200));
 
       const beats = (await client.execString('cat /tmp/crashing-heartbeat')).trim().split('\n');
       assertEquals(beats.length, 3);
@@ -244,6 +258,17 @@ Deno.test({
       const instance = harness.serviceManager?.get('crashing-svc');
       assertEquals(instance?.status, 'failed');
       assertEquals(instance?.restartCount, 2);
+
+      const failedCheck = async () => (await client.execJson<HealthAnswer>('health')).checks.filter((check) => check.name === 'service crashing-svc');
+      const [check] = await failedCheck();
+      assertEquals(check?.state, 'fail');
+      assertStringIncludes(check.reason, 'exit code 1');
+      assertStringIncludes(check.reason, '/var/logs/services/crashing-svc/stderr.log');
+
+      // A service that is switched off is nobody's problem
+      await cmd.shouldSucceed('service disable crashing-svc');
+      assertEquals(await failedCheck(), []);
+      await cmd.shouldSucceed('service enable crashing-svc');
 
       // Replace the failed fixture with a stoppable process so teardown also
       // exercises recovery from a terminal failed state without leaving a
@@ -255,10 +280,125 @@ Deno.test({
         await replacement.close();
       }
       await cmd.shouldSucceed('service restart crashing-svc');
+      assertEquals(await failedCheck(), []);
       await cmd.shouldSucceed('service stop crashing-svc');
 
       await cmd.shouldSucceed('service disable crashing-svc');
       await cmd.shouldSucceed('service remove crashing-svc');
+    });
+
+    await t.step('a restart whose start throws is tried again, within the limit, and a stop ends the wait for it', async () => {
+      const manager = harness.serviceManager!;
+      const stderrLog = '/var/logs/services/flaky-svc/stderr.log';
+      await client.exec('mkdir -p /opt/flaky-svc');
+      await client.exec('mkfile /opt/flaky-svc/start.sh && chmod 755 /opt/flaky-svc/start.sh');
+      await client.exec('mkfile /opt/flaky-svc/config.json');
+      // A plain file where the log node belongs makes every start after this one throw, until it is gone
+      const failing = `rm ${stderrLog}\nmkfile ${stderrLog}\nfalse\n`;
+      await vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/start.sh', () => failing);
+      // The window gives each delay a second and no more
+      const config = (maxRestarts: number, restartWindow: number) =>
+        vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/config.json', () => JSON.stringify({ restartPolicy: 'on-failure', maxRestarts, restartWindow }));
+      await config(1000, 1_000_000);
+
+      await cmd.shouldSucceed('service add flaky-svc /opt/flaky-svc');
+      await cmd.shouldSucceed('service enable flaky-svc');
+      await cmd.shouldSucceed('service start flaky-svc');
+
+      await waitFor(() => (manager.get('flaky-svc')?.restartCount ?? 0) >= 2, 'a second attempt after a start that threw');
+      assertEquals(manager.get('flaky-svc')?.restarting, true);
+      // Asking for a start that throws too does not end the wait
+      await cmd.shouldFail('service restart flaky-svc');
+      assertEquals(manager.get('flaky-svc')?.restarting, true);
+      await cmd.shouldFail('service disable flaky-svc && service remove flaky-svc');
+      await cmd.shouldSucceed('service enable flaky-svc');
+
+      // What the start failed on is mended, and nobody starts the service
+      await vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/start.sh', () => 'sleep 3600\n');
+      await client.exec(`rm ${stderrLog}`);
+      await waitFor(() => manager.getStatus('flaky-svc') === 'running', 'the service to run again');
+      assertEquals(manager.get('flaky-svc')?.config.maxRestarts, 1000);
+      await cmd.shouldSucceed('service stop flaky-svc');
+
+      // The limit holds for starts that throw
+      await vfs.rewrite(ADMIN_ACCESS, '/opt/flaky-svc/start.sh', () => failing);
+      await config(2, 600_000);
+      await cmd.shouldSucceed('service start flaky-svc');
+      await waitFor(() => {
+        const instance = manager.get('flaky-svc');
+        return instance?.status === 'failed' && !instance.restarting && instance.restartCount === 2;
+      }, 'the restart limit');
+      const { checks } = await client.execJson<HealthAnswer>('health');
+      assertStringIncludes(checks.find((check) => check.name === 'service flaky-svc')?.reason ?? '', 'could not be started');
+      assertStringIncludes(await client.execString('JSON_OUTPUT=0 service-status flaky-svc'), 'Status: failed');
+
+      // A stop during the delay, here the five seconds before the second restart
+      await client.exec(`rm ${stderrLog}`);
+      await cmd.shouldSucceed('service start flaky-svc');
+      await waitFor(() => manager.get('flaky-svc')?.restartCount === 2, 'the wait for the second restart');
+      const waiting = manager.get('flaky-svc')!;
+      const listed = async () => {
+        const entry = (await client.execJson<ServiceEntry[]>('service-list')).find((service) => service.name === 'flaky-svc');
+        return [entry?.status, entry?.restarting];
+      };
+      assertEquals(await listed(), ['failed', true]);
+      assertStringIncludes(await client.execString('JSON_OUTPUT=0 service-list'), 'restarting');
+      assertStringIncludes(await client.execString('JSON_OUTPUT=0 service-status flaky-svc'), 'Status: restarting');
+      await cmd.shouldSucceed('service stop flaky-svc');
+      assertEquals(await listed(), ['stopped', undefined]);
+      assertEquals(waiting.hangup.signal.aborted, true);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assertEquals(manager.get('flaky-svc'), undefined);
+
+      await cmd.shouldSucceed('service disable flaky-svc');
+      await cmd.shouldSucceed('service remove flaky-svc');
+    });
+
+    await t.step('a start that throws leaves the service failed, and in health', async () => {
+      await client.exec('mkdir -p /opt/unstartable-svc /var/logs/services/unstartable-svc');
+      await client.exec('mkfile /opt/unstartable-svc/start.sh && chmod 755 /opt/unstartable-svc/start.sh');
+      // A plain file where the log node belongs makes the start itself throw
+      await client.exec('mkfile /var/logs/services/unstartable-svc/stderr.log');
+      await cmd.shouldSucceed('service add unstartable-svc /opt/unstartable-svc');
+      await cmd.shouldSucceed('service enable unstartable-svc');
+      await cmd.shouldFail('service start unstartable-svc');
+
+      assertEquals((await client.execJson<{ status: string }>('service status unstartable-svc')).status, 'failed');
+      const { checks } = await client.execJson<HealthAnswer>('health');
+      assertStringIncludes(checks.find((check) => check.name === 'service unstartable-svc')?.reason ?? '', 'could not be started');
+
+      await cmd.shouldSucceed('service disable unstartable-svc');
+      await cmd.shouldSucceed('service remove unstartable-svc');
+    });
+
+    await t.step('an enabled service whose files are missing is failed, and in health, until they are back', async () => {
+      const checkOf = async () => (await client.execJson<HealthAnswer>('health')).checks.find((check) => check.name === 'service bare-svc');
+      const statusOf = async () => (await client.execJson<ServiceEntry[]>('service-list')).find((service) => service.name === 'bare-svc')?.status;
+      await client.exec('mkdir -p /opt/bare-svc && echo "sleep 3600" > /opt/bare-svc/start.sh');
+      await cmd.shouldSucceed('service add bare-svc /opt/bare-svc');
+      await cmd.shouldSucceed('service enable bare-svc');
+
+      await cmd.shouldSucceed('rm /opt/bare-svc/start.sh');
+      await cmd.shouldSucceed('service start-all');
+      assertEquals(await statusOf(), 'failed');
+      assertStringIncludes((await checkOf())?.reason ?? '', 'could not be started');
+
+      await client.exec('echo "sleep 3600" > /opt/bare-svc/start.sh');
+      await cmd.shouldSucceed('service start bare-svc');
+      assertEquals([await statusOf(), await checkOf()], ['running', undefined]);
+      await cmd.shouldSucceed('service stop bare-svc');
+
+      await cmd.shouldSucceed('rm -rf /opt/bare-svc');
+      assertStringIncludes((await client.exec('service start bare-svc')).error ?? '', 'leads nowhere');
+      assertEquals([await statusOf(), (await checkOf())?.state], ['failed', 'fail']);
+
+      await cmd.shouldSucceed('service disable bare-svc');
+      assertEquals(await checkOf(), undefined);
+      await cmd.shouldSucceed('service remove bare-svc');
+      assertEquals(harness.serviceManager?.get('bare-svc'), undefined);
+
+      await cmd.shouldFail('service restart no-such-svc');
+      assertEquals(harness.serviceManager?.get('no-such-svc'), undefined);
     });
 
     await t.step('stopping a loop service ends the loop, not just the command it is in', async () => {
@@ -285,7 +425,7 @@ Deno.test({
       await cmd.shouldSucceed('service add loop-svc /opt/loop-svc');
       await cmd.shouldSucceed('service enable loop-svc');
       await cmd.shouldSucceed('service start loop-svc');
-      await waitFor(async () => (await client.execString('cat /tmp/loop-heartbeat')).trim().length > 0, 'the first pass');
+      await waitFor(async () => (await client.exec('test -s /tmp/loop-heartbeat')).success, 'the first pass');
 
       const started = Date.now();
       await cmd.shouldSucceed('service stop loop-svc');
@@ -318,7 +458,7 @@ Deno.test({
       await cmd.shouldSucceed('service add workers-svc /opt/workers-svc');
       await cmd.shouldSucceed('service enable workers-svc');
       await cmd.shouldSucceed('service start workers-svc');
-      await waitFor(async () => (await client.execString('cat /tmp/workers')).includes('waiting'), 'the workers to start');
+      await waitFor(async () => (await client.exec('test -s /tmp/workers')).success, 'the workers to start');
 
       const { shell } = harness.serviceManager!.get('workers-svc')!;
       const running = () => cem.states().filter((state) => state.state === 'running' && state.opts?.tty === shell);

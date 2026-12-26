@@ -6,13 +6,14 @@ import type { AccessInfo, AccessSetResult } from '@ein/api';
 import type { MediaSelection } from '../../hooks/useMediaSelection.ts';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import { useShare } from '../../hooks/useShare.ts';
+import { focusToReturnTo } from '../../lib/focus-return.ts';
 import { countOf } from '../../lib/count-of.ts';
 import { buildReferenceCommand, buildShareCommand, openingDraft, type ShareDraft } from '../../lib/share.ts';
 import { shq } from '../../lib/shquote.ts';
 import type { MediaItem } from '../../signals/album.ts';
 import { notify } from '../../signals/notify.ts';
 import { noteSharingChanged } from '../../signals/share.ts';
-import { isHiddenMedia, isOwnPrivateMedia, makeNotPrivate, mayHide, mayMakePrivate, openMakePrivate, setHidden } from '../../signals/private-media.ts';
+import { isHiddenMedia, isOwnPrivateMedia, makeNotPrivate, mayHide, mayMakePrivate, openMakePrivateFrom, setHidden } from '../../signals/private-media.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
@@ -240,10 +241,12 @@ export function PrivateSelectionAction({ selection, items, expand, onApplied }: 
 
   const shared = selected.filter((item) => !isOwnPrivateMedia(item.ownership));
   const open = async () => {
+    // Before the wait: by then the menu item pressed is gone, and a button that loads has lost focus.
+    const returnTo = focusToReturnTo();
     setBusy(true);
     try {
       const paths = await pathsFor(shared, expand);
-      openMakePrivate({
+      openMakePrivateFrom(returnTo, {
         paths,
         // Counted as changed: a stack's members with its front.
         noun: paths.length === 1 ? `this ${nounFor(shared, 1).replace(/^1 /, '')}` : nounFor(shared, paths.length),

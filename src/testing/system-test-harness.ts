@@ -142,6 +142,8 @@ export type SystemTestOptions = {
   boot?: boolean;
   /** back the file registry with this disk directory instead of memory (needed when external tools must read node content) */
   fileRoot?: string;
+  /** with `fileRoot`, keep the volatile tier in this directory instead of there */
+  volatileRoot?: string;
   /** mount the data VFS at `/` under a router-only root, as EiN does */
   rootMount?: boolean;
   /** keep the nodes, the db file tier and the queues in PostgreSQL tables instead of memory (not with `fileRoot` or `rootMount`) */
@@ -225,6 +227,7 @@ export class SystemTestHarness {
 
     const vfs = this.options.pg ? await createPgTestVfs(routerManager, this.options.pg) : (await createMemoryTestVfs(routerManager, {
       fileRoot: this.options.fileRoot,
+      volatileRoot: this.options.volatileRoot,
       rootMount: this.options.rootMount,
     })).vfs;
     this.vfs = vfs;

@@ -2,8 +2,10 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { PIPELINES_PATH } from '../../../../lib/paths.ts';
 import { basename, dirname, join, resolve } from '@std/path';
 import { toText } from '@std/streams/to-text';
-import { shq } from '../../../../lib/shell-quote/mod.ts';
+import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
+import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
+import { keepDefinition } from '../../../pipeline/away.ts';
 import { parsePipeline } from '../../../pipeline/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -47,17 +49,25 @@ export const pipelineDefine = async (cmd: Command): CmdReturn => {
   await cmd.sys.vfs.ensure(cmd.access, NODE_TYPE_DIRECTORY, pipelinesPath, 'definitions');
   await cmd.sys.vfs.ensure(cmd.access, NODE_TYPE_DIRECTORY, pipelinesPath, 'instances');
 
-  // A definition is a link to its YAML. One left pointing at a YAML that is gone, as a module's
-  // update leaves it, is replaced too.
+  // A definition is a link to its YAML. One already there is pointed at this YAML in place, so that
+  // the engine never finds the pipeline undefined, which would drop the triggers waiting for it.
   const linkPath = join(defsPath, def.name);
-  if (await cmd.sys.vfs.exists(cmd.access, linkPath, { follow: false })) {
-    if (!cmd.json) await cmd.write(`Pipeline '${def.name}' already defined, updating\n`);
-    await cmd.sys.vfs.unlink(cmd.access, linkPath, defsPath, { readlink: true });
-  }
-
-  const linked = await cmd.execute(`ln -s ${shq(yamlPath)} ${shq(linkPath)}`);
-  if (linked.code !== 0) {
-    await cmd.writeError(`pipeline-define: cannot link ${linkPath}: ${linked.stderr.trim()}\n`);
+  try {
+    await keepDefinition(cmd.sys.vfs, cmd.access, linkPath, yamlContent);
+    const there = await cmd.sys.vfs.exists(cmd.access, linkPath, { follow: false });
+    if (there && !cmd.json) await cmd.write(`Pipeline '${def.name}' already defined, updating\n`);
+    if (there && (await cmd.sys.vfs.get(cmd.access, linkPath, { readlink: true })).props.softlink) {
+      await cmd.sys.vfs.update(cmd.access, linkPath, { readlink: true, props: { softlink: yamlPath } });
+    } else {
+      if (there) await cmd.sys.vfs.unlink(cmd.access, linkPath, defsPath, { readlink: true });
+      await cmd.sys.vfs.create(cmd.access, NODE_TYPE_SOFTLINK, defsPath, def.name, {
+        props: { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o777, softlink: yamlPath },
+      });
+    }
+    // A link to a hidden node is listed only to whoever may read it.
+    await matchLinkAccess(cmd.sys.vfs, [yamlPath]);
+  } catch (error) {
+    await cmd.writeError(`pipeline-define: cannot link ${linkPath}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
   if (cmd.json) {

@@ -1,5 +1,5 @@
 /**
- * readTail's window boundary.
+ * readTail's window boundary, and readRange telling a log that is not there from one that cannot be read.
  *
  * The window ends at the newest entry. Being a tick stale is invisible on a
  * CPU gauge and fatal for anything that only exists in the latest sample, such
@@ -7,8 +7,8 @@
  */
 
 import { LOGS_PATH } from '../../paths.ts';
-import { assertEquals } from '@std/assert';
-import { readTail } from '../read.ts';
+import { assertEquals, assertRejects } from '@std/assert';
+import { readRange, readTail } from '../read.ts';
 import { createTestVfs } from '../../../testing/mod.ts';
 import type { NodeVFS } from '../../../vfs/node-vfs.ts';
 import { ADMIN_ACCESS } from '../../access/mod.ts';
@@ -66,6 +66,21 @@ Deno.test('readTail: a missing log is an empty series, not a failure', async () 
   const ctx = await createTestVfs();
   try {
     assertEquals(await readTail(ctx.vfs, ADMIN_ACCESS, `${LOGS_PATH}/nope`, 10), []);
+  } finally {
+    await ctx.dispose();
+  }
+});
+
+Deno.test('readRange: a missing log is an empty series, one that cannot be opened a failure', async () => {
+  const ctx = await createTestVfs();
+  try {
+    await seed(ctx.vfs, 3);
+    const latest = (path: string) => readRange<{ n: number }>(ctx.vfs, ADMIN_ACCESS, path, { limit: 1 });
+    assertEquals((await latest(`${LOGS_PATH}/series`)).map((sample) => sample.value.n), [3]);
+    assertEquals(await latest(`${LOGS_PATH}/nope`), []);
+    assertEquals(await latest(LOGS_PATH), [], 'not a log');
+    ctx.vfs.open = () => Promise.reject(new Error('connection lost'));
+    await assertRejects(() => latest(`${LOGS_PATH}/series`), Error, 'connection lost');
   } finally {
     await ctx.dispose();
   }

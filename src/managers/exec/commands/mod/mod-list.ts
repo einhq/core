@@ -10,6 +10,7 @@ import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 import type { ModuleEntry } from '../../../../lib/api/mod.ts';
+import { awayFolder, awayProblem } from '../../../../modules/away.ts';
 
 /** The names in a module's directory, of one node type or any; none when it has no such directory. */
 const namesIn = async (cmd: Command, path: string, type?: string): Promise<string[]> => {
@@ -19,6 +20,26 @@ const namesIn = async (cmd: Command, path: string, type?: string): Promise<strin
   } catch {
     return [];
   }
+};
+
+/** The entry of an installed module whose folder is away, of which only the name and whom it is for are known; nothing for any other. */
+const awayEntry = async (cmd: Command, name: string): Promise<ModuleEntry | undefined> => {
+  const folder = await awayFolder(cmd.sys.vfs, name);
+  if (folder === undefined || !await mayUseModule(cmd.sys.vfs, cmd.access, name)) return undefined;
+  const groups = await readModuleGroups(cmd.sys.vfs, name);
+  return {
+    name,
+    version: null,
+    dependencies: {},
+    path: join(cmd.env.MOD_PATH, name),
+    commands: [],
+    webUis: [],
+    services: [],
+    routes: [],
+    setup: { ok: false, at: moduleSetupOf(name)?.at ?? Date.now(), problems: [awayProblem(name, folder)] },
+    away: true,
+    ...(groups.length > 0 ? { groups } : {}),
+  };
 };
 
 export const modList = async (cmd: Command): CmdReturn => {
@@ -31,7 +52,8 @@ export const modList = async (cmd: Command): CmdReturn => {
     const children = await cmd.sys.vfs.children(cmd.access, cmd.env.MOD_PATH);
 
     // A module is a directory, or a link to one: on a host running dev modules every module is a
-    // softlink into the mounted checkout. A link with no mod.json behind it is skipped below.
+    // softlink into the mounted checkout. A link with no mod.json behind it is skipped below, but for
+    // an installed module's whose folder is away.
     const directories = children.filter((n) => n.node.type === NODE_TYPE_DIRECTORY || n.node.type === NODE_TYPE_SOFTLINK);
 
     if (cmd.json) {
@@ -39,7 +61,11 @@ export const modList = async (cmd: Command): CmdReturn => {
       for (const dir of directories) {
         const modulePath = join(cmd.env.MOD_PATH, dir.name);
         const manifest = await readModJson(cmd.sys.vfs, cmd.access, modulePath);
-        if (!manifest) continue;
+        if (!manifest) {
+          const away = await awayEntry(cmd, dir.name);
+          if (away) modules.push(away);
+          continue;
+        }
         const name = manifest.name || dir.name;
         if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
         const installed = await readInstallRecord(cmd.sys.vfs, cmd.access, modulePath);
@@ -79,6 +105,16 @@ export const modList = async (cmd: Command): CmdReturn => {
       const manifest = await readModJson(cmd.sys.vfs, cmd.access, modulePath);
 
       if (!manifest) {
+        const away = await awayEntry(cmd, dir.name);
+        if (!away) continue;
+        foundModules++;
+        await cmd.write(`${away.name} [folder missing]\n`);
+        if (flags.long) {
+          for (const problem of away.setup!.problems) await cmd.write(`  Problem: ${problem}\n`);
+          await cmd.write(`  Path: ${modulePath}\n`);
+          if (away.groups) await cmd.write(`  For groups: ${away.groups.join(', ')}\n`);
+          await cmd.write('\n');
+        }
         continue;
       }
 

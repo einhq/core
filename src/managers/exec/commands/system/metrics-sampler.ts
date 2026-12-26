@@ -326,26 +326,11 @@ const sampleGrowth = async (
   };
 };
 
-/**
- * The bytes of the file nodes per storage tier, by the rule `tierOf` routes them with: an explicit
- * `tier` attr, else a derivative that is not frozen is volatile, and everything else is on disk.
- * An attr group counts only the nodes that have the attr, so the explicit tiers are one query and
- * the rest are split by two totals.
- */
-export const sampleTierBytes = async (vfs: NodeVFS): Promise<NonNullable<NodesEntry['tierBytes']>> => {
-  const total = async (where: AttrCondition[]) => (await vfs.aggregate(ADMIN_ACCESS, { types: ['file'], where, group: [{ column: 'type' }], sum: 'size' }))[0]?.sum ?? 0;
-
-  const routed: AttrCondition = { ref: 'tier', op: 'missing' };
-  const [explicit, implicit, volatile] = await Promise.all([
-    vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ ref: 'tier' }], sum: 'size' }),
-    total([routed]),
-    total([routed, { ref: 'sourceId', op: 'exists' }, { ref: 'frozen', op: 'ne', value: true }]),
-  ]);
-
-  const bytes: NonNullable<NodesEntry['tierBytes']> = { disk: implicit - volatile, volatile };
-  for (const bucket of explicit) {
-    const tier = bucket.key[0] as FileTier;
-    bytes[tier] = (bytes[tier] ?? 0) + (bucket.sum ?? 0);
+/** The bytes of the file nodes per storage tier; `disk` and `volatile` are there even when they hold none. */
+export const sampleTierBytes = async (vfs: Pick<NodeVFS, 'aggregate'>): Promise<NonNullable<NodesEntry['tierBytes']>> => {
+  const bytes: NonNullable<NodesEntry['tierBytes']> = { disk: 0, volatile: 0 };
+  for (const bucket of await vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'tier' }], sum: 'size' })) {
+    bytes[bucket.key[0] as FileTier] = bucket.sum ?? 0;
   }
   return bytes;
 };

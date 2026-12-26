@@ -2,7 +2,7 @@ import { setRcEntry, validateConfigValue } from '../../../../lib/config/mod.ts';
 import type { ConfigWriteAnswer } from '../../../../lib/api/config.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { resolveEntries, shownValue, writableOptions, writeOptions } from './store.ts';
+import { readBackEntries, shownValue, writableOptions, writeOptions } from './store.ts';
 
 /**
  * The settings a call names, as key and value: `KEY=VALUE` for each of several, or `KEY VALUE`
@@ -47,7 +47,7 @@ export const configSet = async (cmd: Command): CmdReturn => {
 
   try {
     const { restarted, failed, notes } = await writeOptions(cmd, options.map((option, index) => ({ option, edit: (text) => setRcEntry(text, option.key, values[index][1]) })));
-    const entries = await resolveEntries(cmd);
+    const entries = await readBackEntries(cmd);
     // A key is never said back: what was typed may be on a screen someone else sees.
     const settings = options.map((option) => entries.find((entry) => entry.key === option.key)!);
 

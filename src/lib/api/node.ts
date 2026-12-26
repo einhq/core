@@ -71,3 +71,41 @@ export type TarListEntry = {
   /** What a symlink points at, or the entry a hard link names. */
   linkname?: string;
 };
+
+/**
+ * `volatile-check`: the files made from others on the volatile tier, each asked whether its bytes
+ * are there.
+ */
+export type VolatileCheck = {
+  /** Files asked about. */
+  checked: number;
+  /** Files whose bytes are gone or cut short, now empty nodes marked `lostAt`; with `-n` those that would be. */
+  lost: number;
+  /** Files marked by an earlier check whose bytes are there again: as they were. */
+  back: number;
+  /** Files that could not be asked about, or not marked: left as they are. */
+  failed: number;
+  /** False when the run was stopped, met a file that was being written, or was not due (`--if-due`). */
+  complete: boolean;
+  /** With `--if-due`, when the last check ended (ISO 8601), when that is why nothing was checked. */
+  checkedAt?: string;
+};
+
+/**
+ * `tier-repair`: the files made from others, versions and renditions, whose bytes nothing makes again
+ * and that are not recorded as being on the disk tier.
+ */
+export type TierRepair = {
+  /** Files made from others that were looked at. */
+  checked: number;
+  /** Files whose bytes were on the volatile tier and are on the disk tier now; without `--apply` those that would be. */
+  moved: number;
+  /** Bytes of the files in `moved`. */
+  bytes: number;
+  /** Files whose bytes were on the disk tier already, and that say so now; without `--apply` those that would. */
+  recorded: number;
+  /** Files whose bytes are nowhere, or that could not be moved: left as they are. */
+  failed: number;
+  /** False when the run was stopped, or left a file for later that was written just now. */
+  complete: boolean;
+};

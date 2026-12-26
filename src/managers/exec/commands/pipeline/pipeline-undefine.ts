@@ -10,6 +10,7 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { dirname, join } from '@std/path';
 import { PIPELINES_PATH } from '../../../../lib/paths.ts';
+import { forgetDefinition } from '../../../pipeline/away.ts';
 import { cancelInstance, instancesRoot } from './lib.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -51,6 +52,7 @@ export const pipelineUndefine = async (cmd: Command): CmdReturn => {
 
   try {
     await cmd.sys.vfs.unlink(cmd.access, linkPath, dirname(linkPath), { readlink: true });
+    await forgetDefinition(cmd.sys.vfs, cmd.access, linkPath);
     const cancelled = await cancelLiveInstances(cmd, name);
     if (cmd.json) {
       await cmd.writeJSON({ ok: true, cancelled });

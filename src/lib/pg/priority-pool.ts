@@ -37,6 +37,7 @@
 
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import { createLogger } from '../../managers/logger/mod.ts';
+import { reportLostConnections } from './lost-connections.ts';
 import { currentWorkClass, type PgWorkClass } from './work-class.ts';
 
 type PriorityPoolConfig = PoolConfig & {
@@ -136,10 +137,7 @@ export class PriorityPool extends Pool {
     this.on('connect', (client: PoolClient) => client.on('drain', () => this.quietSince.set(client, performance.now())));
     this.on('release', (_err: Error | undefined, client: PoolClient) => this.settle(client));
 
-    // A client that is not checked out — idle, or being closed after a release — reports a lost
-    // connection here, and the driver has already removed it. Unheard, the event is thrown and
-    // takes the process down with it; the next acquisition opens a fresh connection anyway.
-    this.on('error', (err: Error) => logger.warn('idle connection lost', { error: err.message }));
+    reportLostConnections(this, logger);
   }
 
   override connect(): Promise<PoolClient>;

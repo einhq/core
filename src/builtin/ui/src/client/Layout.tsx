@@ -45,7 +45,7 @@ import {
 import { pageTitle } from './signals/page-subject.ts';
 import { navArranging } from './signals/nav-arrange.ts';
 import { loadRenditions } from './signals/renditions.ts';
-import { checkSession, watchSession } from './signals/session-check.ts';
+import { checkSession, joinSignInElsewhere, watchSession } from './signals/session-check.ts';
 import { watchSignInChanges } from './signals/sign-in-channel.ts';
 import { takeTerminalHandover } from './signals/user.ts';
 import { HEADER_HEIGHT, PHONE_HEADER_HEIGHT, usePhone } from '@ein/ui/hooks';
@@ -189,6 +189,8 @@ function Frame({ children }: Props) {
   }, [arranging]);
 
   useEffect(() => {
+    // Loaded while another tab takes up a sign-in: this page is signed in with it.
+    void joinSignInElsewhere();
     initShellClient();
   }, []);
 

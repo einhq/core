@@ -53,6 +53,12 @@ function TriggerCard({ trigger }: { trigger: PipelineTriggerSummary }) {
           : <Badge variant='light' size='sm' tt='none' ff='monospace'>{trigger.event} {trigger.nodeType}</Badge>}
       </Group>
 
+      {trigger.under && (
+        <Condition icon={<IconFilter size={14} />} color='blue'>
+          Only under <Code>{trigger.under}</Code>
+        </Condition>
+      )}
+
       {Object.entries(trigger.match ?? {}).map(([field, globs]) => (
         <Condition key={field} icon={<IconFilter size={14} />} color='blue'>
           Only when <FieldGlobs field={field} globs={globs} />

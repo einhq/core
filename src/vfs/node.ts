@@ -28,8 +28,10 @@ export type NodeSpecialProps = {
 
   /**
    * Physical storage tier for a file's bytes ('disk' | 'volatile' | 'db').
-   * Set once at creation and immutable thereafter: the bytes physically live on
-   * the tier they were first written to, so changing this would strand them.
+   * Set at creation, and never by what an update gives: the bytes physically live on the tier they
+   * were first written to, so changing this alone would strand them. `NodeVFS.moveToDisk` moves
+   * both, and so does an update of `sourceId` or `frozen` that would have them looked for on another
+   * tier: to the disk tier, or it records that tier where they are there.
    * When unset it is derived from `sourceId`/`frozen` (see tierOf).
    */
   tier?: FileTier;

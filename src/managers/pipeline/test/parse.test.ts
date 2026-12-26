@@ -316,3 +316,17 @@ Deno.test('parse: coalesce and debounceMs are carried and validated', () => {
   assertThrows(() => parsePipeline(withEntryPoint('  debounceMs: -1')), Error, 'non-negative');
   assertThrows(() => parsePipeline(withEntryPoint('  debounceMs: soon')), Error, 'non-negative');
 });
+
+Deno.test('parse: under is a folder by its path', () => {
+  assertEquals(parsePipeline(withTrigger('  on: x', '  under: /home/anna')).triggers[0].under, '/home/anna');
+  assertThrows(() => parsePipeline(withTrigger('  on: x', '  under: Photos')), Error, 'under must be the path of a folder');
+  assertThrows(() => parsePipeline(withTrigger('  on: x', '  under: [/a, /b]')), Error, 'under must be the path of a folder');
+});
+
+Deno.test('parse: announces takes a fact or a list of them, never a pattern', () => {
+  const announcing = (value: string) => parsePipeline(`${withTrigger('  on: x')}\nannounces: ${value}\n`);
+  assertEquals(announcing('media.metadata.extracted').announces, ['media.metadata.extracted']);
+  assertEquals(announcing('[a.b, c.d, a.b]').announces, ['a.b', 'c.d']);
+  assertEquals(parsePipeline(withTrigger('  on: x')).announces, undefined);
+  for (const wrong of ['media.#', '[a.b, 3]', "''", '{a: b}']) assertThrows(() => announcing(wrong), Error, 'invalid announces');
+});

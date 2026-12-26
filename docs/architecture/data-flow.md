@@ -306,7 +306,7 @@ longer leads to that node, it looks the node up (`subjectPath`), announces it ag
 (`announceAgain`) and cancels the run, which the new one replaces and starts over. Paths in the
 event's data that moved along are rewritten (`eventAt`). The node is not announced when it is
 deleted or in a trash, nor where the pipeline's triggers do not take it: `takesPlace` reads their
-`nodePath`, `unless` and `wants`. `pipeline rerun` and `pipeline heal` find a moved node the same way.
+`under`, `nodePath`, `unless` and `wants`. `pipeline rerun` and `pipeline heal` find a moved node the same way.
 
 `CFG_PIPELINE_ENTRY_ADMISSION_PERCENT` optionally reserves a percentage of these claims for
 definitions declaring `options.entryPoint`. It uses fractional credit rather than a burst, so
@@ -353,6 +353,26 @@ re-read against the _current_ definitions at claim time, so one that sat across 
 reload builds from the steps that exist now; one whose pipeline is gone is completed
 as skipped rather than retried forever. `pipeline start` / `pipeline rerun` still
 create instances directly (`createInstanceFromDef`), bypassing the pool.
+
+**A definition that is away holds its work.** A definition is a link to its YAML. One that leads
+nowhere, as while the folder of an installed module is on a disk that is not mounted, is away, not
+undefined ([away.ts](../../src/managers/pipeline/away.ts)). So is one whose YAML is there and whose module
+depends, directly or through another, on an installed module whose folder is missing: its steps need that
+module's code. Its triggers stay `ready` in the pool
+(every claim leaves its kind out, `exceptKinds`), and its runs stay as they are, `running` included, outside
+the count of open instances: recovery passes them by and no advance touches them. A pool worker that claims one of its
+steps hands the job back unrun, for ten minutes, and goes on with the kind's other jobs. What comes meanwhile is matched by the YAML
+`pipeline define` keeps in `/var/pipelines/kept`, which only an administrator reads or writes, since the engine
+runs what it says; a `filter` that exits 127 then takes the event, and a step whose `condition` does stays
+pending, since the command they ask may be gone too. A trigger for a subject with a held run is folded into that run, whatever its `coalesce`, and
+announced again when the run ends. A definition made before core kept the YAML matches nothing once the
+engine has started while it is away, and its waiting triggers and runs are held all the same. Nothing announces a folder that goes
+missing or comes back, so the engine looks each minute whether any definition went away, and reads them
+again when one did and for as long as one is; an inline step that starts before it has looked fails, and
+`pipeline heal` runs it again once the folder is back. Once one is back, its triggers are claimed and its runs
+recovered as after a restart. A definition that is there and fails to be read or parsed stays as it was
+read last, or is held when it never was. Any definition whose file is missing is held so, one an administrator
+made by hand too, until `pipeline undefine` drops it.
 
 **An instance is `running` only while something is executing.** The two live states are
 `running` and `queued`, and they differ on whether any step is on a core this instant:
@@ -713,19 +733,22 @@ already-running inline and delegated pipeline steps without restarting either se
 when anything under `/var/pipelines/definitions` changes, so `pipeline define` (or a post-boot
 `mod setup`) takes effect without an engine restart.
 
-One definition can carry a `triggers:` list. Each alternative has its own `match`,
+One definition can carry a `triggers:` list. Each alternative has its own `under`, `match`,
 `unless`, `wants`, `filter`, `skipIf*`, `allowDerived`, variable overrides and scheduling priority; the
 first matching alternative starts the pipeline. The singular `trigger:` form is the
 same model with one alternative, and alternatives that differ only in their event share
 the rest through a YAML anchor (`- <<: *trigger` then `event: moved`, as `document-index`
-does). The guards run cheapest first. `match` (start only when every key's glob matches) and
+does). The guards run cheapest first. `under` (start only for a node in this folder, the folder
+itself included), `match` (start only when every key's glob matches) and
 `unless` (skip when every key's glob matches) are declarative and cost no process: a key names
 a variable of the trigger env below in camel case, `$EVENT_<NAME>` before `$<NAME>`, so
 `mimetype` reads a fact's `$EVENT_MIMETYPE` and a VFS event's `$MIMETYPE`, and `nodePath` the
 `$NODE_PATH` of both; a list of globs matches when any does. In a path key (`nodePath`, any key
 named `path` or ending in `Path`) `*` matches within one name and `**` crosses `/`, so
 `/home/*/staging/**` is each user's staging inbox and not a folder named `staging` deeper in a
-home; in any other key `*` crosses `/` as in a shell `case`. `wants` names the families of work
+home; in any other key `*` crosses `/` as in a shell `case`. These rules are
+[event-match.ts](../../src/lib/api/event-match.ts), exported in `@ein/client` and `@ein/api`, and the automation
+module's Event and File nodes match by them too. `wants` names the families of work
 the trigger starts (`wants: renditions`, or a list meaning any of them), and the trigger is skipped
 when the subject's folder wants none of them: the nearest directory above it with a `processing`
 attr decides, read from a kept list of those directories (`src/lib/processing.ts`, and "Which
@@ -735,6 +758,11 @@ last `filter`/`skipIf`, shell scripts run once per candidate event on the engine
 shell. `unless` is what keeps a busy subtree free: `document-index`'s `unless` on `nodePath`
 (`/var`, `/tmp`, dotfiles and the trash among others) makes a write there cost no shell
 evaluation.
+`announces` lists the facts that follow from what the pipeline's steps write, whichever bridge
+announces them (`announces: [media.metadata.extracted]`). The engine ignores it: it is for the map of
+the pipelines on the Work tab, `JSON_OUTPUT=1 pipeline list` carries it, and a fact it names must be one some
+pipeline waits for (`module-boundary.test.ts`).
+
 A **fact** trigger exports `$NODE_PATH`
 (the subject), `$EVENT_TYPE`, `$EVENT_ID`, `$EVENT_SOURCE`, `$EVENT_DATA` (the whole
 `data` as JSON) and each `data` key as `$EVENT_<UPPER_SNAKE>`. A **VFS** trigger
@@ -898,15 +926,16 @@ Management commands:
   failures included, then the directory with its banked total, so `pipeline-overview` stops
   listing the old name. The first prune that finds a definition missing only marks the
   directory (`undefinedSince`); one at least 10 minutes later retires it if it is still
-  missing, rechecking before each page. `pipeline define` unlinks and relinks a definition,
-  and `mod setup` redefines every pipeline it ships, so a definition seen missing once may be
-  in that gap.
+  missing, rechecking before each page, since one seen missing once may be on its way back.
+  `pipeline define` points a definition that is there at its YAML in place, so `mod setup`, which
+  redefines every pipeline its module ships, never leaves one undefined for a moment.
 - `pipeline heal [--apply] [--now]` — run failed instances again once their cause may have
   passed (ein/core#515). Each is rerun after a wait that grows with every heal (1 h,
   6 h, 24 h) through the same path as `pipeline rerun`, the count carried on the new instance
   as `healAttempts`; one that fails through all of them is marked `needsPerson` and not looked
   at again. A step that failed on its input (`cause: 'input'`) is never rerun, nor an instance
-  of a pipeline no longer defined (`retired` in the report), which the prune retires. `--now`
+  of a pipeline no longer defined (`retired` in the report), which the prune retires. Those of a
+  pipeline whose definition is away are left out of the query, so they take none of its `--limit`. `--now`
   skips the waits, for a cause known to have passed. The `pipeline-pruner` service runs
   `pipeline heal --apply` hourly, before it purges and prunes.
 - `pipeline undefine <name>` — remove a definition and cancel its running instances at once: an

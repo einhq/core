@@ -9,7 +9,7 @@
  */
 
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { type DiskEntry, type NodesEntry, percent, rate, within } from '../../../../lib/metrics/mod.ts';
+import { type DiskEntry, type DiskSample, netChange, type NodesEntry, percent, type Sample, within } from '../../../../lib/metrics/mod.ts';
 import type { DatabaseTable, DiskUsage, StorageTier } from '../../../../lib/api/system.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -17,6 +17,9 @@ import { DAY, fmtBytes, fmtPct, latest, readSeries } from './lib.ts';
 
 /** Disk fills over days, so its trend needs days of history to be worth anything. */
 const DISK_WINDOW_MS = 7 * DAY;
+
+/** The least history a trend is given from: an hour's import or cleaning up says nothing about the days to come. */
+const DISK_MIN_SPAN_MS = DAY;
 
 /** How many of the largest tables are named; the rest of the database is what they leave. */
 const TABLES = 5;
@@ -53,6 +56,29 @@ const databaseUsage = async (cmd: Command): Promise<{ bytes?: number; tables?: D
   }
 };
 
+/**
+ * How much the total size changes from one reading to the next when the disk itself was changed, as
+ * a share of it. Less is drift: a ZFS dataset's total moves with what the rest of its pool takes.
+ */
+const RESIZED = 0.01;
+
+/**
+ * The bytes used on the filesystem `disk` is on, oldest reading first, from when its path came to be
+ * on that device at that size: what another disk held says nothing about this one.
+ */
+const usedOn = (disk: DiskSample, samples: Sample<DiskEntry>[]): Sample<number>[] => {
+  const used: Sample<number>[] = [];
+  let before: DiskSample | undefined;
+  for (const sample of samples) {
+    const match = sample.value.find((entry) => entry.tier === disk.tier && entry.path === disk.path);
+    if (!match) continue;
+    if (before && (match.device !== before.device || Math.abs(match.totalBytes - before.totalBytes) > RESIZED * before.totalBytes)) used.length = 0;
+    used.push({ at: sample.at, value: match.totalBytes - match.freeBytes });
+    before = match;
+  }
+  return used;
+};
+
 export const readDiskUsage = async (cmd: Command): Promise<DiskUsage> => {
   const [diskAll, nodes, database] = await Promise.all([
     readSeries<DiskEntry>(cmd, 'disk', 700), // 15min -> ~7.3d, the growth trend
@@ -64,13 +90,7 @@ export const readDiskUsage = async (cmd: Command): Promise<DiskUsage> => {
 
   const tiers: StorageTier[] = [];
   for (const disk of latest(diskAll) ?? []) {
-    // Free space falling is the interesting direction, so the trend is measured
-    // on *used* bytes — `rate` refuses to report a counter going backwards, and
-    // a tier being written to is exactly free space going down.
-    const usedPerMs = rate(diskWindow, (entry) => {
-      const match = entry.find((sample) => sample.path === disk.path);
-      return match ? match.totalBytes - match.freeBytes : undefined;
-    });
+    const usedPerMs = netChange(usedOn(disk, diskWindow), DISK_MIN_SPAN_MS);
 
     tiers.push({
       ...disk,

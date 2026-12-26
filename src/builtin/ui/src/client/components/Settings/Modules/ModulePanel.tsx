@@ -4,7 +4,7 @@ import { type CSSProperties, type ReactNode, useState } from 'react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { Link } from 'react-router-dom';
 import { tryParse } from '@std/semver';
-import type { GroupEntry, ModuleEntry, ModuleInstallJob, NodeTypeReference, ServiceEntry } from '@ein/api';
+import { type GroupEntry, type ModuleEntry, type ModuleInstallJob, type NodeTypeReference, type ServiceEntry, serviceState } from '@ein/api';
 import { useAccessIds } from '../../../hooks/useAccessIds.ts';
 import { useConfig } from '../../../hooks/useConfig.ts';
 import { useIdentities } from '../../../hooks/useIdentities.ts';
@@ -81,7 +81,7 @@ type ModulePanelProps = {
  * version and its state, and its description, a long one cut to three lines that More opens — with
  * its buttons at the top right: Update, which says what it updates to, and Remove for the
  * administrator, and its documentation for everyone; under the tile why its setup failed, when it
- * did, and what `mod outdated` notes of its newer builds. Under that a tab each: Overview, with who has it, what it needs and what needs it, and where
+ * did, or that its folder is missing, and what `mod outdated` notes of its newer builds. Under that a tab each: Overview, with who has it, what it needs and what needs it, and where
  * it came from; Changes, its repository's commits, what an update brings above the installed one,
  * for a module `mod install` fetched; the module's settings views (Set up), as on the System tab, for the administrator;
  * and what it brings — services with their state now, pages, commands, settings and node types. A
@@ -158,8 +158,8 @@ export function ModulePanel({ module, modules, supervisor, onOpenModule, section
         )}
       </Stack>
 
-      {state === 'failed' && (
-        <Alert color='red' variant='light' icon={<IconAlertTriangle size={16} />} title='Its setup failed'>
+      {(state === 'failed' || state === 'away') && (
+        <Alert color='red' variant='light' icon={<IconAlertTriangle size={16} />} title={state === 'away' ? 'Its folder is missing' : 'Its setup failed'}>
           <Stack gap={4}>
             {module.setup!.problems.map((problem) => <Text key={problem} size='sm' ff='monospace' style={{ overflowWrap: 'anywhere' }}>{problem}</Text>)}
           </Stack>
@@ -257,14 +257,15 @@ type ActionsProps = {
  * `mod install` fetched, Update — the newest release when it was installed at one, the newest
  * commit of the branch it was installed from, or another tag's commit again; one installed at a
  * commit stays there and has none — which says what it would update to, or that it is the latest,
- * as `mod outdated` has it; and Remove, which asks in a dialog and says what goes with it. For
- * everyone its documentation: the Docs page's on the module, with the guide's pages on it and
+ * as `mod outdated` has it; and Remove, on one whose folder is missing too, which asks in a dialog
+ * and says what goes with it. For everyone its documentation: the Docs page's on the module, with the guide's pages on it and
  * everything it brings. An update runs on its own, which the tab follows, and waits while another
  * install runs. One that takes other modules along, or leaves a range unmet, says so in a dialog
  * before it starts (`UpdateDialog`), and installs them together.
  */
 function Actions({ module, modules, usedBy, admin, install, update, notes, onStarted, onRemoved, onProblem }: ActionsProps) {
   const record = admin ? module.installed : undefined;
+  const removable = record !== undefined || (admin && module.away === true);
   const pinned = record !== undefined && record.ref === record.commit;
   // A release or a prerelease, `v<version>`, is updated to the newest one this core can run, which `mod install` takes without a ref.
   const release = record?.ref.startsWith('v') === true && tryParse(record.ref.slice(1)) !== undefined;
@@ -324,13 +325,20 @@ function Actions({ module, modules, usedBy, admin, install, update, notes, onSta
           {label}
         </Button>
       )}
-      {record && (
-        <Button size='xs' variant='light' color='red' leftSection={<IconTrash size={16} />} disabled={mine} onClick={() => setAsking(true)}>
+      {removable && (
+        <Button
+          size='xs'
+          variant='light'
+          color='red'
+          leftSection={<IconTrash size={16} />}
+          disabled={mine || (module.away && running !== null)}
+          onClick={() => setAsking(true)}
+        >
           Remove
         </Button>
       )}
       <Button component={Link} to={moduleRoute(module.name)} size='xs' variant='default' leftSection={<IconBook2 size={16} />}>Documentation</Button>
-      {record && <RemoveDialog module={module} usedBy={usedBy} opened={asking} onClose={() => setAsking(false)} onRemoved={onRemoved} />}
+      {removable && <RemoveDialog module={module} usedBy={usedBy} opened={asking} onClose={() => setAsking(false)} onRemoved={onRemoved} />}
       {behind && (
         <UpdateDialog
           opened={confirming}
@@ -433,7 +441,7 @@ function Overview({ module, modules, usedBy, admin, supervisor, onChanged, onOpe
         <Stack gap='lg'>
           <Related
             title='Needs'
-            empty='Core only.'
+            empty={module.away ? 'Not known while its folder is missing.' : 'Core only.'}
             rows={Object.entries(module.dependencies).map(([name, range]) => ({ name, range, entry: modules.find((each) => each.name === name) }))}
             onOpenModule={onOpenModule}
           />
@@ -452,6 +460,8 @@ function Overview({ module, modules, usedBy, admin, supervisor, onChanged, onOpe
             <Fact label='Source'>
               {record
                 ? <Anchor href={record.repository} target='_blank' rel='noreferrer' size='sm' title={record.repository}>{withoutScheme(record.repository)}</Anchor>
+                : module.away
+                ? 'Not known while its folder is missing'
                 : 'Comes with the deployment'}
             </Fact>
             {record && (
@@ -524,7 +534,8 @@ type AvailableToProps = { module: ModuleEntry; usedBy: ModuleEntry[]; admin: boo
  * Who the module is for: everyone, or the groups it is kept to (`mod groups`), whose members alone
  * have its commands, its entries in the navigation and its pages; administrators have every
  * module. For the administrator the groups it may be kept to are boxes to tick, each with its
- * picture and what it is for, saved as each is ticked; none ticked is everyone.
+ * picture and what it is for, saved as each is ticked; none ticked is everyone. One whose folder is
+ * missing cannot be set up for others, so it only says who has it.
  */
 function AvailableTo({ module, usedBy, admin, onChanged }: AvailableToProps) {
   const { users, groups } = useIdentities();
@@ -538,7 +549,7 @@ function AvailableTo({ module, usedBy, admin, onChanged }: AvailableToProps) {
   const exposed = chosen.length > 0 ? usedBy.filter((entry) => !entry.groups?.length) : [];
   const summary = saved.length > 0 ? `Members of ${saved.join(', ')}, and administrators.` : 'Everyone who signs in.';
 
-  if (!admin) {
+  if (!admin || module.away) {
     return (
       <PanelSection title='Available to'>
         <Text size='sm'>{summary}</Text>
@@ -641,8 +652,8 @@ function Services({ module }: { module: ModuleEntry }) {
               <Table.Td style={{ whiteSpace: 'nowrap' }}>
                 {service
                   ? (
-                    <Badge size='sm' variant='light' color={service.enabled ? SERVICE_STATUS_COLOR[service.status] ?? 'gray' : 'gray'} tt='none'>
-                      {service.enabled ? service.status : 'disabled'}
+                    <Badge size='sm' variant='light' color={service.enabled ? SERVICE_STATUS_COLOR[serviceState(service)] ?? 'gray' : 'gray'} tt='none'>
+                      {service.enabled ? serviceState(service) : 'disabled'}
                     </Badge>
                   )
                   : data

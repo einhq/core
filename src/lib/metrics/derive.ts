@@ -3,8 +3,9 @@
  *
  * One rule underlies all of it: the sampler stores counters, the reader derives
  * rates. That is what lets the sampler restart without losing a series and what
- * makes every rate on the page — CPU %, pool throughput, crawl throughput, disk
- * growth — the same arithmetic instead of four bespoke ones.
+ * makes every rate on the page — CPU %, pool throughput, crawl throughput — the
+ * same arithmetic. Disk use is not a counter, since deleting frees space, so its
+ * trend is `netChange`.
  */
 
 import type { HostCpuTicks } from './host.ts';
@@ -68,6 +69,19 @@ export const rate = <T>(
   if (span < minSpanMs) return undefined;
 
   return (last.value - first.value) / span;
+};
+
+/**
+ * Change per millisecond of a level that goes both ways, such as the space used on a disk: the
+ * newest reading less the oldest, over the time between them, whatever happened on the way.
+ * Negative when it fell; undefined when the readings span less than `minSpanMs`.
+ */
+export const netChange = (readings: Sample<number>[], minSpanMs: number): number | undefined => {
+  if (readings.length < 2) return undefined;
+  const first = readings[0];
+  const last = readings[readings.length - 1];
+  const span = last.at - first.at;
+  return span <= 0 || span < minSpanMs ? undefined : (last.value - first.value) / span;
 };
 
 /**

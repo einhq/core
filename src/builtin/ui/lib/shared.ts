@@ -71,6 +71,7 @@ export const SHARED_PACKAGES = {
   '@hello-pangea/dnd': '*',
   '@preact/signals-react': '*',
   '@preact/signals-react/runtime': '*',
+  '@ein/api': '*',
   '@ein/paths': '*',
 } as const satisfies Record<string, '*' | readonly string[]>;
 
@@ -127,8 +128,8 @@ export const uiRuntime = (): UiRuntime => {
  * Where a module's page sources find what the shell lends, for type-checking them in a core
  * checkout: the kit at the shell's client sources (`kitDir`, relative to the module's root:
  * `../../src/builtin/ui/src/client` from `modules/<name>`), each package at the version core pins
- * (`coreImports`, `deno.jsonc` `imports`). `@ein/paths`, a file of core's, resolves through core's
- * map as it is. Only types depend on this: `ui-build` bundles a module's pages against the runtime,
+ * (`coreImports`, `deno.jsonc` `imports`). `@ein/api` and `@ein/paths`, core's own,
+ * resolve through its map as they are. Only types depend on this: `ui-build` bundles a module's pages against the runtime,
  * never these.
  */
 export const lentTypePaths = (coreImports: Record<string, string>, kitDir: string): Record<string, string> => {

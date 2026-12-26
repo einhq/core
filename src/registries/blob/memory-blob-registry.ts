@@ -1,7 +1,7 @@
 import { createSha256 } from '../../lib/hash/mod.ts';
 import { getMimeFromBuffer } from '../../lib/media/mod.ts';
 import { type Content, contentBytes } from '../content.ts';
-import { ensureResource, type ResourceMode, type ResourceOptions } from '../types.ts';
+import { ensureResource, type ResourceMode, ResourceNotFoundError, type ResourceOptions } from '../types.ts';
 import { MemoryBlobHandle } from './memory-blob-handle.ts';
 import type { BlobIO, BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
 
@@ -50,7 +50,7 @@ export class MemoryBlobRegistry implements BlobRegistryIf {
     const data = this.blobs.get(id);
 
     if (!data) {
-      throw new Error(`resource not found: ${id}`);
+      throw new ResourceNotFoundError(id);
     }
 
     return { size: data.length };

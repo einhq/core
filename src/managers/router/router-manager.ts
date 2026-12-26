@@ -1,4 +1,7 @@
+import { createLogger } from '../logger/mod.ts';
 import type { RelayEventConsumer, RelayEventUnsubscriber, RouterManagerIf } from './types.ts';
+
+const logger = createLogger('router-manager');
 
 type QueuedMessage = {
   routingKey: string;
@@ -9,6 +12,7 @@ export class RouterManager implements RouterManagerIf {
   private consumers = new Set<RelayEventConsumer>();
   private startupQueue: QueuedMessage[] = [];
   private released = false;
+  private releaseWork: (() => Promise<void>)[] = [];
   private decoder = new TextDecoder();
   /** Fanout timers scheduled but not yet fired — see `fanout` and `dispose`. */
   private pending = new Set<ReturnType<typeof setTimeout>>();
@@ -22,6 +26,7 @@ export class RouterManager implements RouterManagerIf {
     for (const timer of this.pending) clearTimeout(timer);
     this.pending.clear();
     this.startupQueue = [];
+    this.releaseWork = [];
     this.consumers.clear();
   }
 
@@ -53,6 +58,15 @@ export class RouterManager implements RouterManagerIf {
     for (const { routingKey, payload } of queued) {
       this.fanout(routingKey, payload);
     }
+
+    for (const work of this.releaseWork.splice(0)) {
+      void work().catch((error) => logger.error('work after the release failed', { error }));
+    }
+  }
+
+  async onRelease(work: () => Promise<void>): Promise<void> {
+    if (this.released) await work();
+    else this.releaseWork.push(work);
   }
 
   private fanout(routingKey: string, payload: unknown): void {

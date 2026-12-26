@@ -54,6 +54,7 @@ export function parsePipeline(yaml: string): PipelineDef {
   }
 
   if (vars !== undefined) def.vars = vars;
+  if (raw.announces !== undefined) def.announces = parseAnnounces(raw.announces);
 
   if (raw.options && typeof raw.options === 'object') {
     const opts = raw.options as Record<string, unknown>;
@@ -151,6 +152,17 @@ function parseEntryPoint(raw: unknown): boolean | EntryPointCoverage {
   return { kinds, marker: value.marker };
 }
 
+/** `announces`: a fact's name or a list of them, dotted words without wildcards. */
+function parseAnnounces(raw: unknown): string[] {
+  const names = Array.isArray(raw) ? raw : [raw];
+  for (const name of names) {
+    if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(name)) {
+      throw new Error(`invalid announces: expected a fact such as media.metadata.extracted, or a list of them, not ${JSON.stringify(name)}`);
+    }
+  }
+  return [...new Set(names as string[])];
+}
+
 function parseTriggers(raw: unknown, declaredVars: Record<string, string> | undefined): PipelineTrigger[] {
   const values = Array.isArray(raw) ? raw : [raw];
   if (values.length === 0) throw new Error('invalid triggers: expected at least one trigger');
@@ -206,6 +218,13 @@ function parseTrigger(
     trigger.nodeType = raw.nodeType;
   } else {
     throw new Error("invalid trigger: expected 'on' (domain event) or 'event' + 'nodeType' (vfs event)");
+  }
+
+  if (raw.under !== undefined) {
+    if (typeof raw.under !== 'string' || !raw.under.startsWith('/')) {
+      throw new Error('invalid trigger: under must be the path of a folder');
+    }
+    trigger.under = raw.under;
   }
 
   if (raw.match !== undefined) trigger.match = parseGlobs(raw.match, 'match');

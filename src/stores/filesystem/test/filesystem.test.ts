@@ -248,6 +248,75 @@ Deno.test('FilesystemStore', async (t) => {
   }
 });
 
+Deno.test('FilesystemStore tells an entry that is not there from one the host cannot tell of', async (t) => {
+  const dir = await Deno.makeTempDir({ prefix: 'filesystem-store-errors-' });
+  await Deno.mkdir(join(dir, 'watched', 'sub'), { recursive: true });
+  await Deno.writeTextFile(join(dir, 'watched', 'f.txt'), 'x');
+
+  const routerManager = new RouterManager();
+  await routerManager.init();
+  routerManager.release();
+  const store = new FilesystemStore({ rootPath: dir });
+  const vfs = new LocalNodeVFS(store, routerManager, { file: new DiskFileRegistry({ rootPath: dir }) });
+
+  /** Do `work` while the host answers for `path` with an error of `code`. */
+  const failing = async (path: string, code: string, work: () => Promise<void>) => {
+    const deno = Deno as { lstat: typeof Deno.lstat; readDir: typeof Deno.readDir };
+    const { lstat, readDir } = deno;
+    const fail = (at: string | URL) => {
+      if (at === join(dir, path)) throw Object.assign(new Error('input/output error'), { code });
+    };
+    deno.lstat = async (at) => {
+      fail(at);
+      return await lstat(at);
+    };
+    deno.readDir = (at) => {
+      fail(at);
+      return readDir(at);
+    };
+    try {
+      await work();
+    } finally {
+      Object.assign(deno, { lstat, readDir });
+    }
+  };
+  const lookup = async (path: string) => (await vfs.get(ADMIN_ACCESS, path)).type;
+
+  try {
+    await vfs.initialize();
+
+    await t.step("a lookup fails with the host's error, and finds the entry the next time", async () => {
+      await failing('watched', 'EIO', async () => {
+        assertEquals((await assertRejects(() => lookup('/watched'))) instanceof NodeNotFoundError, false);
+        assertEquals((await assertRejects(() => vfs.exists(ADMIN_ACCESS, '/watched'))) instanceof NodeNotFoundError, false);
+      });
+      assertEquals([await lookup('/watched'), await vfs.exists(ADMIN_ACCESS, '/watched')], ['directory', true]);
+    });
+
+    await t.step('an error that says there is none is no failure', async () => {
+      for (const code of ['ENOENT', 'EACCES', 'ENAMETOOLONG']) {
+        await failing('watched/f.txt', code, async () => {
+          await assertRejects(() => lookup('/watched/f.txt'), NodeNotFoundError);
+          assertEquals(await vfs.exists(ADMIN_ACCESS, '/watched/f.txt'), false);
+        });
+      }
+      await assertRejects(() => lookup(`/watched/${'long'.repeat(100)}`), NodeNotFoundError);
+    });
+
+    await t.step('a listing fails when the directory cannot be read, and leaves out an entry that cannot', async () => {
+      const names = async () => (await vfs.children(ADMIN_ACCESS, '/watched')).map((child) => child.name).sort();
+      const { id } = await vfs.get(ADMIN_ACCESS, '/watched');
+      await failing('watched', 'EIO', async () => void await assertRejects(() => store.getChildLinks(id)));
+      await failing('watched/f.txt', 'EIO', async () => assertEquals(await names(), ['sub']));
+      assertEquals(await names(), ['f.txt', 'sub']);
+    });
+  } finally {
+    await vfs.dispose();
+    await routerManager.dispose();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test('FilesystemStore resolveChain walks a path with one lstat per level', async (t) => {
   const dir = await Deno.makeTempDir({ prefix: 'filesystem-store-chain-' });
   await Deno.mkdir(join(dir, 'a', 'b'), { recursive: true });

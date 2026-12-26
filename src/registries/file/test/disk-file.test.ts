@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { binaryConformanceTests } from '../../test/binary-conformance.ts';
 import type { ResourceOptions } from '../../types.ts';
+import type { Content } from '../../content.ts';
 import { DiskFileRegistry } from '../mod.ts';
 
 binaryConformanceTests('DiskFileRegistry conformance', async () => {
@@ -93,11 +94,17 @@ Deno.test('DiskFileRegistry: a truncating open empties a file with content and w
   }
 });
 
+/** Replaces the content of `id`, as a caller does who has it recorded. */
+async function put(registry: DiskFileRegistry, id: string, content: Content, opts = {}): Promise<void> {
+  const settle = await registry.replace(id, content, opts);
+  await settle?.();
+}
+
 Deno.test('DiskFileRegistry: replace keeps the mode, follows a symlink, reaches every hard link and leaves nothing beside the file', async () => {
   const root = await Deno.makeTempDir({ prefix: 'mrx-disk-replace-' });
   const registry = new DiskFileRegistry({ rootPath: root });
   await registry.init();
-  const replace = async (id: string, text: string) => await registry.replace(id, new TextEncoder().encode(text), {});
+  const replace = async (id: string, text: string) => await put(registry, id, new TextEncoder().encode(text), {});
 
   try {
     await Deno.writeTextFile(`${root}/plain`, 'old');
@@ -137,7 +144,7 @@ Deno.test('DiskFileRegistry: replace keeps the mode, follows a symlink, reaches 
       yield new TextEncoder().encode('new');
       await Deno.remove(`${root}/gone`);
     };
-    await assertRejects(() => registry.replace('/gone', ReadableStream.from(removing()), {}), Deno.errors.NotFound);
+    await assertRejects(() => put(registry, '/gone', ReadableStream.from(removing()), {}), Deno.errors.NotFound);
     await assertRejects(() => Deno.lstat(`${root}/gone`), Deno.errors.NotFound);
 
     const names = (await Array.fromAsync(Deno.readDir(root))).map((entry) => entry.name).filter((name) => name.endsWith('.tmp'));
@@ -156,13 +163,13 @@ Deno.test('DiskFileRegistry: the content replacing a bucketed file collects in a
   const names = async (path: string) => (await Array.fromAsync(Deno.readDir(path))).map((entry) => entry.name).sort();
 
   try {
-    await registry.replace('photo01', new TextEncoder().encode('old'), {});
+    await put(registry, 'photo01', new TextEncoder().encode('old'), {});
     let during: string[] = [];
     const watching = async function* () {
       yield new TextEncoder().encode('new');
       during = await names(folder);
     };
-    await registry.replace('photo01', ReadableStream.from(watching()), {});
+    await put(registry, 'photo01', ReadableStream.from(watching()), {});
     assertEquals([during.length, await names(folder), await names(`${root}/01`)], [1, [], ['photo01']]);
     assertEquals(await Array.fromAsync(await registry.list()), ['photo01']);
 
@@ -172,6 +179,53 @@ Deno.test('DiskFileRegistry: the content replacing a bucketed file collects in a
     assertEquals(await names(folder), ['notes.txt']);
   } finally {
     await registry.dispose();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test('DiskFileRegistry: a note of new content is there before it is in place, until it is settled', async () => {
+  const root = await Deno.makeTempDir({ prefix: 'mrx-disk-noted-' });
+  const registry = new DiskFileRegistry({ rootPath: root });
+  await registry.init();
+  const path = `${root}/01/photo01`;
+  const enc = new TextEncoder();
+  const notes = async () => (await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`))).map(({ name }) => name.slice(-5));
+  const told = async () => {
+    const next = new DiskFileRegistry({ rootPath: root });
+    await next.init();
+    return next.finished();
+  };
+
+  const { rename } = Deno;
+  try {
+    await put(registry, 'photo01', enc.encode('old'));
+    assertEquals([await notes(), await told()], [[], []]);
+
+    // By a rename, then by a copy, which the other hard link asks for
+    for (const text of ['renamed', 'copied']) {
+      const settle = await registry.replace('photo01', enc.encode(text), {});
+      assertEquals([await Deno.readTextFile(path), await notes(), await told()], [text, ['.done'], ['photo01']]);
+      await settle!();
+      assertEquals([await notes(), await told()], [[], []]);
+      if (text === 'renamed') await Deno.link(path, `${root}/twin`);
+    }
+    await Deno.remove(`${root}/twin`);
+
+    // Content that does not get in place leaves no note
+    let before: string[] = [];
+    Deno.rename = async () => {
+      before = await notes();
+      throw new Error('input/output error');
+    };
+    await assertRejects(() => registry.replace('photo01', enc.encode('never'), {}), Error, 'input/output error');
+    Deno.rename = rename;
+    assertEquals([before.includes('.done'), await notes(), await Deno.readTextFile(path)], [true, [], 'copied']);
+
+    // What a path holds is recorded nowhere
+    await Deno.writeTextFile(`${root}/plain`, 'old');
+    assertEquals([await registry.replace('/plain', enc.encode('new'), {}), await notes()], [undefined, []]);
+  } finally {
+    Deno.rename = rename;
     await Deno.remove(root, { recursive: true });
   }
 });
@@ -186,7 +240,7 @@ Deno.test('DiskFileRegistry: a file with other hard links takes new content whol
   const enc = new TextEncoder();
 
   try {
-    await registry.replace('photo01', enc.encode(versions[0]), {});
+    await put(registry, 'photo01', enc.encode(versions[0]), {});
     await Deno.link(`${root}/01/photo01`, `${folder}/sea.jpg`);
 
     const breaking = async function* () {
@@ -195,7 +249,7 @@ Deno.test('DiskFileRegistry: a file with other hard links takes new content whol
       throw new Error('gone');
     };
     for (const [through, id] of [[registry, 'photo01'], [mounted, '/sea.jpg']] as const) {
-      await assertRejects(() => through.replace(id, ReadableStream.from(breaking()), {}), Error, 'gone');
+      await assertRejects(() => put(through, id, ReadableStream.from(breaking()), {}), Error, 'gone');
       assertEquals(await Deno.readTextFile(`${root}/01/photo01`) === versions[0], true);
     }
 
@@ -208,7 +262,7 @@ Deno.test('DiskFileRegistry: a file with other hard links takes new content whol
     };
     for (const [n, [through, id]] of ([[registry, 'photo01'], [mounted, '/sea.jpg']] as const).entries()) {
       const version = versions[(n + 1) % 2];
-      const replaced = registry.replace('photo01', enc.encode(version), {});
+      const replaced = put(registry, 'photo01', enc.encode(version), {});
       await copying();
       const { size } = await through.stat(id);
       const handle = await through.open(id, {}, 'r');
@@ -219,7 +273,7 @@ Deno.test('DiskFileRegistry: a file with other hard links takes new content whol
     }
 
     // Two at the same moment, by two of its names, leave the one or the other
-    await Promise.all([registry.replace('photo01', enc.encode(versions[0]), {}), mounted.replace('/sea.jpg', enc.encode(versions[1]), {})]);
+    await Promise.all([put(registry, 'photo01', enc.encode(versions[0]), {}), put(mounted, '/sea.jpg', enc.encode(versions[1]), {})]);
     assertEquals(versions.includes(await Deno.readTextFile(`${folder}/sea.jpg`)), true);
     assertEquals((await Deno.stat(`${root}/01/photo01`)).nlink, 2);
 
@@ -252,18 +306,18 @@ Deno.test('DiskFileRegistry: a file with other hard links keeps its content when
   await registry.init();
   const path = `${root}/01/photo01`;
   try {
-    await registry.replace('photo01', new TextEncoder().encode('the old content'), {});
+    await put(registry, 'photo01', new TextEncoder().encode('the old content'), {});
     await Deno.link(path, `${root}/sea.jpg`);
     await Deno.utime(path, 1000, 1000);
 
     await withRoom(path, 600_000, async () => {
-      await assertRejects(() => registry.replace('photo01', new Uint8Array(1_000_000).fill(1), {}), Error, 'no space left');
+      await assertRejects(() => put(registry, 'photo01', new Uint8Array(1_000_000).fill(1), {}), Error, 'no space left');
     });
     assertEquals([await Deno.readTextFile(path), (await Deno.stat(path)).mtime], ['the old content', new Date(1_000_000)]);
     assertEquals(await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`)), []);
 
     // Content that is no longer than the old needs no room of its own
-    await withRoom(path, 10, () => registry.replace('photo01', new TextEncoder().encode('the new'), {}));
+    await withRoom(path, 10, () => put(registry, 'photo01', new TextEncoder().encode('the new'), {}));
     assertEquals([await Deno.readTextFile(`${root}/sea.jpg`), await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`))], ['the new', []]);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -281,15 +335,15 @@ Deno.test('DiskFileRegistry: a copy that fails once the file is emptied is finis
   const kept = async () => (await Array.fromAsync(Deno.readDir(`${root}/.ein-replacing`))).map((entry) => entry.name.replace(/^\.[0-9a-f-]{36}/, '')).sort();
   /** Leaves a part of `whole` in the file: there is room for it, which something else has taken when it is written. */
   const fail = async () => {
-    await registry.replace('photo01', old, {});
+    await put(registry, 'photo01', old, {});
     await withRoom(path, 1_500_000, async () => {
-      await assertRejects(() => registry.replace('photo01', whole, {}), Error, 'no space left');
+      await assertRejects(() => put(registry, 'photo01', whole, {}), Error, 'no space left');
     });
     assertEquals([(await Deno.stat(path)).size < whole.length, await kept()], [true, ['.tmp', '.to']]);
   };
 
   try {
-    await registry.replace('photo01', old, {});
+    await put(registry, 'photo01', old, {});
     await Deno.link(path, `${folder}/sea.jpg`);
 
     await fail();
@@ -298,13 +352,19 @@ Deno.test('DiskFileRegistry: a copy that fails once the file is emptied is finis
     assertEquals([(await Deno.stat(path)).size < whole.length, await kept()], [true, ['.tmp', '.to']]);
     const next = new DiskFileRegistry({ rootPath: root });
     await next.init();
-    assertEquals([next.finished(), await Deno.readFile(`${folder}/sea.jpg`), await kept()], [['photo01'], whole, []]);
+    assertEquals([next.finished(), await Deno.readFile(`${folder}/sea.jpg`), await kept()], [['photo01'], whole, ['.done']]);
+    // Told again by each init until it is settled
+    const later = new DiskFileRegistry({ rootPath: root });
+    await later.init();
+    assertEquals([later.finished(), await kept()], [['photo01'], ['.done']]);
+    await later.settleFinished('photo01');
+    assertEquals([later.finished(), await kept()], [[], []]);
 
     // Each of these leaves a beginning of `whole`, which is what the file is to hold
     const beginning = whole.slice(0, 1000);
     const written: [string, () => Promise<unknown>, Uint8Array][] = [
-      ['replaced', () => registry.replace('photo01', beginning, {}), beginning],
-      ['replaced by its other name', () => mounted.replace('/sea.jpg', beginning, {}), beginning],
+      ['replaced', () => put(registry, 'photo01', beginning, {}), beginning],
+      ['replaced by its other name', () => put(mounted, '/sea.jpg', beginning, {}), beginning],
       ['emptied', async () => await (await mounted.open('/sea.jpg', {}, 'w')).close(), new Uint8Array()],
     ];
     for (const [how, write, expected] of written) {
@@ -317,7 +377,7 @@ Deno.test('DiskFileRegistry: a copy that fails once the file is emptied is finis
 
     await fail();
     await Deno.remove(`${folder}/sea.jpg`);
-    await registry.replace('photo01', beginning, {});
+    await put(registry, 'photo01', beginning, {});
     assertEquals([await Deno.readFile(path), await kept()], [beginning, []]);
 
     await Deno.link(path, `${folder}/sea.jpg`);
@@ -396,6 +456,8 @@ Deno.test('DiskFileRegistry: init finishes a copy a stop cut short, and leaves a
     const roomed = ['roomed01', 'noroom01', 'copied01', 'again01'].map((name) => Deno.readTextFile(`${root}/01/${name}`));
     assertEquals(await Promise.all(roomed), ['the old', 'the old', whole, whole]);
     assertEquals(registry.finished().sort(), ['again01', 'begun01', 'copied01', 'done01', 'emptied01']);
+    assertEquals((await Array.fromAsync(Deno.readDir(kept))).map((entry) => entry.name.slice(-5)), Array(5).fill('.done'));
+    for (const id of registry.finished()) await registry.settleFinished(id);
     assertEquals((await Array.fromAsync(Deno.readDir(folder))).map((entry) => entry.name).sort(), ['mine.tmp', 'sea.jpg']);
     assertEquals(await Array.fromAsync(Deno.readDir(kept)), []);
     await assertRejects(() => Deno.lstat(`${root}/01/removed01`), Deno.errors.NotFound);
@@ -408,7 +470,9 @@ Deno.test('DiskFileRegistry: init finishes a copy a stop cut short, and leaves a
       await new DiskFileRegistry({ rootPath: root }).init();
       assertEquals((await Array.fromAsync(Deno.readDir(kept))).map((entry) => entry.name).sort(), [`.${uuid}.tmp`, `.${uuid}.to`]);
       await Deno.chmod(`${root}/01/closed01`, 0o644);
-      await new DiskFileRegistry({ rootPath: root }).init();
+      const next = new DiskFileRegistry({ rootPath: root });
+      await next.init();
+      await next.settleFinished('closed01');
       assertEquals([await Deno.readTextFile(`${root}/01/closed01`), await Array.fromAsync(Deno.readDir(kept))], [whole, []]);
     }
   } finally {
@@ -431,9 +495,9 @@ Deno.test('DiskFileRegistry: a mounted folder is never read for notes, which who
       assertEquals(await Deno.readTextFile(`${root}/secret`), '');
 
       // Without a store to keep the content in, it is copied in all the same
-      await mounted.replace('/notes', new TextEncoder().encode('old'), {});
+      await put(mounted, '/notes', new TextEncoder().encode('old'), {});
       await Deno.link(`${folder}/notes`, `${folder}/twin`);
-      await mounted.replace('/notes', new TextEncoder().encode('new'), {});
+      await put(mounted, '/notes', new TextEncoder().encode('new'), {});
       assertEquals(await Deno.readTextFile(`${folder}/twin`), 'new');
       await Deno.remove(`${folder}/twin`);
     }

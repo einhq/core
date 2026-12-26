@@ -6,8 +6,8 @@ import { ADMIN_ACCESS, type Attribution } from '../../lib/access/mod.ts';
 import type { AuditedWrite } from '../../lib/api/audit.ts';
 import { STEP_EXIT_INPUT, STEP_EXIT_TEMPORARY } from '../../lib/step-exit.ts';
 import { Mutex, Semaphore } from '../../lib/async/mod.ts';
-import { type DomainEvent, eventEnv, EVENTS_ROUTING_KEY, isDomainEvent, PIPELINE_EVENTS_NODE_PATH, serializeEvent } from '../../lib/events/mod.ts';
-import { globToRegex } from '../../lib/glob/mod.ts';
+import { type DomainEvent, eventEnv, EVENTS_ROUTING_KEY, isDomainEvent, PIPELINE_EVENTS_NODE_PATH, serializeEvent, toEnvName } from '../../lib/events/mod.ts';
+import { pathIsUnder, unmatchedField } from '../../lib/api/event-match.ts';
 import { processingRoots, wantsProcessing } from '../../lib/processing.ts';
 import { shq } from '../../lib/shell-quote/mod.ts';
 import { createLogger } from '../logger/mod.ts';
@@ -17,7 +17,7 @@ import { NODE_TYPE_POOL } from '../../vfs/types/pool.ts';
 import { NODE_TYPE_QUEUE } from '../../vfs/types/queue.ts';
 import type { QueueAttrs } from '../../vfs/types/queue.ts';
 import type { NodeVFS } from '../../vfs/node-vfs.ts';
-import { NodeVersionConflictError } from '../../vfs/errors.ts';
+import { NodeNotFoundError, NodeVersionConflictError } from '../../vfs/errors.ts';
 import { type EventSubscription, type NodeAttrsUpdate, type NodeChildEntry, type NodeEvent, type NodeEventType, vfsRoutingKey } from '../../vfs/types.ts';
 import type { Node, NodeAttrs, NodeId, NodePath, NodeType } from '../../vfs/node.ts';
 import type { NodeQueryCursor } from '../../vfs/query.ts';
@@ -25,6 +25,8 @@ import type { UserId } from '../../lib/mode/mod.ts';
 import type { PoolJob, PoolJobInput } from '../../registries/pool/mod.ts';
 import type { ResourceHandleIf } from '../../registries/types.ts';
 import type { TtyIf } from '../exec/types.ts';
+import { clearCommandLookupCache } from '../shell/command-lookup.ts';
+import { definitionAway, keptDefinition } from './away.ts';
 import { parsePipeline } from './parse.ts';
 import { DEFAULT_MAX_ATTEMPTS, instanceTree } from './step-attrs.ts';
 import { stepErrorDetail, stepErrorLogDetail, stepOutputTail } from './step-error.ts';
@@ -110,6 +112,9 @@ const activeEngines = new Set<PipelineEngine>();
 /** Instances re-advanced per recovery query. */
 const RECOVER_PAGE = 200;
 
+/** What the shell exits with for a command there is none of. */
+const COMMAND_NOT_FOUND = 127;
+
 /** Admission poll interval, and how long it may stay shut before a self-heal pass. */
 const ADMISSION_POLL_MS = 100;
 
@@ -184,6 +189,15 @@ type DispatchTicket = {
 
 export class PipelineEngine {
   private definitions = new Map<string, PipelineDef>();
+  /**
+   * The pipelines whose definition is away (`definitionAway`), or was never read since the engine
+   * started because reading it fails. One defined with its YAML kept is in
+   * `definitions` too and still matches triggers; the triggers stay in the pool and its runs where
+   * they are until it is back.
+   */
+  private away = new Set<string>();
+  /** Aborted when `away` changes, to end a claim parked with the kinds that were away before. */
+  private awayChanged = new AbortController();
   /** Held by one reload of the definitions at a time; see `loadDefinitions`. */
   private reloadLock = new Mutex();
   private running = false;
@@ -211,6 +225,8 @@ export class PipelineEngine {
   private wakeups = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   /** The inline steps executing now, by step node id, each with what hangs its command up. */
   private runningInline = new Map<NodeId, AbortController>();
+  /** The inline steps this engine has dispatched and not ended, by step node id, each with its attempt. */
+  private dispatched = new Map<NodeId, number>();
   /** Routing keys currently bound on the trigger queue. */
   private boundKeys: string[] = [];
   /** Root dir holding work pools. */
@@ -627,8 +643,11 @@ export class PipelineEngine {
    * event per definition, each re-reading all) quiet instead of logging every
    * definition on every event.
    *
-   * One at a time: replacing a definition takes it away and links it again, and a reload that
+   * One at a time: a definition can be taken away and linked again, and a reload that
    * listed the folder in between must not finish after the one that saw it back, and drop it.
+   *
+   * The work of a definition that is away is held, and one whose file is missing is taken from the
+   * YAML kept of it; the runs of one that is back are taken up again.
    */
   async loadDefinitions(): Promise<void> {
     await this.reloadLock.withLock(() => this.readDefinitions());
@@ -640,25 +659,53 @@ export class PipelineEngine {
     let entries;
     try {
       entries = await this.vfs.children(ADMIN_ACCESS, defsPath);
-    } catch {
-      if (this.definitions.size > 0) this.definitions.clear();
-      logger.debug('no pipeline definitions found');
+    } catch (err) {
+      if (err instanceof NodeNotFoundError) {
+        this.definitions.clear();
+        logger.debug('no pipeline definitions found');
+      } else {
+        logger.error('failed to list the pipeline definitions, keeping those loaded', { error: err });
+      }
       return;
     }
 
     const seen = new Set<string>();
+    const away = new Set<string>();
     for (const entry of entries) {
       try {
         const yamlPath = join(defsPath, entry.name);
-        const handle = await this.vfs.open(ADMIN_ACCESS, yamlPath, { mode: 'r' });
-        let yaml: string;
+        let yaml: string | undefined;
+        let failure: unknown;
         try {
-          yaml = await toText(handle.readable);
-        } finally {
-          await handle.close();
+          const handle = await this.vfs.open(ADMIN_ACCESS, yamlPath, { mode: 'r' });
+          try {
+            yaml = await toText(handle.readable);
+          } finally {
+            await handle.close();
+          }
+        } catch (err) {
+          failure = err;
         }
+        const why = await definitionAway(this.vfs, yamlPath);
+        if (why !== undefined) {
+          away.add(entry.name);
+          yaml ??= await keptDefinition(this.vfs, yamlPath);
+          if (!this.away.has(entry.name)) {
+            logger.warn('a pipeline definition is away, holding its work until it is back', {
+              name: entry.name,
+              why,
+              matchesTriggers: yaml !== undefined,
+            });
+          }
+          if (yaml === undefined) {
+            if (this.definitions.has(entry.name)) seen.add(entry.name);
+            continue;
+          }
+        }
+        if (yaml === undefined) throw failure;
 
         const def = parsePipeline(yaml);
+        if (away.has(entry.name) && def.name !== entry.name) throw new Error(`its YAML defines '${def.name}'`);
         seen.add(def.name);
         const prev = this.definitions.get(def.name);
         this.definitions.set(def.name, def);
@@ -666,7 +713,12 @@ export class PipelineEngine {
           logger.info('loaded pipeline definition', { name: def.name });
         }
       } catch (err) {
-        logger.error('failed to load pipeline definition', { name: entry.name, error: err });
+        // Its link is there, so it is defined: it stays as it was read last, or its work waits
+        // until it is read. Dropped, it would take the triggers waiting for it along.
+        const loaded = this.definitions.has(entry.name);
+        if (loaded) seen.add(entry.name);
+        if (!loaded || this.away.has(entry.name)) away.add(entry.name);
+        logger.error('failed to load pipeline definition', { name: entry.name, error: err, kept: loaded });
       }
     }
 
@@ -678,10 +730,59 @@ export class PipelineEngine {
       }
     }
 
+    this.setAway(away);
+
     // A definition using the `event:` form needs its VFS routing key bound; one
     // that stopped using it should stop costing the queue anything.
     await this.syncQueueBinding();
     await this.ensureResourcePools();
+  }
+
+  /**
+   * Read the definitions again when one went away, or while one is, as it may be back. Only then: a
+   * definition that cannot be read or parsed is reported by each reading.
+   */
+  private async checkAway(): Promise<void> {
+    let reload = this.away.size > 0;
+    const failed: string[] = [];
+    let error: unknown;
+    for (const name of this.definitions.keys()) {
+      if (reload || !this.running) break;
+      try {
+        reload = await definitionAway(this.vfs, this.definitionPath(name)) !== undefined;
+      } catch (err) {
+        failed.push(name);
+        error ??= err;
+      }
+    }
+    if (failed.length > 0) logger.error('failed to look whether pipeline definitions are away', { names: failed, error });
+    if (reload) await this.loadDefinitions();
+  }
+
+  private definitionPath(name: string): string {
+    return join(this.pipelinesPath, 'definitions', name);
+  }
+
+  /** Take `away` as the pipelines whose definition is away, and go on with the work of those no longer in it. */
+  private setAway(away: Set<string>): void {
+    const back = [...this.away].filter((name) => !away.has(name));
+    if (back.length === 0 && away.size === this.away.size) return;
+
+    this.away = away;
+    this.awayChanged.abort();
+    this.awayChanged = new AbortController();
+    if (back.length === 0) return;
+
+    // Their commands may be remembered as not found.
+    clearCommandLookupCache();
+    logger.info('pipelines no longer held, their definitions are back', { names: back });
+    this.recovering = Promise.all([this.recovering, this.recover(back)])
+      .then(() => {}, (err) => logger.error('recover error', { error: err }));
+  }
+
+  /** The loaded pipelines whose triggers may be claimed: every one but those that are away. */
+  private claimableKinds(): string[] {
+    return [...this.definitions.keys()].filter((name) => !this.away.has(name));
   }
 
   /**
@@ -1035,8 +1136,10 @@ export class PipelineEngine {
    * Paging by `startedAt` is safe against the mutation it causes: an instance
    * that goes terminal simply drops out of the filter, and the cursor only ever
    * moves forward.
+   *
+   * With `pipelines`, only theirs: the runs held while their definition was away.
    */
-  private async recover(): Promise<void> {
+  private async recover(pipelines?: string[]): Promise<void> {
     const prefix = join(this.pipelinesPath, 'instances') + '/';
     let cursor: NodeQueryCursor | undefined;
     let recovered = 0;
@@ -1047,7 +1150,7 @@ export class PipelineEngine {
         page = await this.vfs.query(ADMIN_ACCESS, {
           where: [
             { ref: 'status', op: 'in', value: [...LIVE_INSTANCE_STATUSES] },
-            { ref: 'pipelineName', op: 'exists' },
+            pipelines ? { ref: 'pipelineName', op: 'in', value: pipelines } : { ref: 'pipelineName', op: 'exists' },
           ],
           orderBy: { ref: 'startedAt', dir: 'asc' },
           after: cursor,
@@ -1065,6 +1168,7 @@ export class PipelineEngine {
         cursor = { value: row.sortValue, id: row.id };
 
         if (!row.absPath.startsWith(prefix)) continue;
+        if (this.away.has(this.instancePipelineName(row.absPath))) continue;
 
         // Recovery goes through the same admission gate as new work, or a crash
         // becomes a crash *loop*: the instances left `running` by an engine that
@@ -1119,9 +1223,9 @@ export class PipelineEngine {
       }
 
       if (status === 'running' || status === 'queued') {
-        await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, join(stepsPath, step.name), {
-          attrs: { status: 'pending', startedAt: undefined },
-        });
+        // Not one this engine has dispatched meanwhile: that one was not interrupted.
+        const interrupted = (now: PipelineStepAttrs) => now.status === status && !this.dispatched.has(step.node.id);
+        await this.updateIfStill<PipelineStepAttrs>(join(stepsPath, step.name), interrupted, { status: 'pending', startedAt: undefined });
       }
     }
   }
@@ -1177,6 +1281,8 @@ export class PipelineEngine {
 
       for (const trigger of triggers) {
         // Declarative checks first — they cost no process at all.
+        if (trigger.under && !pathIsUnder(trigger.under, event.subject)) continue;
+
         if (trigger.match && !this.matchesTrigger(trigger.match, env)) continue;
 
         if (trigger.unless && this.matchesTrigger(trigger.unless, env)) {
@@ -1204,7 +1310,7 @@ export class PipelineEngine {
           continue;
         }
 
-        if (trigger.filter && await this.evalShell(trigger.filter, env) !== 0) continue;
+        if (trigger.filter && !await this.passesFilter(def, trigger.filter, env)) continue;
 
         if (trigger.skipIf && await this.evalShell(trigger.skipIf, env) === 0) {
           logger.debug('skipping pipeline (skipIf matched)', { pipeline: def.name, path: event.subject });
@@ -1262,6 +1368,8 @@ export class PipelineEngine {
 
       for (const trigger of triggers) {
         // Declarative checks first — they cost no process at all.
+        if (trigger.under && !pathIsUnder(trigger.under, event.path)) continue;
+
         if (trigger.match && !this.matchesTrigger(trigger.match, env)) continue;
 
         if (trigger.unless && this.matchesTrigger(trigger.unless, env)) {
@@ -1289,7 +1397,7 @@ export class PipelineEngine {
           continue;
         }
 
-        if (trigger.filter && await this.evalShell(trigger.filter, env) !== 0) continue;
+        if (trigger.filter && !await this.passesFilter(def, trigger.filter, env)) continue;
 
         if (trigger.skipIf && await this.evalShell(trigger.skipIf, env) === 0) {
           logger.debug('skipping pipeline (skipIf matched)', { pipeline: def.name, path: event.path });
@@ -1338,7 +1446,7 @@ export class PipelineEngine {
 
   /**
    * A trigger past every guard: enqueue it, unless the definition coalesces by
-   * rerunning and an instance for the subject is live — then it is folded into
+   * rerunning, or is away, and an instance for the subject is live — then it is folded into
    * that instance instead, and `rerunIfRequested` re-announces the subject when
    * the instance ends.
    *
@@ -1357,8 +1465,11 @@ export class PipelineEngine {
     priority?: number,
     triggerWrite?: AuditedWrite,
   ): Promise<void> {
-    if (rerunsOnCoalesce(def) && await this.foldIntoLiveInstance(def.name, nodeId, triggerPath, { triggerEvent, triggerWrite, vars, priority, at: Date.now() })) {
-      logger.debug('trigger folded into a live instance (coalesce: rerun)', { pipeline: def.name, path: triggerPath });
+    if (
+      (rerunsOnCoalesce(def) || this.away.has(def.name)) &&
+      await this.foldIntoLiveInstance(def.name, nodeId, triggerPath, { triggerEvent, triggerWrite, vars, priority, at: Date.now() })
+    ) {
+      logger.debug('trigger folded into a live instance', { pipeline: def.name, path: triggerPath });
       return;
     }
 
@@ -1400,7 +1511,7 @@ export class PipelineEngine {
 
   /**
    * Re-announce an instance's subject if a trigger was folded into it while it
-   * ran (`options.coalesce: rerun`). Called once the instance is terminal.
+   * ran (`options.coalesce: rerun`) or was held. Called once the instance is terminal.
    */
   private async rerunIfRequested(instancePath: string): Promise<void> {
     let attrs: PipelineInstanceAttrs;
@@ -1413,7 +1524,7 @@ export class PipelineEngine {
     if (!attrs.rerun || isLiveInstance(attrs.status)) return;
 
     const def = this.definitions.get(attrs.pipelineName);
-    if (!def || !rerunsOnCoalesce(def)) return;
+    if (!def) return;
 
     logger.info('re-announcing subject after a folded trigger', { pipeline: def.name, path: attrs.triggerPath });
     await this.announceAgain(def, instancePath, attrs);
@@ -1456,13 +1567,14 @@ export class PipelineEngine {
   }
 
   /**
-   * Whether a trigger of `def` takes a subject at `path`, by what it says of the place: the
-   * `nodePath` it matches, its `unless` and the processing it `wants`.
+   * Whether a trigger of `def` takes a subject at `path`, by what it says of the place: the folder
+   * it is `under`, the `nodePath` it matches, its `unless` and the processing it `wants`.
    */
   private async takesPlace(def: PipelineDef, path: string, event?: DomainEvent): Promise<boolean> {
     const env = { ...(event ? eventEnv(event) : {}), NODE_PATH: path };
     for (const trigger of def.triggers) {
       if (event && !trigger.on?.includes(event.type)) continue;
+      if (trigger.under && !pathIsUnder(trigger.under, path)) continue;
       const nodePath = trigger.match?.nodePath;
       if (nodePath !== undefined && !this.matchesTrigger({ nodePath }, env)) continue;
       if (trigger.unless && this.matchesTrigger(trigger.unless, env)) continue;
@@ -1578,9 +1690,9 @@ export class PipelineEngine {
       }
 
       if (!job) {
-        // Unrestricted, null is a genuine abort — the pool never reports "nothing" that way.
-        if (!this.running || !restricted) return;
-        await this.backoff(ADMISSION_POLL_MS);
+        if (!this.running) return;
+        // Unrestricted, null is a parked claim ended because `away` changed: claim again at once.
+        if (restricted) await this.backoff(ADMISSION_POLL_MS);
         continue;
       }
 
@@ -1635,8 +1747,10 @@ export class PipelineEngine {
    * highest current pipeline load: every less-loaded definition gets a direct
    * probe first, so the wildcard cannot let an incumbent jump a pipeline that
    * is owed admission. A fully empty rotation then falls through to a blocking
-   * unfiltered claim. `null` therefore remains a genuine abort, never a report
-   * that no job happened to be ready.
+   * unfiltered claim. `null` therefore means the claim was ended, by a stop or
+   * by a change of `away`, never that no job happened to be ready.
+   *
+   * No claim takes a trigger of a pipeline that is away: it waits in the pool.
    */
   private async claimTriggerFairly(restricted?: string[]): Promise<PoolJob | null> {
     // A reservation is a first look, not an exclusive partition. If no entry
@@ -1651,7 +1765,7 @@ export class PipelineEngine {
       if (entryJob) return entryJob;
     }
 
-    const kinds = restricted ?? [...this.definitions.keys()];
+    const kinds = restricted ?? this.claimableKinds();
     // The wildcard and the blocking fallback may return any kind; restricted,
     // that would hand the ceiling's holder another slot.
     const claimed = await this.tryClaimLeastLoaded(kinds, this.triggerCursor, !restricted);
@@ -1663,14 +1777,15 @@ export class PipelineEngine {
 
     return await this.vfs.poolClaim(ADMIN_ACCESS, this.triggerPoolPath, {
       owner: this.triggerOwner,
+      exceptKinds: [...this.away],
       leaseMs: TRIGGER_LEASE_MS,
-    }, this.abort.signal);
+    }, AbortSignal.any([this.abort.signal, this.awayChanged.signal]));
   }
 
   /** Non-blocking round-robin claim across declared entry-point pipelines. */
   private async tryClaimEntryTrigger(restricted?: string[]): Promise<PoolJob | null> {
     const kinds = [...this.definitions.values()]
-      .filter((definition) => Boolean(definition.options?.entryPoint))
+      .filter((definition) => Boolean(definition.options?.entryPoint) && !this.away.has(definition.name))
       .map((definition) => definition.name)
       .filter((name) => !restricted || restricted.includes(name));
 
@@ -1719,6 +1834,7 @@ export class PipelineEngine {
       const job = await this.vfs.poolClaim(ADMIN_ACCESS, this.triggerPoolPath, {
         owner: this.triggerOwner,
         kinds: candidate.kind === null ? undefined : [candidate.kind],
+        exceptKinds: [...this.away],
         leaseMs: TRIGGER_LEASE_MS,
       });
       if (job) return { job, nextCursor: (candidate.index + 1) % length };
@@ -1770,7 +1886,7 @@ export class PipelineEngine {
    */
   private underShareKinds(): string[] {
     if (this.advanceLocks.size >= this.maxOpenInstances * OPEN_INSTANCE_HARD_CAP_FACTOR) return [];
-    const kinds = [...this.definitions.keys()];
+    const kinds = this.claimableKinds();
     if (kinds.length === 0) return [];
     const share = Math.max(1, Math.ceil(this.maxOpenInstances / kinds.length));
     const loads = this.pipelineAdmissionLoads(kinds);
@@ -1818,6 +1934,8 @@ export class PipelineEngine {
     while (this.running) {
       await this.backoff(this.stuckSweepMs);
       if (!this.running) return;
+      // Nothing says that a module's folder went missing, or that one that was is back.
+      this.schedule('definitions-away', () => this.checkAway());
       if (Date.now() - this.lastKickAt < this.stuckSweepMs) continue;
       try {
         this.kickOpenInstances();
@@ -1903,6 +2021,11 @@ export class PipelineEngine {
     // matched: a job can sit in the pool across a definition reload, and the
     // instance should be built from the steps that exist now.
     const def = this.definitions.get(params.pipelineName);
+    if (this.away.has(params.pipelineName)) {
+      // Went away between the claim and here.
+      await this.vfs.poolRelease(ADMIN_ACCESS, this.triggerPoolPath, jobId, this.triggerOwner);
+      return;
+    }
     if (!def) {
       logger.warn('trigger job for an undefined pipeline, dropping', { pipeline: params.pipelineName });
       await this.vfs.poolComplete(ADMIN_ACCESS, this.triggerPoolPath, jobId, this.triggerOwner, { skipped: 'undefined' });
@@ -1969,7 +2092,8 @@ export class PipelineEngine {
     }
 
     const moved = attrs.triggerPath !== path;
-    if (isLiveInstance(attrs.status)) return !moved;
+    // A held run works on nothing, so the change is not its own: it is folded into it (`admitTrigger`).
+    if (isLiveInstance(attrs.status)) return !moved && !this.away.has(pipelineName);
     if (moved && attrs.status === 'cancelled') return false;
 
     const windowEnd = (attrs.completedAt ?? Date.now()) + SELF_TRIGGER_GRACE_MS;
@@ -2093,6 +2217,9 @@ export class PipelineEngine {
   /**
    * Advance the DAG, serialized per instance so concurrent step completions can't
    * read the same step as 'pending' and double-dispatch it.
+   *
+   * An instance of a pipeline that is away is left as it is, and holds no admission slot: its steps
+   * would run without their commands. `setAway` takes it up again.
    */
   async advanceDAG(instancePath: string): Promise<void> {
     let mutex = this.advanceLocks.get(instancePath);
@@ -2100,12 +2227,12 @@ export class PipelineEngine {
       mutex = new Mutex();
       this.advanceLocks.set(instancePath, mutex);
     }
-    const terminal = await mutex.withLock(() => this.advanceDAGLocked(instancePath));
+    const held = () => this.away.has(this.instancePipelineName(instancePath));
+    const outcome = await mutex.withLock(async () => held() ? 'held' : await this.advanceDAGLocked(instancePath) ? 'terminal' : 'live');
     // Drop the lock entry once the instance is finished (bounds the map).
-    if (terminal) {
-      this.advanceLocks.delete(instancePath);
-      await this.rerunIfRequested(instancePath);
-    }
+    if (outcome !== 'live') this.advanceLocks.delete(instancePath);
+    // A held one too: it may have been cancelled with a trigger folded into it.
+    if (outcome !== 'live') await this.rerunIfRequested(instancePath);
   }
 
   /** @returns true if the instance is finished (or gone) and its lock can be dropped. */
@@ -2288,6 +2415,8 @@ export class PipelineEngine {
       // Evaluate condition
       if (attrs.condition) {
         const condResult = await this.evalShell(attrs.condition, envVars);
+        // Its command is gone with the pipeline's module: the step stays pending, and the run is held.
+        if (condResult === COMMAND_NOT_FOUND && await this.foundAway(this.instancePipelineName(instancePath))) return false;
         if (condResult !== 0) {
           // Skip this step
           await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, join(stepsPath, step.name), {
@@ -2347,10 +2476,15 @@ export class PipelineEngine {
       // `startedAt` is set with the flip to 'running' for the same reason — it is meant to
       // measure execution, not the wait for a permit.
       const attempt = (attrs.attempts ?? 0) + 1;
+      // Before the step says so: recovery takes a 'queued' step nobody has dispatched as interrupted.
+      this.dispatched.set(step.node.id, attempt);
       await this.vfs.update<PipelineStepAttrs>(ADMIN_ACCESS, join(stepsPath, step.name), {
         attrs: { status: 'queued', attempts: attempt, notBefore: undefined },
       });
-      if (await this.stepOutlivedInstance(instancePath, join(stepsPath, step.name))) return true;
+      if (await this.stepOutlivedInstance(instancePath, join(stepsPath, step.name))) {
+        this.dispatched.delete(step.node.id);
+        return true;
+      }
       stepMap.set(step.name, { ...attrs, status: 'queued' });
       anyWaiting = true;
       const attribution = stepAttribution(basename(instancePath), instanceAttrs);
@@ -2508,7 +2642,11 @@ export class PipelineEngine {
   /** Wrap a step execution, tracking it in `inFlight` so stop() can await it. */
   private trackDispatch(ticket: DispatchTicket, command: string, priority: number): void {
     const p = this.dispatchStep(ticket, command, priority)
-      .catch((err) => logger.error('step dispatch failed', { step: ticket.stepName, error: err }));
+      .catch((err) => logger.error('step dispatch failed', { step: ticket.stepName, error: err }))
+      .finally(() => {
+        // The step may have been dispatched again by the advance that ended this run.
+        if (this.dispatched.get(ticket.stepId) === ticket.attempt) this.dispatched.delete(ticket.stepId);
+      });
     this.inFlight.add(p);
     p.finally(() => this.inFlight.delete(p));
   }
@@ -2531,6 +2669,7 @@ export class PipelineEngine {
     const hangUp = new AbortController();
     try {
       if (!this.running) return; // stopped while parked — leave 'queued' for recovery
+      if (this.away.has(this.instancePipelineName(instancePath))) return; // went away while parked — the same
 
       // The park can outlast what it was for: the instance cancelled (its step now 'skipped'),
       // or replaced by a new one for the same node, whose step sits at the same path with its
@@ -2721,24 +2860,15 @@ export class PipelineEngine {
    *
    * A key is looked up as `EVENT_<NAME>` first and then `<NAME>`, so one
    * `mimetype: image/*` works for both the domain-fact form (which exposes
-   * `EVENT_MIMETYPE`) and the VFS form (which exposes `MIMETYPE`).
-   *
-   * A key named `path` or ending in `Path` holds a path: its `*` stays within one
-   * name and `**` crosses `/`. Any other key's `*` matches any characters.
+   * `EVENT_MIMETYPE`) and the VFS form (which exposes `MIMETYPE`). One the event
+   * does not carry is empty text, which `*` matches and `?*` does not.
    */
   private matchesTrigger(fields: Record<string, string | string[]>, env: Record<string, string>): boolean {
-    for (const [key, globs] of Object.entries(fields)) {
-      const name = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9_]/g, '_').toUpperCase();
-      const value = env[`EVENT_${name}`] ?? env[name] ?? '';
-      const patterns = Array.isArray(globs) ? globs : [globs];
-      const pathname = key === 'path' || key.endsWith('Path');
-
-      if (!patterns.some((glob) => globToRegex(glob, { pathname }).test(value))) {
-        return false;
-      }
-    }
-
-    return true;
+    const valueOf = (key: string) => {
+      const name = toEnvName(key);
+      return env[`EVENT_${name}`] ?? env[name] ?? '';
+    };
+    return unmatchedField(fields, valueOf) === undefined;
   }
 
   /** `wants`: whether the folder `path` lies in wants any of `families` (`src/lib/processing.ts`). */
@@ -2787,6 +2917,27 @@ export class PipelineEngine {
       }
       return attrs;
     };
+  }
+
+  /**
+   * Whether a trigger's `filter` takes the event. One of a pipeline that is away may ask a command
+   * that is gone with it, which says nothing of the event: then it is taken, rather than lost.
+   */
+  private async passesFilter(def: PipelineDef, filter: string, env: Record<string, string>): Promise<boolean> {
+    const code = await this.evalShell(filter, env);
+    return code === 0 || (code === COMMAND_NOT_FOUND && await this.foundAway(def.name));
+  }
+
+  /**
+   * Whether the pipeline `name`, a command of which was not found, is away. Asked of the definition
+   * itself, which may have gone away since the last sweep, and then held from here on. A read that
+   * fails throws: it is no answer.
+   */
+  private async foundAway(name: string): Promise<boolean> {
+    if (this.away.has(name)) return true;
+    if (await definitionAway(this.vfs, this.definitionPath(name)) === undefined) return false;
+    await this.loadDefinitions();
+    return true;
   }
 
   private async evalShell(script: string, vars: Record<string, string>): Promise<number> {

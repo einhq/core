@@ -1,12 +1,18 @@
+import { dirname } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import type { Access } from '../access/types.ts';
 import { ADMIN_ACCESS, USERS_GROUPNAME } from '../access/constants.ts';
 import { withoutShowAs } from '../access/verify-access.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
-import { ETC_PATH, MOD_PATH } from '../paths.ts';
+import { NodeAccessDeniedError, NodeNotFoundError, NodeNotSupportedError, NodeSoftlinkLoopError } from '../../vfs/errors.ts';
+import { ResourceNotFoundError } from '../../registries/types.ts';
+import { createLogger } from '../../managers/logger/mod.ts';
+import { ETC_PATH, MOD_INSTALL_PATH, MOD_PATH } from '../paths.ts';
 import { parseRc } from './rc-file.ts';
 import { getConfigOption } from './registry.ts';
 import { environmentPath, moduleConfigDir, secretsPath, systemConfigPath, userConfigPath } from './paths.ts';
+
+const logger = createLogger('settings');
 
 /** Enough of a command to read against — core's `Command` and a module's both satisfy it. */
 export type SettingsContext = {
@@ -52,7 +58,8 @@ export const readSettings = async (ctx: SettingsContext, access: Access, opts?: 
  *
  * Read once per VFS and kept until something under `/etc` or the modules' tree changes, which is
  * where every file read here and every module's `etc/config` live: the guest asks this on each
- * request it makes.
+ * request it makes. A read that failed is not kept, and rejects: a setting the files hold must not
+ * pass for one left at its default.
  */
 export const readSystemSettings = async (vfs: ModuleVFS): Promise<Readonly<Record<string, string>>> => {
   let cache = systemSettings.get(vfs);
@@ -61,7 +68,13 @@ export const readSystemSettings = async (vfs: ModuleVFS): Promise<Readonly<Recor
     systemSettings.set(vfs, cache = entry);
   }
   if (!await cache.watched) return readSystemSettingsFiles(vfs);
-  return cache.settings ??= readSystemSettingsFiles(vfs);
+  if (cache.settings) return cache.settings;
+  const kept = cache;
+  const reading = kept.settings = readSystemSettingsFiles(vfs);
+  reading.catch(() => {
+    if (kept.settings === reading) kept.settings = undefined;
+  });
+  return reading;
 };
 
 type SettingsCache = {
@@ -72,10 +85,10 @@ type SettingsCache = {
 
 const systemSettings = new WeakMap<ModuleVFS, SettingsCache>();
 
-/** Call `changed` after every write under `/etc` or the modules' tree, or tell that it cannot. */
+/** Call `changed` after every write under `/etc` or where the modules are, linked and installed, or tell that it cannot. */
 const watchSettings = async (vfs: ModuleVFS, changed: () => void): Promise<boolean> => {
   if (!vfs.subscribe) return false;
-  for (const pathPrefix of [ETC_PATH, MOD_PATH]) await vfs.subscribe(() => ADMIN_ACCESS, changed, { pathPrefix });
+  for (const pathPrefix of [ETC_PATH, MOD_PATH, MOD_INSTALL_PATH]) await vfs.subscribe(() => ADMIN_ACCESS, changed, { pathPrefix });
   return true;
 };
 
@@ -164,8 +177,48 @@ export const serviceKey = async (ctx: SettingsContext, key: string, urlKey: stri
   return secret.source === 'environment' && deployed !== undefined && url !== deployed ? undefined : secret.value;
 };
 
-/** A settings file's keys and values. */
-const readLayer = async (vfs: ModuleVFS, access: Access, path: string): Promise<Map<string, string>> => {
+/**
+ * Whether `error` says that a path holds no settings for its reader: nothing is there, it is not
+ * the reader's to read, or what is there is no file (a folder, a link that leads round to itself).
+ * Any other error leaves open what the file holds.
+ */
+export const holdsNoSettings = (error: unknown): boolean =>
+  error instanceof NodeNotFoundError || error instanceof NodeAccessDeniedError || error instanceof NodeNotSupportedError || error instanceof NodeSoftlinkLoopError;
+
+/** Whether the file at `path` is there and says it has content. */
+const hasSize = async (vfs: ModuleVFS, access: Access, path: string): Promise<boolean> => {
+  try {
+    return Boolean((await vfs.get(access, path)).attrs.size);
+  } catch (error) {
+    if (holdsNoSettings(error)) return false;
+    throw error;
+  }
+};
+
+/**
+ * Whether `error`, from reading the settings file at `path`, says that it sets nothing: it
+ * `holdsNoSettings`, or it is new. A node is committed before its content is made, so a file without
+ * either is new; one with a size has lost its content. Rejects when that cannot be told.
+ */
+const setsNothing = async (vfs: ModuleVFS, access: Access, path: string, error: unknown): Promise<boolean> =>
+  holdsNoSettings(error) || error instanceof ResourceNotFoundError && !await hasSize(vfs, access, path);
+
+/** Whether a file fails until someone mends it: its content is lost, or the host refuses it to this process. */
+const needsMending = (error: unknown): boolean => error instanceof ResourceNotFoundError || error instanceof Deno.errors.PermissionDenied;
+
+/**
+ * Whether `error`, from a shell reading the settings file at `path`, leaves open what it sets: not
+ * when it sets nothing, nor when one module's, group's or account's file waits for someone to mend
+ * it, which must not keep a shell from the settings of all the others.
+ */
+export const leavesSettingsOpen = async (vfs: ModuleVFS, access: Access, path: string, error: unknown, etcPath?: string): Promise<boolean> => {
+  const everyones = dirname(path) === dirname(systemConfigPath(etcPath));
+  if (!everyones && needsMending(error)) return false;
+  return !await setsNothing(vfs, access, path, error).catch(() => false);
+};
+
+/** A settings file's keys and values: none when it `setsNothing`; rejects when it cannot be read. */
+export const readLayer = async (vfs: ModuleVFS, access: Access, path: string): Promise<Map<string, string>> => {
   try {
     const handle = await vfs.open(access, path, { mode: 'r' });
     try {
@@ -173,17 +226,18 @@ const readLayer = async (vfs: ModuleVFS, access: Access, path: string): Promise<
     } finally {
       await handle.close();
     }
-  } catch {
-    // A layer that has never been written, or that this session may not read,
-    // simply contributes nothing.
-    return new Map();
+  } catch (error) {
+    if (await setsNothing(vfs, access, path, error)) return new Map();
+    throw error;
   }
 };
 
 /**
  * The modules' layer: every `/etc/config.d/<module>` file, in name order as `/etc/bashrc` sources
  * them, so a later module's value for a key wins over an earlier one's. Each value carries the
- * module that set it.
+ * module that set it. A dangling link, left by a module whose code is gone, contributes nothing, and
+ * neither does a file that cannot be read until someone mends it: one module's must not keep
+ * everybody out.
  */
 export const readModuleSettings = async (vfs: ModuleVFS, access: Access, etcPath?: string): Promise<Map<string, { value: string; module: string }>> => {
   const settings = new Map<string, { value: string; module: string }>();
@@ -191,19 +245,16 @@ export const readModuleSettings = async (vfs: ModuleVFS, access: Access, etcPath
   let names: string[];
   try {
     names = (await vfs.children(access, dir)).map((entry) => entry.name).sort();
-  } catch {
-    return settings;
+  } catch (error) {
+    if (holdsNoSettings(error)) return settings;
+    throw error;
   }
   for (const name of names) {
     try {
-      const handle = await vfs.open(access, `${dir}/${name}`, { mode: 'r' });
-      try {
-        for (const [key, value] of parseRc(await toText(handle.readable))) settings.set(key, { value, module: name });
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      // A dangling link, left by a module whose code is gone, contributes nothing.
+      for (const [key, value] of await readLayer(vfs, access, `${dir}/${name}`)) settings.set(key, { value, module: name });
+    } catch (error) {
+      if (!needsMending(error)) throw error;
+      logger.error("a module's settings are left out", { module: name, error: (error as Error).message });
     }
   }
   return settings;

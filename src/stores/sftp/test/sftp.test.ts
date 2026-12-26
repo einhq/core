@@ -158,6 +158,21 @@ Deno.test('SftpStore', async (t) => {
       await assertRejects(() => vfs.get(ADMIN_ACCESS, '/../outside.txt'), NodeNotFoundError);
     });
 
+    await t.step({
+      name: 'a path the server refuses is a refusal',
+      ignore: Deno.uid() === 0, // whom no server's files refuse
+      fn: async () => {
+        await Deno.mkdir(join(root, 'share', 'private'));
+        await Deno.chmod(join(root, 'share', 'private'), 0);
+        try {
+          await assertRejects(() => vfs.exists(ADMIN_ACCESS, '/private/file'), Deno.errors.PermissionDenied);
+          await assertRejects(() => vfs.children(ADMIN_ACCESS, '/private'), Deno.errors.PermissionDenied);
+        } finally {
+          await Deno.remove(join(root, 'share', 'private'));
+        }
+      },
+    });
+
     await t.step('ids of other stores are turned away without asking the server', async () => {
       assertEquals(await store.exists('01JABCDEFGHJKMNPQRSTVWXYZ0'), false);
     });

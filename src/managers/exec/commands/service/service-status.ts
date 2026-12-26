@@ -1,3 +1,4 @@
+import { serviceState } from '../../../../lib/api/system.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { SERVICES_PATH } from '../../../../lib/paths.ts';
 import { join } from '@std/path';
@@ -39,6 +40,7 @@ export const serviceStatus = async (cmd: Command): CmdReturn => {
     await cmd.writeJSON({
       name: info.name,
       status: info.status,
+      restarting: info.restarting || undefined,
       enabled: info.enabled,
       description: info.description,
       startedAt: instance?.startedAt,
@@ -51,7 +53,7 @@ export const serviceStatus = async (cmd: Command): CmdReturn => {
   }
 
   await cmd.write(`Service: ${info.name}\n`);
-  await cmd.write(`Status: ${info.status}\n`);
+  await cmd.write(`Status: ${serviceState(info)}\n`);
   await cmd.write(`Enabled: ${info.enabled ? 'yes' : 'no'}\n`);
   if (info.description) {
     await cmd.write(`Description: ${info.description}\n`);

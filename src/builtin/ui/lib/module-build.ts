@@ -36,10 +36,10 @@
  * `/var/cache/ui/<module>/` with the build's key, so an unchanged module is not rebuilt.
  */
 
-import type { Command } from '@ein/client';
 import { NodeNotFoundError } from '@ein/client';
 import { dirname, join, normalize } from '@std/path';
 import { toText } from '@std/streams/to-text';
+import type { Command } from '../../../managers/exec/command.ts';
 import { moduleGroupGids } from '../../../modules/audience.ts';
 import { SHARED_GLOBAL, sharedSpecifiers, uiRuntime } from './shared.ts';
 import {
@@ -326,13 +326,14 @@ const shimSource = (specifier: string, names: '*' | readonly string[]): string =
   return `const shared = ${read};\n${names.map((name) => `export const ${name} = shared.${name};`).join('\n')}\n`;
 };
 
-/** Write `data`, UTF-8 text, as the file `name` in `dir`, in place of what was there in one step. */
+/** Write `data` as the file `name` in `dir`, in place of what was there in one step, readable or not. */
 const writeVfsFile = async (cmd: Command, dir: string, name: string, data: Uint8Array, attrs: Record<string, unknown>): Promise<void> => {
   const path = `${dir}/${name}`;
   if (!await cmd.sys.vfs.exists(cmd.access, path)) {
     await cmd.sys.vfs.create(cmd.access, 'file', dir, name, { props: { mode: 0o644 } });
   }
-  await cmd.sys.vfs.rewrite(cmd.access, path, () => new TextDecoder().decode(data));
+  // Not `rewrite`, which reads the file first and refuses one whose content is lost.
+  await cmd.sys.vfs.replace(cmd.access, path, data);
   await cmd.sys.vfs.update(cmd.access, path, { attrs: { ...attrs, size: data.length } });
 };
 
@@ -346,11 +347,32 @@ const ensureCacheDir = async (cmd: Command, module?: string): Promise<void> => {
   if (module) await ensureDir(cmd, UI_CACHE_PATH, module);
 };
 
-const readBuild = async (reader: Reader, module: string): Promise<ModuleBuild | undefined> => {
-  const text = await reader.maybeText(`${UI_CACHE_PATH}/${module}/build.json`);
-  if (!text) return undefined;
+/**
+ * Whether the file at `path` is there with its content, all of it: a write that failed part-way can
+ * leave less than the node says. A node can outlive its content, as in a database restored beside
+ * other files, and everything stored here can be made again, so whatever keeps it from being read
+ * counts as its not being there.
+ */
+const isReadable = async (cmd: Command, path: string): Promise<boolean> => {
   try {
-    const build = JSON.parse(text) as ModuleBuild;
+    const { attrs } = await cmd.sys.vfs.get(cmd.access, path);
+    const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'r' });
+    try {
+      return await handle.size() === attrs.size;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+};
+
+const buildPath = (module: string): string => `${UI_CACHE_PATH}/${module}/build.json`;
+
+/** A module's stored build, or `undefined` when there is none that can be read. */
+const readBuild = async (reader: Reader, module: string): Promise<ModuleBuild | undefined> => {
+  try {
+    const build = JSON.parse(await reader.text(buildPath(module))) as ModuleBuild;
     // A build whose routes are not absolute paths is not of this format; ui-build makes it again.
     return build.routes.every((route) => route.path?.startsWith('/')) ? build : undefined;
   } catch {
@@ -359,6 +381,24 @@ const readBuild = async (reader: Reader, module: string): Promise<ModuleBuild | 
 };
 
 const fileUrl = (path: string): string => `/file${path}`;
+
+/** Whether every file a stored build names, its bundle, stylesheet and workers, can be read. */
+const hasItsFiles = async (cmd: Command, build: ModuleBuild): Promise<boolean> => {
+  const urls = [build.url, ...(build.css ? [build.css] : []), ...Object.values(build.workers ?? {})];
+  return (await Promise.all(urls.map((url) => isReadable(cmd, url.replace(/^\/file/, ''))))).every(Boolean);
+};
+
+/** Those of `modules` with a stored build that cannot be used: it, or a file it names, cannot be read. */
+export const brokenBuilds = async (cmd: Command, modules: string[]): Promise<string[]> => {
+  const reader = new Reader(cmd);
+  const broken: string[] = [];
+  for (const module of modules) {
+    if (!await cmd.sys.vfs.exists(cmd.access, buildPath(module))) continue;
+    const build = await readBuild(reader, module);
+    if (!build || !await hasItsFiles(cmd, build)) broken.push(module);
+  }
+  return broken;
+};
 
 /** Write a bundle's sources under `<dir>/m/` and its import map, of `aliases` and `imports`, to `<dir>/deno.json`. */
 const stageSources = async (
@@ -460,10 +500,7 @@ export const buildModuleUi = async (cmd: Command, modulePath: string): Promise<B
       workers.map((worker) => [worker.name, [...worker.aliases].sort(), [...worker.sources].sort(([a], [b]) => a.localeCompare(b))]),
     ]));
     const previous = await readBuild(reader, module);
-    const stored = async (url: string) => await cmd.sys.vfs.exists(cmd.access, url.replace(/^\/file/, ''));
-    if (previous?.key === key && await stored(previous.url) && (await Promise.all(Object.values(previous.workers ?? {}).map(stored))).every(Boolean)) {
-      return { state: 'cached' };
-    }
+    if (previous?.key === key && await hasItsFiles(cmd, previous)) return { state: 'cached' };
 
     // Stage: the module's files under m/, the shims under shared/, an import map over both; each
     // worker the same under workers/<name>/, without shims. Each build has a directory of its own:
@@ -541,11 +578,11 @@ export const buildModuleUi = async (cmd: Command, modulePath: string): Promise<B
   }
 };
 
-/** What the stored third-party notices of the installation were made from (`writeLicencesFile`), if any are stored. */
+/** What the stored third-party notices of the installation were made from (`writeLicencesFile`), if any are stored and can be read. */
 export const storedLicencesKey = async (cmd: Command): Promise<string | undefined> => {
   try {
     const key = (await cmd.sys.vfs.get(cmd.access, UI_LICENCES_PATH)).attrs?.key;
-    return typeof key === 'string' ? key : undefined;
+    return typeof key === 'string' && await isReadable(cmd, UI_LICENCES_PATH) ? key : undefined;
   } catch (error) {
     if (error instanceof NodeNotFoundError) return undefined;
     throw error;
@@ -604,7 +641,7 @@ export const writeUiManifest = async (cmd: Command, modules: string[]): Promise<
       ...(gids ? { gids } : {}),
     };
   }
-  const licences = await cmd.sys.vfs.exists(cmd.access, UI_LICENCES_PATH);
+  const licences = await isReadable(cmd, UI_LICENCES_PATH);
   const manifest: UiManifest = { runtime: uiRuntime().id, modules: entries, ...(licences ? { licences: fileUrl(UI_LICENCES_PATH) } : {}) };
   await writeVfsFile(cmd, UI_CACHE_PATH, UI_MANIFEST_PATH.slice(UI_CACHE_PATH.length + 1), new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`), {
     mimetype: 'application/json',

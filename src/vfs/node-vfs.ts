@@ -407,7 +407,7 @@ export interface ModuleVFS {
    * the text before or after, never an empty file, and a stop part-way leaves one or the other. An
    * `open` that writes does not wait for a rewrite. The file must be there (`ensure` it first), and
    * `change` must not rewrite the same file, which would wait for itself. An error it throws
-   * changes nothing.
+   * changes nothing. A file of the volatile tier whose bytes are gone reads as empty text.
    *
    * @returns whether the text changed; one answered as it was is not written
    */
@@ -423,6 +423,14 @@ export interface ModuleVFS {
     ref: NodeReference,
     opts?: NodeResolveOptions,
   ): Promise<ResourceStat>;
+
+  /**
+   * `stat` for many nodes by id, in one read of the nodes: a result per node the caller can read,
+   * and none for an id of any other. A node whose storage is gone is rejected with
+   * `ResourceNotFoundError`; one whose storage could not be asked, or is not where the node says,
+   * with what went wrong.
+   */
+  statMany(access: Access, ids: NodeId[]): Promise<Map<NodeId, PromiseSettledResult<ResourceStat>>>;
 
   statX(
     access: Access,
@@ -662,6 +670,25 @@ export interface NodeVFS extends ModuleVFS {
     content: Content,
     opts?: NodeResolveOptions,
   ): Promise<void>;
+
+  /**
+   * Put the bytes of a file on the disk tier and record that tier on its node, for one whose bytes
+   * nothing makes again although its attrs route it to the volatile tier, or did when they were
+   * written. They are taken from where they are, of the length and with the hash the node has; the
+   * file's attrs stay as they are. Without such bytes, with others that the node does not explain, or
+   * when the file changes meanwhile, it is an error and the node is as it was. A file recorded on
+   * the disk tier already is put right where a stop cut its move short. An administrator's, who may do it to a
+   * frozen file too.
+   *
+   * @param opts.dryRun Only look where the bytes are
+   * @param opts.id The file it is to be: another one that has taken its path is an error
+   * @returns the tier the bytes were on
+   */
+  moveToDisk(
+    access: Access,
+    ref: NodeReference,
+    opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId },
+  ): Promise<'disk' | 'volatile'>;
 
   /** The store's name, for debugging and logging */
   readonly name: string;

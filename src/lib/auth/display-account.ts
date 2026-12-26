@@ -11,7 +11,7 @@ import { USERS_PATH } from '../paths.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { Node } from '../../vfs/node.ts';
 import { isUserNode, type UserAttrs } from '../../vfs/types/user.ts';
-import { isMemberOf, userAccess } from './member-gids.ts';
+import { membershipOf, userAccess } from './member-gids.ts';
 
 /** The groups whose members no link shows things as. */
 const PRIVILEGED_GROUPS = [ADMIN_GROUPNAME, SUDO_GROUPNAME, SSH_GROUPNAME] as const;
@@ -33,14 +33,14 @@ export const accountOfUid = async (vfs: ModuleVFS, uid: number): Promise<Account
   return entry && isUserNode(entry.node) ? { username: entry.name, node: entry.node } : undefined;
 };
 
-/** Why no link may show things as `account`, or undefined when one may. */
+/** Why no link may show things as `account`, or undefined when one may. Throws when its groups cannot be read. */
 export const displayRefusal = async (vfs: ModuleVFS, account: Account): Promise<string | undefined> => {
   const { username, node } = account;
   if (node.attrs.uid === ADMIN_UID) return 'a link never shows things as the administrator';
   if (node.attrs.uid === GUEST_UID) return 'a link shows things as an account, and the guest is none';
   if (node.attrs.inactive === true) return `${username} is disabled`;
   for (const group of PRIVILEGED_GROUPS) {
-    if (await isMemberOf(vfs, ADMIN_ACCESS, group, username, node)) return `${username} is in the ${group} group, whose members a link never shows things as`;
+    if (await membershipOf(vfs, ADMIN_ACCESS, group, username, node)) return `${username} is in the ${group} group, whose members a link never shows things as`;
   }
   return undefined;
 };
@@ -48,6 +48,7 @@ export const displayRefusal = async (vfs: ModuleVFS, account: Account): Promise<
 /**
  * The access a link that shows things as the account `uid` reads with: the account's own, as it
  * would sign in with. Undefined when the account is gone or a link may no longer show things as it.
+ * Throws when its groups cannot be read.
  */
 export const displayAccess = async (vfs: ModuleVFS, uid: number): Promise<Access | undefined> => {
   const account = await accountOfUid(vfs, uid);

@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals-react';
 import type { ConfigEntry, ControlAnswer, DeviceSummary, GroupEntry, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage, UserEntry } from '@ein/api';
+import { describeCastFailure } from '../lib/cast-failure.ts';
 import { fileUrl } from '../lib/file-url.ts';
 import { shq } from '../lib/shquote.ts';
 import {
@@ -126,6 +127,13 @@ const chosenShowAs = (): string | null => {
 const shownAs = (command: string): string => {
   const groupname = chosenShowAs();
   return groupname ? `show-as ${shq(groupname)} ${command}` : command;
+};
+
+/** Why `target` could not be made ready for a screen, in words, naming the group it was to be shown as. */
+const castFailure = (target: ShowOnTarget, error: unknown): string => {
+  const groupname = currentUser.peek()?.showAs ? null : showAsGroupname.peek();
+  const group = groupname ? showAsGroups.peek()?.find((each) => each.groupname === groupname)?.title || groupname : undefined;
+  return describeCastFailure(error, { title: target.title, paths: [target.path, ...(target.page ? [target.page] : [])], group });
 };
 
 const readShowAsGroups = async (): Promise<void> => {
@@ -661,7 +669,7 @@ export const startNearby = async (target: ShowOnTarget, byItself = false): Promi
     await streamNearby(target);
   } catch (error) {
     if (asked !== nearbyAsked) return;
-    nearbyStream.value = { target, step: 'failed', problem: error instanceof Error ? error.message : String(error) };
+    nearbyStream.value = { target, step: 'failed', problem: castFailure(target, error) };
     if (byItself) showDialog(target);
     return;
   }
@@ -740,7 +748,7 @@ export const castInstead = async (target: ShowOnTarget): Promise<void> => {
   } catch (error) {
     swapping = false;
     if (asked !== nearbyAsked) return;
-    nearbyStream.value = { target, step: 'failed', problem: error instanceof Error ? error.message : String(error) };
+    nearbyStream.value = { target, step: 'failed', problem: castFailure(target, error) };
     return showDialog(target);
   }
   swapping = false;
@@ -1015,7 +1023,7 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
     if (held) void execCommand(`stream-file --stop ${shq(held)}`).catch(() => {});
     if (asked !== nearbyAsked) return;
     const said = error instanceof Error ? error.message : String(error);
-    nearbyStream.value = { target, step: 'failed', problem: /^[a-z_]+$/.test(said) ? castProblem(said) : said };
+    nearbyStream.value = { target, step: 'failed', problem: /^[a-z_]+$/.test(said) ? castProblem(said) : castFailure(target, error) };
     showDialog(target);
   } finally {
     castLoading--;

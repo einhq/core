@@ -389,7 +389,8 @@ export async function createInstanceFromDef(
       await handle.close();
     }
   } catch {
-    throw new Error(`unknown pipeline '${name}'`);
+    const link = await cmd.sys.vfs.get(cmd.access, defPath, { follow: false }).catch(() => undefined);
+    throw new Error(link?.props.softlink ? `cannot read the definition of pipeline '${name}': ${link.props.softlink}` : `unknown pipeline '${name}'`);
   }
 
   const def = parsePipeline(yaml);

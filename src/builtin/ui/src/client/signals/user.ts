@@ -5,6 +5,7 @@ import { openRoute } from './module-ui.ts';
 import { resetTerminalWorkspace } from './terminal.ts';
 import { shq } from '../lib/shquote.ts';
 import { shareLinkUrl } from '../lib/share-link.ts';
+import { exchangeHandover } from './session-handover.ts';
 import { announceSignInChange, reloadWithoutHidden } from './sign-in-channel.ts';
 import type { HeldShareLink, HiddenShown, SessionHandover, ShareLinkOpened, SignedIn, SignedOut, SignInShownAs, UserElevated, Whoami } from '@ein/api';
 
@@ -105,18 +106,12 @@ export async function checkAuth(): Promise<void> {
 /**
  * Take up the cookie of the session's new secret, which a sign-in, an elevation and a sign-out each
  * give it, so a cookie someone planted in this browser before is left behind (`POST /__session`).
- * Until then the browser's cookie names the session under its old secret, which signs in nothing. Answers whether the token was taken.
+ * Until then the browser's cookie names the session under its old secret, which signs in nothing. Answers whether
+ * the token was taken.
  */
-async function takeHandover({ handover }: SessionHandover): Promise<boolean> {
+async function takeHandover({ handover }: SessionHandover, opts?: { retry: boolean }): Promise<boolean> {
   if (!handover) return false;
-  const answer = await fetch('/__session', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ handover }),
-    cache: 'no-store',
-  });
-  await answer.body?.cancel();
-  return answer.ok;
+  return await exchangeHandover(handover, opts);
 }
 
 /**
@@ -140,13 +135,16 @@ export async function takeTerminalHandover(handover: string): Promise<void> {
 
 /**
  * Sign this session in. The caller then loads the page again: everything read so far — the
- * navigation, the settings, what the pages hold — was read as the guest.
+ * navigation, the settings, what the pages hold — was read as the guest. Rejects when the browser did
+ * not get the sign-in's cookie, as when another tab signed it in meanwhile: the page loaded again
+ * would then show someone else, or the guest.
  *
  * Every password here goes on stdin, as `-`: a command line is what `ps` shows, and everyone
  * holding the same share link shares a uid.
  */
 export async function login(username: string, password: string): Promise<void> {
-  await takeHandover(await execCommand<SignedIn>(`login --session ${shq(username)} -`, { stdin: password }));
+  const signedIn = await execCommand<SignedIn>(`login --session ${shq(username)} -`, { stdin: password });
+  if (!await takeHandover(signedIn)) throw new Error('The sign-in could not be finished. Load the page again and retry.');
 }
 
 /**
@@ -159,7 +157,8 @@ export async function login(username: string, password: string): Promise<void> {
  */
 export async function logout(): Promise<void> {
   try {
-    await takeHandover(await execCommand<SignedOut>('logout --session'));
+    // Asked once: the session is the guest's by now, and what is on screen and kept here goes at once
+    await takeHandover(await execCommand<SignedOut>('logout --session'), { retry: false });
   } catch {
     // Ignore errors
   }

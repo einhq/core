@@ -6,6 +6,7 @@
  */
 import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
+import type { ConfigEntry } from '../../../../lib/config/mod.ts';
 import { accountNameProblem } from '../../../../lib/api/users.ts';
 import { BASHRC_GROUPS_PATH, groupHomePath, MODULE_GROUPS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
@@ -75,11 +76,18 @@ const renameInList = (value: string, from: string, to: string): string => value.
 /**
  * Write the new name in the system settings whose value is the old one: those that hold a user or a
  * group, by `kind`, and for a group the list of groups a new account joins. Answers their keys; one
- * that could not be written is a warning.
+ * that could not be written is a warning, and so are settings that cannot be read.
  */
 export const renameInSettings = async (cmd: Command, warn: Warn, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
   const renamed: string[] = [];
-  for (const entry of await resolveEntries(cmd)) {
+  let entries: ConfigEntry[];
+  try {
+    entries = await resolveEntries(cmd);
+  } catch (error) {
+    await warn(`warning: the settings cannot be read, and may still name '${from}': ${(error as Error).message}`);
+    return renamed;
+  }
+  for (const entry of entries) {
     if (entry.scope !== 'system') continue;
     const value = entry.type === kind && entry.value === from
       ? to

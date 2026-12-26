@@ -1,4 +1,3 @@
-import { toText } from '@std/streams/to-text';
 import { basename, dirname } from '@std/path';
 import { ADMIN_GID, ADMIN_UID, isAdmin, withoutShowAs } from '../../../../lib/access/mod.ts';
 import {
@@ -7,7 +6,7 @@ import {
   environmentPath,
   getConfigOption,
   listConfigOptions,
-  parseRc,
+  readLayer,
   readModuleSettings,
   readSecret,
   secretsPath,
@@ -34,25 +33,6 @@ const optionPath = (cmd: Command, option: ConfigOption): string =>
  */
 const optionFileProps = (cmd: Command, option: ConfigOption): FileProps =>
   option.type === 'secret' ? { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o600 } : { uid: cmd.access.uid, gid: cmd.access.gid, mode: option.scope === 'user' ? 0o600 : 0o644 };
-
-/**
- * A layer's contents, or the empty string when it has never been written.
- *
- * A missing file is not an error: an install that has changed nothing has no
- * `/etc/config` worth creating, and every option still resolves to its default.
- */
-const readLayer = async (cmd: Command, path: string, access = cmd.access): Promise<string> => {
-  try {
-    const handle = await cmd.sys.vfs.open(access, path, { mode: 'r' });
-    try {
-      return await toText(handle.readable);
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return '';
-  }
-};
 
 /** Rewrite a layer by its text, creating the node with `props` the first time, when its text is empty. */
 export const changeLayer = async (cmd: Command, path: string, change: (text: string) => string, props: FileProps): Promise<void> => {
@@ -147,11 +127,11 @@ export const writeOptions = async (cmd: Command, edits: OptionEdit[]): Promise<R
  * set is no secret, the key is.
  */
 export const resolveEntries = async (cmd: Command): Promise<ConfigEntry[]> => {
-  const system = parseRc(await readLayer(cmd, systemConfigPath(cmd.env.ETC_PATH)));
+  const system = await readLayer(cmd.sys.vfs, cmd.access, systemConfigPath(cmd.env.ETC_PATH));
   // The account's own settings hold how its pages look, not what the archive holds: a sign-in that
   // shows things as a group (`Access.showAs`) keeps them, though it may not change them.
-  const user = parseRc(await readLayer(cmd, userConfigPath(cmd.env.HOME || '/'), withoutShowAs(cmd.access)));
-  const inherited = parseRc(await readLayer(cmd, environmentPath(cmd.env.ETC_PATH)));
+  const user = await readLayer(cmd.sys.vfs, withoutShowAs(cmd.access), userConfigPath(cmd.env.HOME || '/'));
+  const inherited = await readLayer(cmd.sys.vfs, cmd.access, environmentPath(cmd.env.ETC_PATH));
   const modules = await readModuleSettings(cmd.sys.vfs, cmd.access, cmd.env.ETC_PATH);
   const options = listConfigOptions();
   const secrets = new Map(
@@ -177,6 +157,15 @@ export const resolveEntries = async (cmd: Command): Promise<ConfigEntry[]> => {
 
     return { ...option, value: option.default, source: 'default' };
   });
+};
+
+/** `resolveEntries` after a write: an error says that the write is done. */
+export const readBackEntries = async (cmd: Command): Promise<ConfigEntry[]> => {
+  try {
+    return await resolveEntries(cmd);
+  } catch (error) {
+    throw new Error(`written, but the settings cannot be read back: ${error instanceof Error ? error.message : String(error)}`);
+  }
 };
 
 /** An entry's value as text output shows it: a secret that is set reads `(set)`, never its value. */

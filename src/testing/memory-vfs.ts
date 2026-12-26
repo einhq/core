@@ -20,6 +20,8 @@ import { LocalNodeVFS } from '../vfs/mod.ts';
 export type MemoryTestVfsOptions = {
   /** back files with this directory instead of memory */
   fileRoot?: string;
+  /** with `fileRoot`, keep the volatile tier in this directory instead of there */
+  volatileRoot?: string;
   /** mount the data VFS at `/` under a router-only root, as EiN does */
   rootMount?: boolean;
   /** subtrees whose writes leave no audit record, as the `noaudit` mount option names them */
@@ -41,6 +43,7 @@ export async function createMemoryTestVfs(
   const dataVfs = new LocalNodeVFS(store, routerManager, {
     file: new TieredFileRegistry({
       disk: options.fileRoot ? new DiskFileRegistry({ rootPath: options.fileRoot }) : new MemoryFileRegistry(),
+      volatile: options.volatileRoot ? new DiskFileRegistry({ rootPath: options.volatileRoot }) : undefined,
       db: new MemoryBlobRegistry(),
     }),
     embedding: new MemoryEmbeddingRegistry(),

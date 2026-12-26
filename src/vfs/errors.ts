@@ -106,10 +106,26 @@ export class NodeReadonlyError extends NodeError {
   }
 }
 
+/** The backend of a mount being made did not answer once it was set up. */
+export class NodeBackendUnhealthyError extends NodeError {
+  constructor(name: string) {
+    super(`backend ${name} is not healthy`, 'NODE_BACKEND_UNHEALTHY');
+    this.name = 'NodeBackendUnhealthyError';
+  }
+}
+
 export class NodeBusyError extends NodeError {
   constructor(path: string) {
     super(`a filesystem is mounted at ${path}`, 'NODE_BUSY');
     this.name = 'NodeBusyError';
+  }
+}
+
+/** A path whose softlinks lead round in a circle, or through more of them than are followed. */
+export class NodeSoftlinkLoopError extends NodeError {
+  constructor() {
+    super('too many levels of symbolic links', 'NODE_SOFTLINK_LOOP');
+    this.name = 'NodeSoftlinkLoopError';
   }
 }
 

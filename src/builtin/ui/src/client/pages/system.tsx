@@ -1,4 +1,4 @@
-import { Alert, Badge, Container, Group, SimpleGrid, Stack, Tabs, Text, Tooltip } from '@mantine/core';
+import { Alert, Badge, Container, Group, SegmentedControl, SimpleGrid, Stack, Tabs, Text, Tooltip } from '@mantine/core';
 import { Fragment } from 'react';
 import { IconAlertTriangle, IconGauge, IconHeartbeat, IconHistory, IconPlugConnectedX, IconStack2, IconTerminal2 } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
@@ -12,6 +12,7 @@ import {
   HealthSummary,
   LogTail,
   Machines,
+  PipelineMap,
   PipelineMatrix,
   RecentErrors,
   RoutePanel,
@@ -23,7 +24,7 @@ import {
   WorkSummary,
 } from '@ein/ui/components';
 import type { DiskUsage, HealthAnswer, HostMetrics as Metrics, LogLine, PoolStatAnswer, ServiceEntry, SystemInfo } from '@ein/api';
-import { usePipelineOverview, usePipelines, usePolledCommand } from '@ein/ui/hooks';
+import { usePipelineOverview, usePipelines, usePolledCommand, useUrlParam } from '@ein/ui/hooks';
 import { panelRoute, panelsOf, shellClientConnected } from '@ein/ui/signals';
 import { ActivityLog } from '../components/Activity/ActivityLog.tsx';
 import { formatUptime } from '../lib/format.ts';
@@ -64,6 +65,9 @@ export default function SystemPage() {
   useSignals();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab: SystemTab = isTab(searchParams.get('tab')) ? searchParams.get('tab') as SystemTab : 'overview';
+
+  // The pipelines on the Work tab: a table, or a map of how they lead to one another.
+  const [view, setView] = useUrlParam('view');
 
   const { data: pipeline, error: pipelineError } = usePipelineOverview();
   const { data: host, error: hostError } = usePolledCommand<Metrics>('host-metrics');
@@ -259,14 +263,26 @@ export default function SystemPage() {
                 ))}
               </FlowBoard>
 
-              <PipelineMatrix
-                rows={rows}
-                loading={!pipeline}
-                backlogLoading={!pools}
-                backlog={pipelineBacklog}
-                deadLettered={deadLettered}
-                triggers={pipelineTriggers}
-              />
+              <Stack gap='xs'>
+                <SegmentedControl
+                  size='xs'
+                  value={view === 'map' ? 'map' : 'list'}
+                  onChange={(value) => setView(value === 'map' ? value : '')}
+                  data={[{ value: 'list', label: 'List' }, { value: 'map', label: 'Map' }]}
+                  aria-label='Show the pipelines as'
+                  style={{ alignSelf: 'flex-start' }}
+                />
+                {view === 'map' && definitions.length > 0 ? <PipelineMap definitions={definitions} rows={rows} /> : (
+                  <PipelineMatrix
+                    rows={rows}
+                    loading={!pipeline}
+                    backlogLoading={!pools}
+                    backlog={pipelineBacklog}
+                    deadLettered={deadLettered}
+                    triggers={pipelineTriggers}
+                  />
+                )}
+              </Stack>
 
               {/* Where the time goes: the lines the slow steps stand in, in the work pools. */}
               <WorkLines pools={pools} />

@@ -35,7 +35,10 @@ export type StorageTier = {
    * the rest of the filesystem's used bytes are anything else on it. Absent before the first census.
    */
   filesBytes?: number;
-  /** Negative means the tier is draining. Undefined when there is no trend yet. */
+  /**
+   * How much more of the tier's disk is used per day, over the last seven days or since the disk
+   * was changed. Negative means the tier is draining. Undefined until there is a day to measure over.
+   */
   bytesPerDay?: number;
   daysUntilFull?: number;
 };
@@ -117,6 +120,8 @@ export type SessionEntry = {
 export type ServiceEntry = {
   name: string;
   status: string;
+  /** Set on a `failed` one that EiN waits to start again by itself. */
+  restarting?: boolean;
   enabled: boolean;
   description: string;
   restartCount: number;
@@ -137,6 +142,9 @@ export type ServiceEntry = {
    */
   detail?: string;
 };
+
+/** A service's state in one word: its status, or `restarting` while it has failed and waits to be started again. */
+export const serviceState = ({ status, restarting }: Pick<ServiceEntry, 'status' | 'restarting'>): string => restarting ? 'restarting' : status;
 
 /** One check of `health`: a name, whether it is fine, and why. */
 export type HealthCheck = {

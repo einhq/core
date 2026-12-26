@@ -14,6 +14,7 @@ import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { parsePipeline } from '../../../pipeline/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
+import { awayFolder, awayProblem } from '../../../../modules/away.ts';
 import { placePathLine } from './path-line.ts';
 import { pruneVanishedModules } from './prune.ts';
 import { installEtcFiles } from './etc-files.ts';
@@ -52,11 +53,11 @@ const pipelineShippedElsewhere = async (cmd: Command, name: string, except: stri
 
 /**
  * Set up every installed module, dependencies first: a module's setup fails when a dependency is
- * not set up yet.
+ * not set up yet. One whose folder is away fails too, and is left as it was set up last.
  */
 const setupAll = async (cmd: Command): Promise<number> => {
   // First, so a module that took over a vanished one's service or pipeline name can claim it.
-  const pruned = await pruneVanishedModules(cmd);
+  const { pruned, away } = await pruneVanishedModules(cmd);
   const manifests = await readManifests(cmd.sys.vfs, cmd.access, cmd.env.MOD_PATH);
   const { order, cycles } = resolveSetupOrder(manifests);
 
@@ -66,6 +67,11 @@ const setupAll = async (cmd: Command): Promise<number> => {
   }
 
   const failed: string[] = [];
+  for (const [name, folder] of away) {
+    failed.push(name);
+    recordModuleSetup(name, [awayProblem(name, folder)]);
+    await cmd.writeError(`mod setup: module '${name}': ${awayProblem(name, folder)}; what it had registered is kept\n`);
+  }
   for (const name of order) {
     try {
       const code = await setupOne(cmd, name);
@@ -128,6 +134,13 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
   clearTsCommandCache();
 
   const modulePath = join(cmd.env.MOD_PATH, name);
+
+  const away = await awayFolder(cmd.sys.vfs, name);
+  if (away !== undefined) {
+    recordModuleSetup(name, [awayProblem(name, away)]);
+    await cmd.writeError(`mod setup: module '${name}': ${awayProblem(name, away)}\n`);
+    return 1;
+  }
 
   if (!await cmd.sys.vfs.exists(cmd.access, modulePath)) {
     await cmd.writeError(`mod setup: module not found: ${modulePath}\n`);

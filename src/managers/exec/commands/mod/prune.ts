@@ -4,39 +4,46 @@ import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { Command } from '../../command.ts';
 import { removePathLine } from './path-line.ts';
 import { writeModuleGroups } from '../../../../modules/audience.ts';
+import { awayFolder } from '../../../../modules/away.ts';
 import { unlinkModuleFiles } from './module-links.ts';
 
 /**
- * Forget modules that are installed but whose code is gone.
+ * Forget modules whose code the deployment dropped, and find the installed ones whose folder is away.
  *
- * A module is installed as a link under `/usr/modules` into wherever its code lives — the image,
- * or the dev mount. When a deploy drops a module, the link is left pointing at nothing, and
- * everything `mod setup` registered for it stays: its bin/ line in `/etc/bashrc` or its groups', its services —
- * enabled, so every boot tries to start them — its pipeline definitions, its `/var/www` and
- * navigation links. `mod remove` cannot help: it reads the module's own directory to know what to
- * undo, and that directory is what went away. And a registration that points outside a module
- * reads as an operator's to `mod setup`, so another module could never take over its name.
+ * A module is a link under `/usr/modules` into wherever its code lives. When a deploy drops a
+ * module, the link is left pointing at nothing, and everything `mod setup` registered for it
+ * stays: its bin/ line in `/etc/bashrc` or its groups', its services — enabled, so every boot tries
+ * to start them — its pipeline definitions, its `/var/www` and navigation links. And a registration
+ * that points outside a module reads as an operator's to `mod setup`, so another module could
+ * never take over its name.
  *
- * So everything is found from the registrations' side: whatever points into
- * `/usr/modules/<gone>/` is undone. Only a *link whose target is missing* counts as gone — a real
- * directory without a readable mod.json may be a module half way through an install, and is left
- * alone.
+ * Only a *link whose target is missing* counts as gone — a real directory without a readable
+ * mod.json may be a module half way through an install, and is left alone. So is a module
+ * `mod install` put in place, which only `mod remove` drops: its folder is away (`awayFolder`), and
+ * undoing what it registered would make a module kept to groups everyone's once it is back, start
+ * the services an administrator disabled, and cancel the work its pipelines and automations wait on.
  *
- * Returns the names pruned. Best-effort per registration, like `mod remove`.
+ * Returns the names `pruned`, and the folders of those `away` by name.
  */
-export const pruneVanishedModules = async (cmd: Command): Promise<string[]> => {
+export const pruneVanishedModules = async (cmd: Command): Promise<{ pruned: string[]; away: Map<string, string> }> => {
   const modulesPath = cmd.env.MOD_PATH;
   let entries;
   try {
     entries = await cmd.sys.vfs.children(cmd.access, modulesPath, { readlink: true });
   } catch {
-    return [];
+    return { pruned: [], away: new Map() };
   }
 
   const pruned: string[] = [];
+  const away = new Map<string, string>();
   for (const entry of entries) {
     if (typeof entry.node.props.softlink !== 'string') continue;
     const modulePath = join(modulesPath, entry.name);
+    const folder = await awayFolder(cmd.sys.vfs, entry.name);
+    if (folder !== undefined) {
+      away.set(entry.name, folder);
+      continue;
+    }
     if (await cmd.sys.vfs.exists(cmd.access, modulePath)) continue;
 
     await undoRegistrations(cmd, entry.name, modulePath);
@@ -49,10 +56,15 @@ export const pruneVanishedModules = async (cmd: Command): Promise<string[]> => {
     pruned.push(entry.name);
     if (!cmd.json) await cmd.write(`mod setup: module '${entry.name}' is gone, removed what it had registered\n`);
   }
-  return pruned;
+  return { pruned, away };
 };
 
-const undoRegistrations = async (cmd: Command, name: string, modulePath: string): Promise<void> => {
+/**
+ * Undo what `mod setup` registered for the module `name` when its directory is not there to say what
+ * that was: whatever points into `modulePath`, its link under `/usr/modules`. Best-effort per
+ * registration, like `mod remove`.
+ */
+export const undoRegistrations = async (cmd: Command, name: string, modulePath: string): Promise<void> => {
   const prefix = `${modulePath}/`;
 
   // Services: a link into the module's services/, or a wrapper whose start.sh is one.

@@ -6,7 +6,7 @@ import type { AccessSetResult } from '@ein/api';
 import { countOf } from '../../lib/count-of.ts';
 import { buildMakePrivateCommand } from '../../lib/share.ts';
 import { notify } from '../../signals/notify.ts';
-import { type MakePrivateRequest, makePrivateRequest } from '../../signals/private-media.ts';
+import { closeMakePrivate, type MakePrivateRequest, makePrivateRequest } from '../../signals/private-media.ts';
 import { noteSharingChanged } from '../../signals/share.ts';
 import { execCommand } from '../../signals/shell-client.ts';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';
@@ -33,7 +33,6 @@ export function MakePrivateHost() {
 
   if (!shown) return null;
 
-  const close = () => (makePrivateRequest.value = null);
   const one = shown.paths.length === 1;
   const it = one ? 'it' : 'them';
 
@@ -49,7 +48,7 @@ export function MakePrivateHost() {
       }
       notify({ message: `${one ? 'Made' : `${countOf(shown.paths.length, 'item', 'items')} made`} private` });
       shown.onDone?.(true);
-      close();
+      closeMakePrivate();
     } catch (err) {
       noteSharingChanged(shown.paths[0], { inPlace: shown.inPlace });
       setFailure(err instanceof Error ? err.message : String(err));
@@ -59,7 +58,7 @@ export function MakePrivateHost() {
   };
 
   return (
-    <Dialog opened={request !== null} onClose={close} title={`Make ${shown.noun} private`} icon='lock' pattern='media' size='md' floating>
+    <Dialog opened={request !== null} onClose={closeMakePrivate} title={`Make ${shown.noun} private`} icon='lock' pattern='media' size='md' floating>
       <Stack gap='md'>
         <Text size='sm'>
           Only you see {it}. No link opens {it}, and changes to how {shown.container ? 'what holds it' : 'its album'} is shared do not reach {it}.
@@ -72,7 +71,7 @@ export function MakePrivateHost() {
         )}
       </Stack>
       <DialogActions>
-        <Button variant='default' onClick={close}>Cancel</Button>
+        <Button variant='default' onClick={closeMakePrivate}>Cancel</Button>
         <Button loading={busy} onClick={() => void save()}>Make private</Button>
       </DialogActions>
     </Dialog>

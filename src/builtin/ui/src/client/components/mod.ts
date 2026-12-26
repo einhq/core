@@ -25,6 +25,7 @@ export * from './Cover/mod.ts';
 export * from './Devices/mod.ts';
 export * from './Search/mod.ts';
 export * from './Chart/mod.ts';
+export * from './Graph/mod.ts';
 export * from './Docs/mod.ts';
 export * from './Markdown/mod.ts';
 export * from './Pipeline/mod.ts';

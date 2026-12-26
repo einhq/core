@@ -142,7 +142,7 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       // Forced, the update is made, and the dependent set up again says it does not accept it.
       const forced = await install('greet --force');
       assertEquals(forced.success, false);
-      assertStringIncludes(forced.error ?? '', 'fan: its setup failed after the update');
+      assertStringIncludes(forced.error ?? '', 'fan: its setup failed after the install');
       assertEquals(await run('$MOD_PATH/greet/bin/greet'), 'greet 3');
       const fan = (await client.execJson<ModuleEntry[]>('mod-list')).find((module) => module.name === 'fan');
       assertEquals(fan?.setup?.ok, false);
@@ -395,6 +395,12 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
 
       await forge.publish('acme', 'module-beacon', beacon('1.0.2', 'beacon 2', 'second'));
       assertEquals((await run('mod install beacon')).includes('Nothing but the pages'), false);
+
+      // One that had stopped working, its folder away for a while, starts its services even when no file changed.
+      await run('mv --no-relink $MOD_INSTALL_PATH/beacon $MOD_INSTALL_PATH/.beacon');
+      assertEquals((await client.exec('mod setup beacon')).success, false);
+      await run('mv --no-relink $MOD_INSTALL_PATH/.beacon $MOD_INSTALL_PATH/beacon');
+      assertEquals((await run('mod install --force beacon')).includes('Nothing but the pages'), false);
       assertEquals(await run('$MOD_PATH/beacon/bin/beacon'), 'beacon 2');
       await client.execString('mod-remove --force beacon');
     });

@@ -5,9 +5,10 @@
  *   .<uuid>.tmp   content, as it comes
  *   .<uuid>.to    names the file that content, whole by now, is being copied into
  *   .<uuid>.size  names that file too, with the size it has, while room is made in it for the content
+ *   .<uuid>.done  names a file that has its new content, or is about to, until {@link ReplacingFolder.settle} is told
  *   .<uuid>.at    names a temporary file outside the folder, beside the file it is to be renamed over
  *
- * The last three are notes for {@link ReplacingFolder.recover}, in JSON, which one cut short is not: the
+ * All but the first are notes for {@link ReplacingFolder.recover}, in JSON, which one cut short is not: the
  * path, relative to the folder, as a string, or `{ path, size }`.
  */
 
@@ -18,7 +19,7 @@ import { type Content, contentChunks } from '../content.ts';
 const logger = createLogger('replacing-folder');
 
 const TEMPORARY = /^\.([0-9a-f-]{36})\.tmp$/;
-const NOTE = /^\.([0-9a-f-]{36})\.(at|size|to)$/;
+const NOTE = /^\.([0-9a-f-]{36})\.(at|done|size|to)$/;
 const CHUNK = 256 * 1024;
 
 /** The uuids this process is at work with, which another registry on the same folder leaves alone. */
@@ -160,8 +161,18 @@ async function cutBack(path: string, size: number): Promise<void> {
   }
 }
 
+/** Puts on the disk itself which files `folder` has, and their names. */
+async function syncFolder(folder: string): Promise<void> {
+  const entries = await Deno.open(folder, { read: true });
+  try {
+    await entries.sync();
+  } finally {
+    entries.close();
+  }
+}
+
 /** Notes `path`, with the `size` given, in `folder`, on the disk itself before what it is a note of happens. */
-async function writeNote(folder: string, uuid: string, kind: 'at' | 'size' | 'to', path: string, size?: number): Promise<string> {
+async function writeNote(folder: string, uuid: string, kind: 'at' | 'done' | 'size' | 'to', path: string, size?: number): Promise<string> {
   const note = join(folder, `.${uuid}.${kind}`);
   const name = relative(folder, resolve(path));
   await Deno.mkdir(folder, { recursive: true });
@@ -174,12 +185,7 @@ async function writeNote(folder: string, uuid: string, kind: 'at' | 'size' | 'to
   } finally {
     file.close();
   }
-  const entries = await Deno.open(folder, { read: true });
-  try {
-    await entries.sync();
-  } finally {
-    entries.close();
-  }
+  await syncFolder(folder);
   return note;
 }
 
@@ -194,6 +200,18 @@ async function readNote(folder: string, path: string): Promise<{ path: string; s
     throw error;
   }
 }
+
+/** Turns the note that the content of `uuid` is to be copied into a file into the one that it has been. */
+async function noteCopied(folder: string, uuid: string): Promise<string> {
+  const done = join(folder, `.${uuid}.done`);
+  await Deno.rename(join(folder, `.${uuid}.to`), done);
+  // Before the content is removed: without it, the note that the copy is to be made says nothing
+  await syncFolder(folder);
+  return done;
+}
+
+/** A file that was given new content, by this process or before it started, and the note that says so. */
+export type Replaced = { path: string; note: string };
 
 export class ReplacingFolder {
   /** The folder's absolute path; undefined when there is no store to have one in. */
@@ -229,11 +247,11 @@ export class ReplacingFolder {
    * is done, so {@link recover} finishes one that a stop cuts short. A disk without room for the content
    * is an error with the file as it was. After an error later in the copy the file holds a part, and the
    * content stays for {@link recover}, unless the file is given other content before that.
-   * @returns false, with `content` not read, when there is no folder EiN may write in
+   * @returns the file, to {@link settle}; undefined, with `content` not read, when there is no folder EiN may write in
    */
-  async copyInto(path: string, content: Content): Promise<boolean> {
+  async copyInto(path: string, content: Content): Promise<Replaced | undefined> {
     const folder = this.path;
-    if (folder === undefined) return false;
+    if (folder === undefined) return undefined;
     const uuid = crypto.randomUUID();
     const kept = join(folder, temporaryName(uuid));
     active.add(uuid);
@@ -243,7 +261,7 @@ export class ReplacingFolder {
         await Deno.mkdir(folder, { recursive: true });
         file = await Deno.open(kept, { write: true, createNew: true, mode: 0o600 });
       } catch (error) {
-        if (error instanceof Deno.errors.PermissionDenied) return false;
+        if (error instanceof Deno.errors.PermissionDenied) return undefined;
         throw error;
       }
       try {
@@ -252,8 +270,7 @@ export class ReplacingFolder {
         file.close();
       }
 
-      await copying(path, () => this.copyKept(folder, uuid, path));
-      return true;
+      return await copying(path, () => this.copyKept(folder, uuid, path));
     } finally {
       if (!unfinished.has(uuid)) await Deno.remove(kept).catch(() => {});
       active.delete(uuid);
@@ -261,12 +278,13 @@ export class ReplacingFolder {
   }
 
   /** Copies the content of `uuid`, whole in `folder`, into the file at `path`, once that has room for it. */
-  private async copyKept(folder: string, uuid: string, path: string): Promise<void> {
+  private async copyKept(folder: string, uuid: string, path: string): Promise<Replaced> {
     const from = await Deno.open(join(folder, temporaryName(uuid)), { read: true });
     try {
       const to = await Deno.open(path, { write: true });
       try {
         const note = await writeNote(folder, uuid, 'to', path);
+        let copied = false;
         try {
           await this.empty(folder, uuid, to, path, (await from.stat()).size);
           await superseded(path);
@@ -277,8 +295,14 @@ export class ReplacingFolder {
             logger.error('new content is only partly in a file; the next start puts the rest in', { path, error });
             throw error;
           }
+          copied = true;
+          return { path, note: await noteCopied(folder, uuid) };
+        } catch (error) {
+          if (!copied) throw error;
+          logger.warn('no note of new content that is in a file', { path, error });
+          return { path, note };
         } finally {
-          if (!unfinished.has(uuid)) await Deno.remove(note).catch(() => {});
+          if (!copied && !unfinished.has(uuid)) await Deno.remove(note).catch(() => {});
         }
       } finally {
         to.close();
@@ -317,13 +341,13 @@ export class ReplacingFolder {
    * Finishes the copies that a stop or an error cut short and removes what else a stop left. One that
    * cannot be finished, as when the file may not be written, is kept for the next time. It throws nothing:
    * the store may be one EiN only reads.
-   * @returns the paths of the files whose copy it finished
+   * @returns the files whose copies it finished, and those given new content earlier that are not settled
    */
-  async recover(): Promise<string[]> {
+  async recover(): Promise<Replaced[]> {
     if (this.path === undefined) return [];
     const folder = this.path;
     const names = await Array.fromAsync(Deno.readDir(folder), ({ name }) => name).catch(() => []);
-    const finished: string[] = [];
+    const finished: Replaced[] = [];
     const kept = new Set<string>();
 
     // By kind, `size` before `to`: a file is cut back to what it held before content is compared with that
@@ -344,9 +368,16 @@ export class ReplacingFolder {
             if (isTemporaryName(basename(target))) await Deno.remove(target);
           } else if (kind === 'size') {
             await cutBack(target, noted.size);
+          } else if (kind === 'done') {
+            finished.push({ path: target, note });
+            continue;
           } else if (await copying(target, () => finishCopy(join(folder, temporaryName(uuid)), target))) {
-            finished.push(target);
             logger.info('finished putting new content in a file, which had been cut short', { path });
+            const copy = { path: target, note };
+            finished.push(copy);
+            copy.note = await noteCopied(folder, uuid);
+            unfinished.delete(uuid);
+            continue;
           }
         }
       } catch (error) {
@@ -367,5 +398,25 @@ export class ReplacingFolder {
       if (uuid !== undefined && !active.has(uuid) && !kept.has(uuid)) await Deno.remove(join(folder, name)).catch(() => {});
     }
     return finished;
+  }
+
+  /**
+   * Notes that the file at `path` has new content, before it is put there: a stop at any moment after
+   * this has {@link recover} tell the file. A disk without room for the note is an error.
+   * @returns the file, to {@link settle}; undefined when there is no folder EiN may write in
+   */
+  async note(path: string): Promise<Replaced | undefined> {
+    if (this.path === undefined) return undefined;
+    try {
+      return { path, note: await writeNote(this.path, crypto.randomUUID(), 'done', path) };
+    } catch (error) {
+      if (error instanceof Deno.errors.PermissionDenied) return undefined;
+      throw error;
+    }
+  }
+
+  /** Drops the note of a file's new content, once what the file holds is recorded where it has to be. */
+  async settle(replaced: Replaced): Promise<void> {
+    await Deno.remove(replaced.note).catch(() => {});
   }
 }

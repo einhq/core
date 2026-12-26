@@ -15,6 +15,7 @@ import { dirname, join, relative, resolve } from '@std/path';
 import { resolveSetupOrder } from '../order.ts';
 import { checkModuleMaps, mapSpecifier, moduleImportMap, resolveModuleSpecifier } from '../resolve.ts';
 import type { ModuleManifest } from '../types.ts';
+import { parsePipeline } from '../../managers/pipeline/parse.ts';
 import { LIB_SOURCE_DIR, MODULES_DIR, moduleSourceDir, REPO_ROOT, repoModules, UI_SOURCE_DIR } from '../repo.ts';
 import { lentTypePaths, sharedSpecifiers } from '../../builtin/ui/lib/shared.ts';
 
@@ -368,6 +369,36 @@ Deno.test('modules do not import core internals', async (t) => {
     assertEquals(offenders, [], offenders.join('\n  '));
   });
 
+  await t.step('what a page pulls in of its module imports only what the shell lends', async () => {
+    // `ui-build` follows a page into the module's `lib/`, where the module rule alone would let a
+    // file import what core gives a command and a browser does not have.
+    const offenders: string[] = [];
+    const seen = new Set<string>();
+    const visit = async (path: string, page: string): Promise<void> => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      const manifest = manifests.get(moduleOf(path));
+      if (!manifest || !/\.tsx?$/.test(path)) return;
+      const source = withoutComments(await Deno.readTextFile(path)).replace(/\b(?:import|export)\s+type\s[^;'"]*?from\s+(['"])[^'"]+\1/g, '');
+      for (const spec of specifiersIn(source)) {
+        if (LENT.has(spec) || spec.startsWith('/')) continue;
+        if (spec.startsWith('.')) {
+          await visit(resolve(dirname(path), spec), page);
+          continue;
+        }
+        const resolution = resolveModuleSpecifier(spec, manifest, lookup);
+        if (resolution.kind === 'error') continue; // the step above says it
+        const own = resolution.kind !== 'core' && resolution.target.startsWith('./');
+        if (!own) offenders.push(`${relative(REPO_ROOT, path)}: '${spec}', reached from ${relative(REPO_ROOT, page)}`);
+        else await visit(join(MODULES_DIR, resolution.kind === 'export' ? resolution.module : manifest.name, resolution.target), page);
+      }
+    };
+    for (const path of files) {
+      if (isModulePage(path) && !/\.test\.tsx?$/.test(path)) await visit(path, path);
+    }
+    assertEquals(offenders, [], `not lent to a page:\n  ${offenders.join('\n  ')}`);
+  });
+
   await t.step("every module's deno.jsonc is the projection of its mod.json", async () => {
     // A module is a Deno workspace member, so `deno check`, `deno task check:bins`, this tier and
     // the UI bundler resolve its files against `modules/<name>/deno.jsonc` rather than against
@@ -483,6 +514,24 @@ Deno.test('modules do not import core internals', async (t) => {
     }
 
     assertEquals(offenders, [], `unclaimable pooled steps:\n  ${offenders.join('\n  ')}`);
+  });
+
+  await t.step('every fact a pipeline announces is one some pipeline waits for', async () => {
+    // Nothing checks a declaration where it stands, so a misspelled fact would only be missing from
+    // the map of the pipelines.
+    const announced: { from: string; fact: string }[] = [];
+    const waited = new Set<string>();
+    for (const { dir } of repoModules()) {
+      const pipelines = join(dir, 'pipelines');
+      if (!await exists(pipelines)) continue;
+      for await (const entry of walk(pipelines, { includeDirs: false, match: [/\.ya?ml$/] })) {
+        const def = parsePipeline(await Deno.readTextFile(entry.path));
+        for (const trigger of def.triggers) for (const fact of trigger.on ?? []) waited.add(fact);
+        for (const fact of def.announces ?? []) announced.push({ from: relative(REPO_ROOT, entry.path), fact });
+      }
+    }
+    const offenders = announced.filter(({ fact }) => !waited.has(fact)).map(({ from, fact }) => `${from}: ${fact}`);
+    assertEquals(offenders, [], `announced, and waited for by no pipeline:\n  ${offenders.join('\n  ')}`);
   });
 
   await t.step("every service, core's and the modules', restarts after failure", async () => {

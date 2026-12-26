@@ -131,6 +131,8 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   }
 
   try {
+    // Before the first write, so settings that cannot be read leave no half-made account
+    const requested = flags.groups ?? await defaultUserGroups(cmd.sys.vfs);
     await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, uid);
     // The account is the administrator's; its primary group is its own, on its uid.
     await cmd.sys.vfs.create<UserAttrs>(
@@ -163,7 +165,6 @@ export const userCreate = async (cmd: Command): CmdReturn => {
 
     // Then the groups asked for, or the configured defaults — `users` out of the box, which is the
     // grant that lets a new person see what is shared with everyone.
-    const requested = flags.groups ?? await defaultUserGroups(cmd.sys.vfs);
     const linked: string[] = [];
     for (const group of new Set([name, ...requested.split(',').map((group) => group.trim()).filter(Boolean)])) {
       const added = await cmd.execute(`group-add-member ${shq(group)} ${shq(name)}`);

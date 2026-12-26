@@ -139,6 +139,25 @@ Deno.test('top frame', async (t) => {
     assert(text.includes("ls -l 'a name with spaces'"), 'arguments are quoted as they would be typed');
   });
 
+  await t.step('counts a service that waits to be started again as neither running nor failed', () => {
+    const data = sample();
+    const draw = () => renderTop(data, view(), { rows: 50, cols: 160 }, { keys: true, now: NOW }).rows.map(toText).join('\n');
+    assert(draw().includes('2 running  1 failed'), draw());
+    assert(draw().includes('✗ archive-bridge'), draw());
+    data.services = data.services!.map((service) => service.status === 'failed' ? { ...service, restarting: true } : service);
+    assert(!draw().includes('1 failed'), draw());
+    assert(draw().includes('◐ archive-bridge'), draw());
+  });
+
+  await t.step('puts failed services before those that wait to be started again when there is no line for each', () => {
+    const data = sample();
+    const service = (name: string, restarting?: boolean) => ({ name, status: 'failed', restarting, enabled: true, description: '', restartCount: 3 });
+    data.services = [...Array.from({ length: 60 }, (_, i) => service(`waiting-${i}`, true)), service('given-up')];
+    const text = renderTop(data, view(), { rows: 50, cols: 160 }, { keys: true, now: NOW }).rows.map(toText).join('\n');
+    assert(text.includes('✗ given-up'), text);
+    assert(text.indexOf('given-up') < text.indexOf('waiting-0'), text);
+  });
+
   await t.step('leaves the least important panels out of a small terminal', () => {
     const text = renderTop(sample(), view(), { rows: 24, cols: 80 }, { keys: true, now: NOW }).rows.map(toText).join('\n');
     for (const title of ['CPU', 'Memory', 'Disk', 'Work', 'Processes']) assert(text.includes(`─ ${title} `), `${title} missing:\n${text}`);

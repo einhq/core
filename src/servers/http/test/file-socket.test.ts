@@ -12,7 +12,8 @@ import { isSocketListener } from '../../../registries/socket/types.ts';
 import { NodeAccessDeniedError } from '../../../vfs/mod.ts';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { GROUPS_PATH, USERS_PATH } from '../../../lib/paths.ts';
-import { SystemTestHarness } from '../../../testing/mod.ts';
+import { STREAM_READER_BUFFER } from '../../../registries/stream/types.ts';
+import { PATIENCE_MS, SystemTestHarness } from '../../../testing/mod.ts';
 import { NODE_SOCKET_CLOSE } from '../../../lib/api/node-socket.ts';
 
 /** Deno's `WebSocket`, which takes the handshake's headers; the DOM's declaration hides the option. */
@@ -170,12 +171,21 @@ Deno.test({
       const slow = await rawReader(host, '/file/groups/club/board?mode=r', { cookie: bertil, origin: own });
       const writer = open('/groups/club/board', 'mode=w', { cookie: anna });
       await writer.opened;
-      // More than the reader's queue, the socket's own buffer and the kernel's together.
+      // Written until the stream lets the reader go, since how much the kernel holds for it varies. It
+      // reads nothing before that: a reader that reads may keep up, and is then never let go.
       const message = new Uint8Array(65536);
-      for (let i = 0; i < 512; i++) writer.ws.send(message);
+      /** No more is written, should the reader never be let go. */
+      const most = 256 * 1024 * 1024;
+      const deadline = Date.now() + PATIENCE_MS;
+      let sent = 0;
+      while ((await vfs.stat(ADMIN_ACCESS, '/groups/club/board') as { readers?: number }).readers !== 0) {
+        assert(Date.now() < deadline, `the stream never let the reader go, ${sent} bytes written`);
+        for (let i = 0; i < 16 && sent < most; i++, sent += message.length) writer.ws.send(message);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       const { bytes, close } = await slow.drain();
       assertEquals(close, NODE_SOCKET_CLOSE.behind);
-      assert(bytes > 0 && bytes < 32 * 1024 * 1024, `${bytes} bytes before the end`);
+      assert(bytes >= STREAM_READER_BUFFER && bytes < sent, `${bytes} bytes before the end, of ${sent}`);
       writer.ws.close();
       await writer.closed;
     });

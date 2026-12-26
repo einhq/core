@@ -39,6 +39,7 @@ import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { decodePathId, encodePathId } from '../path-id.ts';
 
 const NO_SUCH_FILE = 2;
+const PERMISSION_DENIED = 3;
 /** Round trips issued at once when a listing needs one per entry */
 const CONCURRENCY = 8;
 
@@ -56,6 +57,11 @@ type SftpStoreConfig = NodeStoreConfig & {
 
 function isNotFound(error: unknown): boolean {
   return (error as { code?: number })?.code === NO_SUCH_FILE;
+}
+
+/** `error` as a path the server refuses this account, when that is what it says */
+function refusal(error: unknown, path: string): unknown {
+  return (error as { code?: number })?.code === PERMISSION_DENIED ? new Deno.errors.PermissionDenied(`permission denied: ${path}`, { cause: error }) : error;
 }
 
 /** `fn` over `items`, at most `limit` at a time, results in order */
@@ -144,7 +150,7 @@ export class SftpStore implements NodeStore {
       return attrs;
     } catch (error) {
       if (isNotFound(error)) throw new NodeNotFoundError(id);
-      throw error;
+      throw refusal(error, path);
     }
   }
 
@@ -161,7 +167,7 @@ export class SftpStore implements NodeStore {
       return entries;
     } catch (error) {
       if (isNotFound(error)) throw new NodeNotFoundError(id);
-      throw error;
+      throw refusal(error, path);
     }
   }
 

@@ -18,12 +18,15 @@ type Standing =
   | { kind: 'absent' }
   | { kind: 'current'; entry: ModuleEntry }
   | { kind: 'behind'; entry: ModuleEntry }
+  /** Installed, and its folder is missing: installing it puts it back, for whom it was. */
+  | { kind: 'away'; entry: ModuleEntry }
   /** Installed some other way: the deployment's, or from another repository. */
   | { kind: 'other'; entry: ModuleEntry };
 
 const standingOf = (module: PublishedModule, installed: ModuleEntry[]): Standing => {
   const entry = installed.find((each) => each.name === module.name);
   if (!entry) return { kind: 'absent' };
+  if (entry.away) return { kind: 'away', entry };
   if (entry.installed?.repository !== module.repository) return { kind: 'other', entry };
   return behind(module, entry) ? { kind: 'behind', entry } : { kind: 'current', entry };
 };
@@ -102,7 +105,7 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
     }
   };
 
-  /** A published module installed for `groups`, or updated, which keeps whom it is for and asks nothing. */
+  /** A published module installed for `groups`, or updated or put back, which keeps whom it is for and asks nothing. */
   const install = (module: PublishedModule, groups: string[] = []) => run(module.repository, module.repository, groups);
 
   const installAddress = async (groups: string[]) => {
@@ -128,10 +131,11 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
 
   const listed: Listed[] = (data?.modules ?? []).map((module) => ({ module, standing: standingOf(module, installed) }));
   const updates = listed.filter((each) => each.standing.kind === 'behind');
+  const away = listed.filter((each) => each.standing.kind === 'away');
   const absent = listed.filter((each) => each.standing.kind === 'absent');
   const present = listed.filter((each) => each.standing.kind === 'current' || each.standing.kind === 'other');
 
-  /** A module with something to do: what it is, and Install or Update with the question Install asks. */
+  /** A module with something to do: what it is, and Install, Install again or Update, with the question Install asks. */
   const card = ({ module, standing }: Listed) => {
     const mine = busy === module.repository || running?.args.includes(module.repository) === true;
     const update = standing.kind === 'behind';
@@ -141,7 +145,7 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
           <ModuleAvatar name={module.name} size={40} />
           <Box style={{ flex: 1, minWidth: 0 }}>
             <Group gap={6} align='baseline' wrap='wrap' style={{ rowGap: 0 }}>
-              {update
+              {standing.kind !== 'absent'
                 ? <Anchor component='button' type='button' fw={600} onClick={() => onOpenModule(module.name)}>{module.name}</Anchor>
                 : <Text fw={600}>{module.name}</Text>}
               {module.version && <Text size='xs' c='dimmed' ff='monospace'>{module.version}</Text>}
@@ -165,9 +169,9 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
               leftSection={update ? <IconRefresh size={16} /> : <IconDownload size={16} />}
               loading={mine}
               disabled={busy !== null || running !== null || module.compatible === false}
-              onClick={() => update ? void install(module) : setAsking(module.repository)}
+              onClick={() => standing.kind === 'absent' ? setAsking(module.repository) : void install(module)}
             >
-              {update ? 'Update' : 'Install'}
+              {update ? 'Update' : standing.kind === 'away' ? 'Install again' : 'Install'}
             </Button>
           )}
         </Group>
@@ -207,7 +211,7 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
           </Alert>
         ))}
         {data && listed.length === 0 && <Note>The module sources publish no modules.</Note>}
-        {data && listed.length > 0 && updates.length === 0 && absent.length === 0 && (
+        {data && listed.length > 0 && updates.length === 0 && away.length === 0 && absent.length === 0 && (
           <Note>Every published module is installed, and none has a newer release this EiN can run.</Note>
         )}
       </Stack>
@@ -216,6 +220,12 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
         <div className='mrx-module-cards' aria-hidden>
           {[0, 1, 2, 3].map((key) => <Skeleton key={key} height={150} radius='md' />)}
         </div>
+      )}
+
+      {away.length > 0 && (
+        <Section title='Folder missing' count={away.length}>
+          <div className='mrx-module-cards'>{away.map(card)}</div>
+        </Section>
       )}
 
       {updates.length > 0 && (

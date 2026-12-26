@@ -43,8 +43,15 @@ sit under `src/builtin/` and every module under `modules/`.
 wires each of these folders into a shared VFS location; `mod remove` reverses them.
 `mod setup --all` first forgets modules whose code is gone — a `/usr/modules/<name>` link to a
 directory a deploy removed — undoing the bashrc line, services, pipeline definitions and `/var/www` and
-docs links that point into it, since `mod remove` needs the module's own directory to know what to
-undo ([prune.ts](../../src/managers/exec/commands/mod/prune.ts)). It then walks every installed module in dependency order — alphabetical order is wrong,
+drop-in links that point into it ([prune.ts](../../src/managers/exec/commands/mod/prune.ts)). A
+module `mod install` put in place is forgotten only by `mod remove`: one whose folder is not there or empty,
+as when the disk it is on is not mounted at a start, keeps its link, its groups and all it had
+registered ([away.ts](../../src/modules/away.ts)). So when the folder is back it
+is for whom it was, a service an administrator disabled stays disabled, its pipelines' runs are
+not cancelled, and what reads its drop-ins, automations among them, finds the link still there.
+Until then each link leads nowhere, which every reader of `/etc` passes over, its enabled services do
+not start, its setup counts as failed, and `mod list` has it as `away`. `mod remove` of such a module undoes
+what the prune would. `mod setup --all` then walks every installed module in dependency order — alphabetical order is wrong,
 since `archive` depends on `ems` and sorts before it — and is what boot calls. Each module is a
 failure boundary: a refused setup, a failed setup effect, or an unexpected exception is logged and
 collected while later independent modules continue. The aggregate command still exits non-zero so
@@ -82,8 +89,10 @@ alone.
 
 Module services declare `restartPolicy: "on-failure"` in their `config.json`. The service manager
 then permits three restarts in a rolling 60-second window by default, so a killed long-lived service
-recovers while a broken start script eventually stays failed. An explicit stop never invokes the
-restart policy.
+recovers while a broken start script eventually stays failed. It waits 1, 5 and then 15 seconds before
+them (`restartDelay`), so that they reach past a short outage of the database, and a restart whose start
+throws counts as one and is followed by the next. An explicit stop never invokes the restart policy, and
+one during such a wait cancels the restart.
 
 A stop hangs the script up, not only the command it is in: the manager runs `start.sh` under an
 abort signal of its own and aborts it alongside the SIGTERM, so a `while true; do …; sleep 3600;
@@ -93,7 +102,10 @@ as well (`includeBackground`), and the abort ends a `wait`, so a service that st
 `&` and ends in `wait -n` stops as one with its worker in the foreground does. The manager then waits
 for the script and those jobs to end, so that a worker has handed its work back before a restart
 starts the next one; only a service that does not end pays the `stopTimeout` grace (5 s default)
-before being force-closed. A job the script detached (`nohup`, `disown`) is left to run.
+before being force-closed. A command of `#!ts` runs in EiN's process and may still be ending after
+that, so a module's service that must not run twice goes through `runAlone` (`@ein/client`): its new
+run waits for the one told to stop, and is refused only beside one that goes on. A job the script
+detached (`nohup`, `disown`) is left to run.
 
 A service may also declare `statusCommand` there — a command reporting its own health in one line,
 which `service-list --detail` runs for running services and returns as `detail` beside the status. Core
@@ -127,7 +139,7 @@ It names no module and runs no module's command (ein/core#442): what it shows of
 comes through that module's routes, panels and `ui.open`, and what it asks of one through core —
 `search`, `parse-search`, `docs find`. A module's own pages live under its `ui/` and reach the
 kit not by importing the shell's files but through the running shell, which lends React, Mantine, a
-client subset of react-router, the signals packages, `@ein/paths` and the kit (`@ein/ui/components`,
+client subset of react-router, the signals packages, `@ein/api`, `@ein/paths` and the kit (`@ein/ui/components`,
 `/hooks`, `/lib`, `/signals`, `/theme`) on `globalThis.__EIN_UI__`
 ([shared.ts](../../src/builtin/ui/lib/shared.ts), set by [lend.ts](../../src/builtin/ui/src/client/lend.ts)), so one React renders everything. The
 boundary test asserts that a module's pages import nothing else of the shell's, and that React and
@@ -164,8 +176,10 @@ manifest is written, for the module later by name. They are bundled inside the r
 - the JS and CSS go to `/var/cache/ui/<module>/<sha256>.js|css`, a worker's to
   `<name>-<sha256>.js` (served with an `immutable` Cache-Control), the routes and the workers' URLs
   to `/var/cache/ui/manifest.json`, and the key it was built from to `build.json`, so an unchanged
-  module is not rebuilt. A script there goes out with the page's policy rather than a file's
-  sandbox ([get-file.ts](../../src/servers/http/handlers/get-file.ts)): a worker takes its script's
+  module is not rebuilt. A stored file that cannot be read, as when its node outlived its content,
+  counts as not there: `ui-build` makes it again, whichever module it was asked for. A script there
+  goes out with the page's policy rather than a file's sandbox
+  ([get-file.ts](../../src/servers/http/handlers/get-file.ts)): a worker takes its script's
   policy as its own, and the kit's `moduleWorker` starts one by the module's name and its own.
 
 `ui-build` also writes the installation's third-party notices to `/var/cache/ui/licences.txt`, which
@@ -389,8 +403,10 @@ again — for a release, the newest release this core can run — is not offered
 `mod install <name>` without a ref moves it to that release. Every installed module that depends on it must
 accept the new version, or nothing changes; `--force` updates anyway. After the swap the module is
 set up and its services restarted — on a first install, started — and every module depending on
-an updated one, however indirectly, is set up again and its running services restarted, so none
-keeps running the code that was replaced. The modules' pages are rebuilt once at the end.
+one put in place, however indirectly, is set up again and its running services restarted, so none
+keeps running the code that was replaced, and one that lacked the module works. The modules' pages
+are rebuilt once at the end.
 
-**Removing.** `mod remove` of an installed module removes its tree from the folder with its link.
+**Removing.** `mod remove` of an installed module removes its tree from the folder with its link; one with
+no module in its folder loses its link and what it had registered.
 One the deployment provides loses only its link, and boot links it again.

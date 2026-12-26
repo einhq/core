@@ -4,7 +4,7 @@ import type { Access } from '../access/types.ts';
 import { isAdmin } from '../access/verify-access.ts';
 import type { GroupId } from '../mode/types.ts';
 import { GROUPS_PATH, USERS_PATH } from '../paths.ts';
-import { NodeNotFoundError } from '../../vfs/errors.ts';
+import { NodeError, NodeNotFoundError } from '../../vfs/errors.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { Node } from '../../vfs/node.ts';
 import type { NodeChildEntry } from '../../vfs/types.ts';
@@ -53,25 +53,42 @@ export const groupMembership = async (vfs: ModuleVFS, access: Access, groupPath:
 /**
  * Whether the account `username`, whose user node is `userNode`, belongs to the group `groupname`
  * now, by the rule sign-in counts memberships by: it is the account's primary group, or the
- * group's membership directory makes it a member. A group `access` may not read is not one of its.
+ * group's membership directory makes it a member. No such group has no members. Throws when that
+ * cannot be read, for a caller that refuses members and must not take a failure for "not one".
  */
-export const isMemberOf = async (vfs: ModuleVFS, access: Access, groupname: string, username: string, userNode: Node<UserAttrs>): Promise<boolean> => {
+export const membershipOf = async (vfs: ModuleVFS, access: Access, groupname: string, username: string, userNode: Node<UserAttrs>): Promise<boolean> => {
   const groupPath = join(GROUPS_PATH, groupname);
   try {
     const group = await vfs.get<GroupAttrs>(access, groupPath);
     if (!isGroupNode(group)) return false;
     if (userNode.attrs.gid === group.attrs.gid) return true;
-    const membersPath = join(groupPath, 'users');
+    const membersPath = join(groupPath, MEMBERS_DIR);
     return isMembership(membersPath, username, await vfs.get(access, join(membersPath, username), { readlink: true }));
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof NodeNotFoundError) return false;
+    throw error;
   }
+};
+
+/**
+ * `membershipOf`, with false when it cannot be read, for a caller that gives members something: a
+ * membership that cannot be confirmed gives nothing.
+ */
+export const isMemberOf = (vfs: ModuleVFS, access: Access, groupname: string, username: string, userNode: Node<UserAttrs>): Promise<boolean> =>
+  membershipOf(vfs, access, groupname, username, userNode).catch(() => false);
+
+/**
+ * `error`, thrown again unless it is the tree's own answer that something is not there or not for the
+ * reader: a store that failed says nothing of who is a member.
+ */
+const unlessAnswered = (error: unknown): void => {
+  if (!(error instanceof NodeError)) throw error;
 };
 
 /**
  * The gids of every group under `GROUPS_PATH` whose membership directory makes `username` a
  * member, and of those the ones it is an admin of. Groups `access` may not list, and nodes there that are not groups, are
- * skipped.
+ * skipped. Throws when the store fails, rather than answer with fewer groups than there are.
  */
 export const memberGidsOf = async (
   vfs: ModuleVFS,
@@ -84,7 +101,8 @@ export const memberGidsOf = async (
   let groups;
   try {
     groups = await vfs.children<GroupAttrs>(access, GROUPS_PATH);
-  } catch {
+  } catch (error) {
+    unlessAnswered(error);
     return { gids, adminGids };
   }
 
@@ -94,14 +112,16 @@ export const memberGidsOf = async (
     const membersPath = join(groupPath, MEMBERS_DIR);
     try {
       if (!memberNames(membersPath, await vfs.children(access, membersPath)).includes(username)) continue;
-    } catch {
+    } catch (error) {
+      unlessAnswered(error);
       continue; // group has no users directory or is not accessible
     }
     gids.push(group.node.attrs.gid);
     const adminsPath = join(groupPath, ADMINS_DIR);
     try {
       if (memberNames(adminsPath, await vfs.children(access, adminsPath)).includes(username)) adminGids.push(group.node.attrs.gid);
-    } catch {
+    } catch (error) {
+      unlessAnswered(error);
       // a group nobody was ever made an admin of has no admins directory
     }
   }

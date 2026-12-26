@@ -28,7 +28,7 @@ export const serviceRemove = async (cmd: Command): CmdReturn => {
   }
 
   const instance = registry.get(serviceName);
-  if (instance && (instance.status === 'running' || instance.status === 'starting')) {
+  if (instance && (instance.status === 'running' || instance.status === 'starting' || instance.restarting)) {
     await cmd.writeError(`service remove: '${serviceName}' is running, stop it first\n`);
     return 1;
   }
@@ -40,6 +40,7 @@ export const serviceRemove = async (cmd: Command): CmdReturn => {
 
   try {
     await cmd.sys.vfs.unlink(cmd.access, servicePath, dirname(servicePath), { follow: false });
+    registry.forget(serviceName);
     if (cmd.json) {
       await cmd.writeJSON({ ok: true });
     } else {

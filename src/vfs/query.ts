@@ -201,7 +201,7 @@ export type LinkEntry = {
 };
 
 /** Node columns an aggregate may group on, as opposed to an attr projection. */
-type NodeColumn = 'type' | 'birthtime' | 'id';
+export type NodeColumn = 'type' | 'birthtime' | 'id' | 'tier';
 
 /** Bucket a timestamp column. Only meaningful for `birthtime`. */
 export type NodeColumnTruncate = 'year' | 'month';
@@ -225,12 +225,15 @@ type NodeAggregateGroup =
    * to count nodes per type, or per the year they entered the archive.
    *
    * `truncate` is what makes birthtime useful: ungrouped it is one bucket per
-   * millisecond. It is rejected for `type` and `id`, which are not timestamps.
+   * millisecond. It is rejected for the others, which are not timestamps.
    *
    * `id` is one bucket per node: the ids of every match, with any attr groups
    * beside it, without reading a node or resolving a path. Like every bucket it
    * counts only what the caller may reach, but the ids are still for a caller
    * to read through `getNodesByIds`, never to show as they are.
+   *
+   * `tier` is the storage tier `tierOf` routes a file to: the one set on the node, else the one
+   * its attrs give it. Only files have one, so it goes with `types: ['file']`.
    */
   | { column: NodeColumn; truncate?: NodeColumnTruncate };
 

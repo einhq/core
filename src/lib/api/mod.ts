@@ -18,6 +18,8 @@ export * from './access.ts';
 export * from './pipeline.ts';
 export * from './docs.ts';
 export * from './events.ts';
+export * from './event-match.ts';
+export * from './graph-layout.ts';
 export * from './comments.ts';
 export * from './streams.ts';
 export * from './users.ts';

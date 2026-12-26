@@ -149,9 +149,13 @@ export class ExecManager implements ExecutionManager {
     }
 
     // Where visitors are asked to sign in, the guest gets what signing in takes and nothing else.
-    if (!cmd.spec.guest && isGuest(opts.access) && !await guestMayBrowse(command.sys.vfs)) {
-      await command.writeError(`${name}: sign in first\n`);
-      return { id, done: finish(126) };
+    try {
+      if (!cmd.spec.guest && isGuest(opts.access) && !await guestMayBrowse(command.sys.vfs)) {
+        await command.writeError(`${name}: sign in first\n`);
+        return { id, done: finish(126) };
+      }
+    } catch (e) {
+      return { id, done: finish(255, e instanceof Error ? e.message : 'unknown error') };
     }
 
     // A help flag shows help instead of running the command. Asked in JSON, it answers with

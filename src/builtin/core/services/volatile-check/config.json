@@ -1,0 +1,5 @@
+{
+  "description": "Looks once a week, and as soon as their folder was emptied, for thumbnails and other renditions whose bytes are gone, and marks them to be made again",
+  "restartPolicy": "on-failure",
+  "workClass": "background"
+}

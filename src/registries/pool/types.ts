@@ -116,6 +116,8 @@ export interface PoolClaimRequest {
   offer?: Record<string, number>;
   /** If set, only these kinds are considered. Omit to consider all. */
   kinds?: string[];
+  /** Kinds left where they are, whether or not `kinds` names them. */
+  exceptKinds?: string[];
   leaseMs?: number;
 }
 

@@ -1,7 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { isAdmin } from '../../../../lib/access/mod.ts';
 import { stampToObject } from '../../../../lib/datetime/mod.ts';
+import { isOutage } from '../../../../lib/pg/mod.ts';
 import { connectSsh, SftpConnection, type SshUser } from '../../../../lib/ssh/mod.ts';
 import { createLogger } from '../../../logger/mod.ts';
 import { MemoryBlobRegistry, PgBlobRegistry } from '../../../../registries/blob/mod.ts';
@@ -24,7 +26,7 @@ import { FilesystemStore } from '../../../../stores/filesystem/index.ts';
 import { InMemoryStore } from '../../../../stores/memory/index.ts';
 import { SftpStore } from '../../../../stores/sftp/index.ts';
 import { PgStore } from '../../../../stores/pg/index.ts';
-import { LocalNodeVFS, NodeStore, NodeVFS, VfsRegistries } from '../../../../vfs/mod.ts';
+import { LocalNodeVFS, NodeBackendUnhealthyError, NodeStore, NodeVFS, VfsRegistries } from '../../../../vfs/mod.ts';
 import { color } from '../../../shell/terminal/color.ts';
 import { Table } from '../../../shell/terminal/table.ts';
 import type { Command } from '../../command.ts';
@@ -32,6 +34,9 @@ import type { CmdReturn } from '../../types.ts';
 import { type FstabEntry, parseFstab, readFstab, updateFstab } from './fstab.ts';
 
 const logger = createLogger('mount');
+
+/** How long `--wait` lets pass between two tries. */
+const RETRY_MS = 1_000;
 
 type MountOptions = Record<string, string>;
 
@@ -322,17 +327,33 @@ async function ensureMountPoint(cmd: Command, point: string): Promise<void> {
   }
 }
 
-async function mountOne(cmd: Command, entry: FstabEntry, lazy: boolean): Promise<void> {
+/**
+ * Mounts `entry`; one of PostgreSQL is tried again for up to `waitMs` while the database is away.
+ * Every try is of the same VFS, whose `initialize` goes on where it stopped: what the file registry
+ * finished when it was set up is still to be recorded on the nodes.
+ */
+async function mountOne(cmd: Command, entry: FstabEntry, lazy: boolean, waitMs = 0): Promise<void> {
   const options = parseOptions(entry.options);
   const { vfs, publish } = await buildVfs(cmd, entry.type, options, lazy);
+  const deadline = Date.now() + waitMs;
 
   try {
     await ensureMountPoint(cmd, entry.point);
-    await cmd.sys.vfs.mount(cmd.access, entry.point, vfs, {
-      readonly: options.readonly === '1',
-      // `nopublish`: its events reach in-process subscribers only, none of the queues.
-      publish: publish && options.nopublish !== '1',
-    });
+    for (let told = false;; told = true) {
+      try {
+        return await cmd.sys.vfs.mount(cmd.access, entry.point, vfs, {
+          readonly: options.readonly === '1',
+          // `nopublish`: its events reach in-process subscribers only, none of the queues.
+          publish: publish && options.nopublish !== '1',
+        });
+      } catch (error) {
+        const away = entry.type === 'pg' && (isOutage(error) || error instanceof NodeBackendUnhealthyError);
+        if (!away || Date.now() + RETRY_MS > deadline) throw error;
+        if (!told) await cmd.writeError(`mount: '${entry.point}' does not answer, trying again for ${waitMs / 1000} s: ${(error as Error).message}\n`);
+        await delay(RETRY_MS, undefined, { signal: cmd.interruptSignal }).catch(() => {});
+        if (cmd.interrupted) throw error;
+      }
+    }
   } catch (error) {
     // A connection opened for a mount that did not happen must not linger
     await vfs.dispose().catch(() => {});
@@ -341,7 +362,7 @@ async function mountOne(cmd: Command, entry: FstabEntry, lazy: boolean): Promise
 }
 
 export const mount = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, { boolean: ['a', 'save'] });
+  const flags = parseArgs(cmd.args, { boolean: ['a', 'save'], string: ['wait'] });
   const flagsPath = flags._[0] as string;
   const flagsType = flags._[1] as string;
   const flagsOptions = flags._[2] as string;
@@ -407,10 +428,16 @@ export const mount = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
+  const wait = Number(flags.wait ?? 0);
+  if (flags.wait === '' || !Number.isFinite(wait) || wait < 0) {
+    await cmd.writeError(`mount: bad --wait '${flags.wait}', expected seconds\n`);
+    return 1;
+  }
+
   const path = resolve(cmd.cwd, flagsPath);
 
   try {
-    await mountOne(cmd, { point: path, type: flagsType, options: flagsOptions ?? '' }, false);
+    await mountOne(cmd, { point: path, type: flagsType, options: flagsOptions ?? '' }, false, wait * 1000);
 
     if (flags.save) {
       await updateFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`, path, {
@@ -459,6 +486,7 @@ mount.spec = {
   flags: [
     { name: 'save', type: 'bool' as const, description: 'also record the mount in /etc/fstab, so boot mounts it again' },
     { name: 'a', type: 'bool' as const, description: 'mount every /etc/fstab entry not mounted yet' },
+    { name: 'wait', type: 'number' as const, description: 'for pg: try again for up to this many seconds while PostgreSQL does not answer (default 0)' },
   ],
   examples: [
     'mount',

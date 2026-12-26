@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from 'pg';
-import { migrate } from '../../lib/pg/mod.ts';
+import { migrate, PgListener } from '../../lib/pg/mod.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
 import type { RelayEventUnsubscriber } from '../../managers/router/mod.ts';
 import { BoundRoutingKeys } from '../bound-routing-keys.ts';
@@ -49,13 +49,11 @@ type PgQueueRegistryConfig = QueueRegistryConfig & {
 export class PgQueueRegistry implements QueueRegistryIf {
   private initialized = false;
   private pool: Pool;
-  private listenPool: Pool;
   private tablePrefix: string;
   private relayUnsubscribe: RelayEventUnsubscriber | undefined;
 
   // Shared LISTEN connection — one connection for all consumers
-  private listenerConn?: PoolClient;
-  private listenerReady?: Promise<void>;
+  private listener: PgListener;
   private listeners = new Map<string, Set<() => void>>();
 
   /** Which routing keys any subscription is bound to; skips the fanout entirely for the rest. */
@@ -76,7 +74,14 @@ export class PgQueueRegistry implements QueueRegistryIf {
     }
     this.tablePrefix = name;
     this.pool = config.pool;
-    this.listenPool = config.listenPool ?? config.pool;
+    this.listener = new PgListener({
+      pool: config.listenPool ?? config.pool,
+      channels: [this.deliveriesChannel, this.subscriptionsChannel],
+      onNotification: (channel, payload) => this.handleNotification(channel, payload),
+      onOpen: () => void this.bound.resume(),
+      // Nothing says when the bound set goes stale until it listens again.
+      onLost: () => this.bound.suspend(),
+    });
   }
 
   /** Initialize the schema and subscribe to relay events. */
@@ -127,21 +132,17 @@ export class PgQueueRegistry implements QueueRegistryIf {
    */
   private async watchSubscriptions(): Promise<void> {
     try {
-      await this.ensureListener();
+      await this.listener.ready();
     } catch {
       // No invalidation channel means we cannot trust the cache at all.
-      this.bound.invalidate();
+      this.bound.suspend();
     }
   }
 
   /** Release the LISTEN connection and unsubscribe from relay events. */
   async dispose(): Promise<void> {
-    if (this.listenerConn) {
-      this.listenerConn.release();
-      this.listenerConn = undefined;
-      this.listenerReady = undefined;
-      this.listeners.clear();
-    }
+    this.listener.close();
+    this.listeners.clear();
 
     if (this.relayUnsubscribe) {
       this.relayUnsubscribe();
@@ -696,7 +697,7 @@ export class PgQueueRegistry implements QueueRegistryIf {
     // transient DB error (e.g. Postgres restarting mid-init on a clean DB)
     // must NEVER resolve null here — consumers read null as EOF and would die
     // silently. Only a genuine abort resolves null; everything else retries.
-    await this.ensureListener();
+    await this.listener.ready().catch(() => {});
 
     const entry = await new Promise<QueueEntry | null>((resolve) => {
       let settled = false;
@@ -729,10 +730,7 @@ export class PgQueueRegistry implements QueueRegistryIf {
           }
           // No rows: keep waiting for the next notification / poll tick.
         } catch {
-          // Transient error — drop the (possibly dead) listener so it
-          // reconnects and let the poll timer retry. Never resolve here.
-          this.resetListener();
-          void this.ensureListener().catch(() => {});
+          // Transient error — let the poll timer retry. Never resolve here.
         } finally {
           polling = false;
         }
@@ -842,65 +840,14 @@ export class PgQueueRegistry implements QueueRegistryIf {
     }
   }
 
-  private ensureListener(): Promise<void> {
-    if (this.listenerReady) return this.listenerReady;
-    this.listenerReady = (async () => {
-      const conn = await this.listenPool.connect();
-      conn.on('notification', (msg) => {
-        // The subscriptions channel rides the same connection rather than
-        // opening a second one: this registry already costs the listen pool a
-        // permanent client, and one more for a notification that fires a few
-        // times per boot would be hard to justify.
-        if (msg.channel === this.subscriptionsChannel) {
-          this.bound.invalidate();
-          void this.bound.refresh();
-          return;
-        }
-        if (msg.channel !== this.deliveriesChannel) return;
-        const subscriptionId = msg.payload;
-        if (!subscriptionId) return;
-        const callbacks = this.listeners.get(subscriptionId);
-        if (callbacks) {
-          for (const cb of callbacks) cb();
-        }
-      });
-      // The LISTEN connection can drop (e.g. Postgres restart). Drop it so the
-      // next ensureListener reconnects; waiting reads keep progressing via their
-      // poll timer in the meantime.
-      conn.on('error', () => this.resetListener());
-      await conn.query(`LISTEN ${this.deliveriesChannel}`);
-      await conn.query(`LISTEN ${this.subscriptionsChannel}`);
-      this.listenerConn = conn;
-
-      // A reconnect means notifications were missed while the connection was
-      // down, so the set is reloaded rather than resumed.
+  private handleNotification(channel: string, payload: string | undefined): void {
+    if (channel === this.subscriptionsChannel) {
+      this.bound.invalidate();
       void this.bound.refresh();
-    })().catch((err) => {
-      // Don't cache a rejected promise — reconnect on the next call.
-      this.listenerReady = undefined;
-      throw err;
-    });
-    return this.listenerReady;
-  }
-
-  /** Drop the shared LISTEN connection so the next ensureListener reconnects. */
-  private resetListener(): void {
-    // Without the connection there is no invalidation channel, so the bound set
-    // can no longer be trusted — go permissive until a reconnect reloads it.
-    this.bound.invalidate();
-
-    const conn = this.listenerConn;
-    this.listenerConn = undefined;
-    this.listenerReady = undefined;
-    if (conn) {
-      try {
-        conn.removeAllListeners('notification');
-        conn.removeAllListeners('error');
-        conn.release(true); // destroy — the connection may be broken
-      } catch {
-        // ignore
-      }
+      return;
     }
+    if (!payload) return;
+    for (const cb of this.listeners.get(payload) ?? []) cb();
   }
 
   private addListener(subscriptionId: string, callback: () => void): () => void {

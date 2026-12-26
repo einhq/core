@@ -1,6 +1,7 @@
 /**
  * `CFG_SSH_PASSWORD_AUTH` off: the SSH server offers keys alone and refuses a password, even one a
  * client sends after passwords were offered; a key still signs in, and on again a password does.
+ * While the settings cannot be read, passwords are refused as well.
  *
  * The step that reads what the server offers drives OpenSSH's `ssh` and is skipped where it is not
  * installed.
@@ -110,6 +111,20 @@ Deno.test({
 
     await t.step('on again: a password signs in', async () => {
       await admin!.exec('config unset CFG_SSH_PASSWORD_AUTH');
+      assertStringIncludes(await whoami(port, { username: 'anna', password: 'secret' }), 'anna');
+    });
+    await t.step('the settings cannot be read: a password is refused, a key signs in', async () => {
+      const { vfs } = instance;
+      const open = vfs.open;
+      // A write, so that nothing read before is kept
+      await admin!.exec('config set CFG_SSH_PASSWORD_AUTH true');
+      vfs.open = ((...args: Parameters<typeof open>) => args[1] === '/etc/config' ? Promise.reject(new Error('connection terminated')) : open.apply(vfs, args)) as typeof open;
+      try {
+        await assertRejects(() => whoami(port, { username: 'anna', password: 'secret' }));
+        assertStringIncludes(await whoami(port, { username: 'anna', privateKey: key.private }), 'anna');
+      } finally {
+        vfs.open = open;
+      }
       assertStringIncludes(await whoami(port, { username: 'anna', password: 'secret' }), 'anna');
     });
   } finally {

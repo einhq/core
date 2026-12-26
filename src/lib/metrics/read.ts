@@ -6,9 +6,10 @@
  * keep it: `readEntries` for the latest entries, `readRange` and `readBuckets` by time.
  */
 
-import { ResourceSeekMode } from '../../registries/types.ts';
+import { ResourceNotFoundError, ResourceSeekMode } from '../../registries/types.ts';
 import type { LogHandle } from '../../registries/log/log-handle.ts';
 import type { Access } from '../access/mod.ts';
+import { NodeError } from '../../vfs/errors.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { LogBucketQuery } from '../../registries/log/types.ts';
 import type { BucketSample, Sample } from './sample.ts';
@@ -18,7 +19,8 @@ import type { BucketSample, Sample } from './sample.ts';
  *
  * Returns an empty series when the log does not exist yet: the sampler creates
  * these on its first run, and the dashboard has to render on a boot where it
- * has not run at all.
+ * has not run at all. A log that cannot be read is an empty series too; `readRange` with a `limit`
+ * tells the two apart.
  */
 export const readTail = async <T>(
   vfs: ModuleVFS,
@@ -61,13 +63,17 @@ export const readTail = async <T>(
   }
 };
 
-/** The log at `path` opened to read, or undefined when there is none or it is not a log. */
+/**
+ * The log at `path` opened to read, or undefined when `access` has none there or it is not a log.
+ * Any other error is let through: it says nothing of the log.
+ */
 const openLog = async (vfs: ModuleVFS, access: Access, path: string): Promise<LogHandle | undefined> => {
   let handle: LogHandle;
   try {
     handle = await vfs.open(access, path, { mode: 'r' }) as unknown as LogHandle;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error instanceof NodeError || error instanceof ResourceNotFoundError) return undefined;
+    throw error;
   }
   if (typeof handle.readRange === 'function') return handle;
   await handle.close();

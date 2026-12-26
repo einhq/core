@@ -7,6 +7,7 @@
  */
 
 import type { Node, NodeAttrs } from './node.ts';
+import { tierOf } from '../registries/file/tier.ts';
 import type { WithinMatch } from '../registries/position/types.ts';
 import { isHiddenMode } from '../lib/mode/level.ts';
 import {
@@ -20,6 +21,7 @@ import {
   isColumnGroup,
   matchRank,
   type NodeAggregateQuery,
+  type NodeColumn,
   type NodeColumnTruncate,
   type NodeQuery,
   type NodeQueryCollation,
@@ -196,6 +198,18 @@ const birthtimeBucket = (node: Node, truncate: NodeColumnTruncate): string => {
   return truncate === 'year' ? year : `${year}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
 
+/** The key of a node in a group on one of its columns. */
+const columnKey = (node: Node, group: { column: NodeColumn; truncate?: NodeColumnTruncate }): string => {
+  switch (group.column) {
+    case 'birthtime':
+      return birthtimeBucket(node, group.truncate!);
+    case 'tier':
+      return tierOf({ ...node.attrs, tier: node.props.tier });
+    default:
+      return node[group.column];
+  }
+};
+
 /**
  * Bucket-count matching nodes by one or more column or attr projections, with the named filtered
  * `counts` beside each count and the buckets below `minCount` left out. The scope (`within`,
@@ -228,7 +242,7 @@ export const runAggregate = (nodes: Iterable<Node>, query: Omit<NodeAggregateQue
     const parts: string[][] = [];
     for (const group of query.group) {
       if (isColumnGroup(group)) {
-        parts.push([group.column === 'birthtime' ? birthtimeBucket(node, group.truncate!) : node[group.column]]);
+        parts.push([columnKey(node, group)]);
         continue;
       }
       const values = group.each ? projectAttrElements(node.attrs, group.ref) : [projectAttrText(node.attrs, group.ref)].filter((value) => value !== undefined);

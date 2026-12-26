@@ -24,8 +24,9 @@
  * goes in with theirs that accept it (`mod install archive importer`).
  *
  * Then each module put in place is set up, dependencies first, and its services started — or
- * restarted, on an update — and every module depending on an updated one, however indirectly, is
- * set up again with its running services restarted, so nothing keeps running the code replaced.
+ * restarted, on an update — and every module depending on one put in place, however indirectly, is
+ * set up again with its running services restarted, so nothing keeps running the code replaced, and
+ * one that lacked the module works.
  * A service that reads the modules' drop-ins (a module's `dropIns`) and runs is restarted last
  * when a module put in place adds or changes some it reads, once every one is linked.
  *
@@ -79,6 +80,7 @@ import {
   type Tokens,
 } from '../../../../modules/forge.ts';
 import { changedBeyondPages, readInstallRecord, REPLACED_PREFIX, STAGING_PREFIX, unpackArchive, writeInstallRecord } from '../../../../modules/install.ts';
+import { moduleSetupOf } from '../../../../modules/setup-state.ts';
 import { INSTALL_JOB_VAR, installerOf, type InstallJob } from '../../../../modules/installer.ts';
 import { checkCoreApi, checkExports, checkUi, MODULE_API_VERSION, type ModuleManifest, readManifests, readModJson, resolveSetupOrder } from '../../../../modules/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
@@ -465,7 +467,9 @@ const installTarget = async (
     // Only a module with services has anything a comparison could spare, and a module of map tiles
     // has tens of thousands of files to compare.
     const hasServices = updated && (await vfs.exists(cmd.access, join(installedPath, 'services')) || await vfs.exists(cmd.access, join(staging, 'services')));
-    if (hasServices && !await changedBeyondPages(vfs, cmd.access, installedPath, staging)) run.pagesOnly.add(name);
+    // One that did not work has no services running to spare.
+    const working = linked && moduleSetupOf(name)?.ok !== false;
+    if (hasServices && working && !await changedBeyondPages(vfs, cmd.access, installedPath, staging)) run.pagesOnly.add(name);
     for (const dir of await changedDropIns(cmd, updated ? installedPath : undefined, staging)) run.dropIns.add(dir);
     const replaced = `${REPLACED_PREFIX}${name}-${ulid().toLowerCase()}`;
     if (updated) await vfs.rename(cmd.access, run.store, name, run.store, replaced, { failIfExists: true });
@@ -473,7 +477,8 @@ const installTarget = async (
     staged = false;
     if (updated) await vfs.unlink(ADMIN_ACCESS, join(run.store, replaced), run.store, { recursive: true });
 
-    if (!linked) {
+    // Looked at again: the module may have been removed while its dependencies were fetched.
+    if (!await linksTo(run, name)) {
       await ensurePath(cmd, run.modules);
       if (await vfs.exists(ADMIN_ACCESS, linkPath, { follow: false })) await vfs.unlink(ADMIN_ACCESS, linkPath, run.modules, { readlink: true });
       await vfs.create(ADMIN_ACCESS, NODE_TYPE_SOFTLINK, run.modules, name, { props: { softlink: installedPath } });
@@ -674,16 +679,27 @@ const installNow = async (cmd: Command, job: InstallJob): CmdReturn => {
     }
   }
 
-  // What depends on an updated module set up again, and its running services restarted. Nothing
-  // depends on another module's pages.
-  const updated = new Set(setUp.filter((module) => module.updated && !run.pagesOnly.has(module.name)).map((module) => module.name));
-  if (updated.size > 0) {
-    const affected = await affectedBy(cmd, updated, new Set(run.installed.map((module) => module.name)));
+  // What depends on a module put in place set up again, and its running services restarted: one that
+  // was there without it, as when the module had been removed or its folder was away, did not work
+  // for want of it. Nothing that works depends on another module's pages.
+  if (setUp.length > 0) {
+    const worked = (name: string): boolean => moduleSetupOf(name)?.ok !== false;
+    const inPlace = new Set(run.installed.map((module) => module.name));
+    const changed = new Set(setUp.filter((module) => !run.pagesOnly.has(module.name)).map((module) => module.name));
+    const byChange = new Set(await affectedBy(cmd, changed, inPlace));
+    const affected = (await affectedBy(cmd, new Set(setUp.map((module) => module.name)), inPlace)).filter((name) => byChange.has(name) || !worked(name));
     const running = affected.length > 0 ? await runningServices(cmd) : new Set<string>();
     for (const name of affected) {
-      await say(run, `${name} depends on what was updated: setting it up again`);
-      if (await setupOne(cmd, name) !== 0) await run.fail(`${name}: its setup failed after the update (mod list --long says why)`);
-      await restartServices(cmd, (await servicesOf(cmd, name)).filter((service) => running.has(service) && !readers.has(service)), 'mod install');
+      await say(run, `${name} depends on what was installed: setting it up again`);
+      const before = worked(name);
+      const works = await setupOne(cmd, name) === 0;
+      // One that did not work before and still does not, for want of another module say, is no failure of this install.
+      if (!works && before) await run.fail(`${name}: its setup failed after the install (mod list --long says why)`);
+      else if (!works) await say(run, `  ${name} still does not work (mod list --long says why)`);
+      // The services of one that works again may have given up for want of the module.
+      const services = (await servicesOf(cmd, name)).filter((service) => running.has(service) || (works && !before));
+      for (const service of services) startedHere.add(service);
+      await restartServices(cmd, services.filter((service) => !readers.has(service)), 'mod install');
     }
   }
 

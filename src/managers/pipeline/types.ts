@@ -35,6 +35,8 @@ export type PipelineTrigger = {
   event?: string;
   /** VFS node type the event must be for. Required with `event`. */
   nodeType?: string;
+  /** Only subjects in this folder, itself included. Tested first of the guards. */
+  under?: string;
   /**
    * Declarative pre-filter, evaluated in-process against the event's own fields:
    * `{ mimetype: 'image/*' }`. Keys are field names (matched case-insensitively
@@ -228,6 +230,12 @@ export type PipelineDef = {
    */
   triggers: PipelineTrigger[];
   steps: Record<string, PipelineStep>;
+  /**
+   * The facts that follow from what its steps write (`media.metadata.extracted`), for a reader to
+   * see how the pipelines hang together. The engine does nothing with them: whoever derives facts
+   * from the tree announces them.
+   */
+  announces?: string[];
   options?: PipelineOptions;
   /**
    * Variables a step command may interpolate, with the default every run gets.

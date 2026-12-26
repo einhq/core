@@ -42,6 +42,7 @@ export { type LassoHits, type LassoRect, lassoSelection, sameHits, sectionHit, t
 export { endMediaDrag, isMediaDrag, MEDIA_DRAG_MIME, mediaDrag, type MediaDragPayload, startMediaDrag, takeMediaDrag } from './media-drag.ts';
 export { setDragChip } from './drag-chip.ts';
 export { centredOn, clampView, fitScale, fitView, MIN_FIT_SCALE, type PanZoomSize, type PanZoomView, sameView, toDrawing, zoomedAbout } from './pan-zoom.ts';
+export { GRAPH_CARD_WIDTH, type GraphBox, wireMiddle, wirePath } from './graph.ts';
 export { agoText, readingText } from './device-format.ts';
 export { type HatPiece, type HatPieceBox, type HatPiecesLayout, layoutHatPieces } from './hat-pieces.ts';
 export type { SectionPoint, SectionSelection } from './section-selection.ts';

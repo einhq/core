@@ -152,6 +152,14 @@ export interface RegistryIf<
   count(id?: string): Promise<number>;
 }
 
+/** A resource that is not in its registry: a node whose content was never made, or is lost. */
+export class ResourceNotFoundError extends Error {
+  constructor(id: string) {
+    super(`resource not found: ${id}`);
+    this.name = 'ResourceNotFoundError';
+  }
+}
+
 /**
  * Checks existence and auto-creates a resource if the mode implies writing.
  * @returns Whether the resource should be truncated.
@@ -167,7 +175,7 @@ export async function ensureResource<TOptions extends ResourceOptions>(
   const exists = await registry.exists(id);
 
   if (!create && !exists) {
-    throw new Error(`resource not found: ${id}`);
+    throw new ResourceNotFoundError(id);
   } else if (create && !exists) {
     await registry.touch(id, opts);
   }

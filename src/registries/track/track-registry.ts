@@ -18,7 +18,7 @@
  */
 import type { Pool, PoolClient } from 'pg';
 import type { RelayEventUnsubscriber, RouterManagerIf } from '../../managers/router/mod.ts';
-import { createExtension, migrate } from '../../lib/pg/mod.ts';
+import { createExtension, isOutage, migrate, PgListener } from '../../lib/pg/mod.ts';
 import { BoundRoutingKeys } from '../bound-routing-keys.ts';
 import { routingPatternSources } from '../routing-key-match.ts';
 import { ensureResource, ResourceMode } from '../types.ts';
@@ -57,6 +57,9 @@ type TrackRegistryConfig = {
 
 /** Query function bound to the transaction's client. */
 type QueryFn = <T extends Record<string, unknown> = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<{ rowCount: number | null; rows: T[] }>;
+
+/** How long a blocked read waits before it asks a database that was away again. */
+const OUTAGE_RETRY_MS = 1_000;
 
 /** How many fixes a track judged from scratch is judged in at a time. */
 const JUDGE_CHUNK = 50_000;
@@ -97,15 +100,13 @@ const JUDGED = `manual IS DISTINCT FROM 'reject'`;
 export class TrackRegistry implements TrackRegistryIf {
   private initialized = false;
   private pool: Pool;
-  private listenPool: Pool;
   private tablePrefix: string;
   private relayUnsubscribe: RelayEventUnsubscriber | undefined;
 
-  // Shared LISTEN connection, so every follower shares one connection
-  private listenerConn?: PoolClient;
-  private listenerReady?: Promise<void>;
-  private listeners = new Map<string, Set<() => void>>();
-  private listeningChannels = new Set<string>();
+  /** Hears of new points, on one connection for every follower. */
+  private listener: PgListener;
+  /** What each blocked read does when there may be new points. */
+  private followers = new Set<() => void>();
 
   private bound = new BoundRoutingKeys(() => this.loadBoundKeys());
 
@@ -119,7 +120,12 @@ export class TrackRegistry implements TrackRegistryIf {
     }
     this.tablePrefix = name;
     this.pool = config.pool;
-    this.listenPool = config.listenPool ?? config.pool;
+    this.listener = new PgListener({
+      pool: config.listenPool ?? config.pool,
+      channels: [this.pointsChannel],
+      onNotification: () => this.wakeFollowers(),
+      onOpen: () => this.wakeFollowers(),
+    });
   }
 
   async init(): Promise<void> {
@@ -204,7 +210,7 @@ export class TrackRegistry implements TrackRegistryIf {
       CREATE OR REPLACE FUNCTION ${this.pointsTable}_notify_trigger()
       RETURNS trigger AS $$
       BEGIN
-        PERFORM pg_notify('${this.pointsTable.toLowerCase()}_channel', NEW.track_id);
+        PERFORM pg_notify('${this.pointsChannel}', NEW.track_id);
         RETURN NEW;
       END;
       $$ LANGUAGE plpgsql
@@ -236,13 +242,8 @@ export class TrackRegistry implements TrackRegistryIf {
   }
 
   async dispose(): Promise<void> {
-    if (this.listenerConn) {
-      this.listenerConn.release();
-      this.listenerConn = undefined;
-      this.listenerReady = undefined;
-      this.listeners.clear();
-      this.listeningChannels.clear();
-    }
+    this.listener.close();
+    this.followers.clear();
 
     if (this.relayUnsubscribe) {
       this.relayUnsubscribe();
@@ -596,11 +597,13 @@ export class TrackRegistry implements TrackRegistryIf {
       return first.rows.map(fromRow);
     }
 
-    // Blocking mode: wait on the shared listener.
-    const channel = `${this.pointsTable.toLowerCase()}_channel`;
-    await this.ensureListener(channel);
+    // Blocking mode: wait on the shared listener, which wakes its followers once it listens
+    // when it cannot yet.
+    await this.listener.ready().catch(() => {});
 
     return await new Promise<TrackPoint[]>((resolve) => {
+      let retry: ReturnType<typeof setTimeout> | undefined;
+
       const tryRead = async () => {
         try {
           const inner = await this.query<PointRow>(sql, values);
@@ -609,7 +612,13 @@ export class TrackRegistry implements TrackRegistryIf {
             cleanup();
             resolve(inner.rows.map(fromRow));
           }
-        } catch {
+        } catch (err) {
+          // An empty answer is the end to whoever reads, so an outage is waited out.
+          if (isOutage(err) && !signal.aborted) {
+            clearTimeout(retry);
+            retry = setTimeout(tryRead, OUTAGE_RETRY_MS);
+            return;
+          }
           cleanup();
           resolve([]);
         }
@@ -620,10 +629,11 @@ export class TrackRegistry implements TrackRegistryIf {
         resolve([]);
       };
 
-      const removeListener = this.addListener(channel, tryRead);
+      this.followers.add(tryRead);
 
       const cleanup = () => {
-        removeListener();
+        clearTimeout(retry);
+        this.followers.delete(tryRead);
         signal.removeEventListener('abort', onAbort);
       };
 
@@ -978,45 +988,8 @@ export class TrackRegistry implements TrackRegistryIf {
     }
   }
 
-  private ensureListener(channel: string): Promise<void> {
-    if (!this.listenerReady) {
-      this.listenerReady = (async () => {
-        const conn = await this.listenPool.connect();
-        conn.on('notification', (msg: { channel: string }) => {
-          const callbacks = this.listeners.get(msg.channel);
-          if (callbacks) {
-            for (const cb of callbacks) cb();
-          }
-        });
-        this.listenerConn = conn;
-      })();
-    }
-
-    const ready = this.listenerReady;
-
-    if (this.listeningChannels.has(channel)) {
-      return ready;
-    }
-
-    return ready.then(async () => {
-      if (!this.listeningChannels.has(channel)) {
-        await this.listenerConn!.query(`LISTEN ${channel}`);
-        this.listeningChannels.add(channel);
-      }
-    });
-  }
-
-  private addListener(channel: string, callback: () => void): () => void {
-    let set = this.listeners.get(channel);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(channel, set);
-    }
-    set.add(callback);
-    return () => {
-      set!.delete(callback);
-      if (set!.size === 0) this.listeners.delete(channel);
-    };
+  private wakeFollowers(): void {
+    for (const read of [...this.followers]) read();
   }
 
   /**
@@ -1054,6 +1027,11 @@ export class TrackRegistry implements TrackRegistryIf {
 
   private get tracksTable() {
     return this.tablePrefix;
+  }
+
+  /** Notified of each new point. */
+  private get pointsChannel() {
+    return `${this.pointsTable.toLowerCase()}_channel`;
   }
 
   private get pointsTable() {

@@ -361,6 +361,11 @@ export type ModuleEntry = {
   setup?: ModuleSetup;
   /** Where `mod install` fetched it from; absent for a module the deployment provides. */
   installed?: ModuleInstall;
+  /**
+   * `mod install` put it in place and there is no module in its folder now, as when the disk it is on
+   * is not mounted: it has no version, commands or pages to tell of, and `setup` says what to do. Absent otherwise.
+   */
+  away?: true;
   /** The groups it is kept to (`mod groups`); absent when it is everyone's. */
   groups?: string[];
 };

@@ -9,7 +9,8 @@
  * leaves it be. Three kinds are left alone from the start: a step that failed on its input
  * (`cause: 'input'`, bytes no decoder can open — every run would meet them again), an instance of
  * a pipeline no longer defined (nothing could run it), and an instance already marked, which the
- * query does not even return.
+ * query does not even return. Nor does it return those of a pipeline whose definition is away
+ * (`definitionAway`): nothing can run them until it is back, and they would fill every page.
  *
  * `--now` skips the waits, for when the cause is known to have passed (a new EMS build). Such
  * a run is out of turn and does not count: the rerun keeps the heals it had, so a failure that
@@ -22,6 +23,7 @@ import { join } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { AttrCondition } from '../../../../vfs/query.ts';
 import type { HealReport } from '../../../../lib/api/pipeline.ts';
+import { definitionAway } from '../../../pipeline/away.ts';
 import type { PipelineInstanceAttrs, PipelineStepAttrs } from '../../../pipeline/types.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -59,10 +61,15 @@ export const pipelineHeal = async (cmd: Command): CmdReturn => {
   const prefix = `${instancesPath}/`;
   // Marked instances are left out here, or enough of them would fill every page ahead of the
   // failures still worth a run.
+  const definitionsPath = definitionsRoot(cmd);
+  const definitions = await cmd.sys.vfs.children(cmd.access, definitionsPath, { readlink: true }).catch(() => []);
+  const away: string[] = [];
+  for (const { name } of definitions) if (await definitionAway(cmd.sys.vfs, join(definitionsPath, name)) !== undefined) away.push(name);
   const where: AttrCondition[] = [
     { ref: 'pipelineName', op: 'exists' },
     { ref: 'status', op: 'eq', value: 'failed' },
     { ref: 'needsPerson', op: 'missing' },
+    ...away.map((name): AttrCondition => ({ ref: 'pipelineName', op: 'ne', value: name })),
   ];
   const rows = await cmd.sys.vfs.query(cmd.access, { where, orderBy: { ref: 'completedAt', dir: 'asc' }, limit });
 
@@ -71,7 +78,7 @@ export const pipelineHeal = async (cmd: Command): CmdReturn => {
   let exitCode = 0;
   const defined = new Map<string, boolean>();
   const isDefined = async (name: string): Promise<boolean> => {
-    if (!defined.has(name)) defined.set(name, await cmd.sys.vfs.exists(cmd.access, join(definitionsRoot(cmd), name), { follow: false }));
+    if (!defined.has(name)) defined.set(name, await cmd.sys.vfs.exists(cmd.access, join(definitionsPath, name), { follow: false }));
     return defined.get(name)!;
   };
 
@@ -120,7 +127,8 @@ export const pipelineHeal = async (cmd: Command): CmdReturn => {
   await cmd.writeLn(
     `${verb}rerun ${report.rerun.length}, ${verb}mark ${report.needsPerson.length} for a person; ` +
       `${report.waiting} waiting, ${report.input} failed on their input` +
-      (report.retired > 0 ? `, ${report.retired} of pipelines no longer defined` : ''),
+      (report.retired > 0 ? `, ${report.retired} of pipelines no longer defined` : '') +
+      (away.length > 0 ? `; left alone, a module's folder or their definition's file missing: ${away.join(', ')}` : ''),
   );
   return exitCode;
 };

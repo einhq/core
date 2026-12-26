@@ -26,6 +26,7 @@ export const fileSync = async (cmd: Command): CmdReturn => {
         size: stat.size,
         sha256: stat.sha256,
         mimetype,
+        ...(stat.size ? { lostAt: null, lostSize: null } : {}),
       },
     });
 

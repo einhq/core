@@ -1,8 +1,8 @@
 import { join } from '@std/path';
-import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import type { ServiceEntry } from '../../../../lib/api/system.ts';
+import { type ServiceEntry, serviceState } from '../../../../lib/api/system.ts';
 import { ETC_PATH, LIB_PATH, MOD_PATH, SERVICES_PATH } from '../../../../lib/paths.ts';
+import { moduleOfService, serviceLink } from '../../../services/owner.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
@@ -79,32 +79,14 @@ const serviceDetails = async (cmd: Command, services: { name: string; statusComm
  * it comes from.
  */
 const serviceModules = async (cmd: Command, names: string[]): Promise<Map<string, string>> => {
-  const available = join(cmd.env.SERVICES_PATH || SERVICES_PATH, 'available');
-  const wrapperRoot = join(cmd.env.ETC_PATH || ETC_PATH, 'service-scripts');
+  const servicesPath = cmd.env.SERVICES_PATH || SERVICES_PATH;
   const coreServices = `${join(cmd.env.LIB_PATH || LIB_PATH, 'core', 'services')}/`;
-  const modulesRoot = `${cmd.env.MOD_PATH || MOD_PATH}/`;
-
-  const linkAt = async (path: string): Promise<string | undefined> => {
-    try {
-      const node = await cmd.sys.vfs.get(ADMIN_ACCESS, path, { follow: false });
-      return typeof node.props.softlink === 'string' ? node.props.softlink : undefined;
-    } catch {
-      return undefined;
-    }
-  };
 
   const owners = new Map<string, string>();
   await Promise.all(names.map(async (name) => {
-    let target = await linkAt(join(available, name));
-    if (target === join(wrapperRoot, name)) target = await linkAt(join(target, 'start.sh'));
-    if (!target) return;
-
-    if (target.startsWith(coreServices)) {
-      owners.set(name, 'core');
-    } else if (target.startsWith(modulesRoot)) {
-      const [module, directory] = target.slice(modulesRoot.length).split('/');
-      if (directory === 'services') owners.set(name, module);
-    }
+    const target = await serviceLink(cmd.sys.vfs, servicesPath, name, cmd.env.ETC_PATH || ETC_PATH).catch(() => undefined);
+    const owner = target?.startsWith(coreServices) ? 'core' : moduleOfService(target, cmd.env.MOD_PATH || MOD_PATH);
+    if (owner) owners.set(name, owner);
   }));
 
   return owners;
@@ -121,6 +103,7 @@ export const listServices = async (cmd: Command, detail: boolean): Promise<Servi
   return services.map((svc) => ({
     name: svc.name,
     status: svc.status,
+    restarting: svc.restarting || undefined,
     enabled: svc.enabled,
     description: svc.description ?? '',
     restartCount: svc.restartCount ?? 0,
@@ -156,7 +139,7 @@ export const serviceList = async (cmd: Command): CmdReturn => {
   for (const svc of services) {
     const name = svc.name.padEnd(20);
     const module = (svc.module ?? '-').padEnd(14);
-    const status = svc.status.padEnd(11);
+    const status = serviceState(svc).padEnd(11);
     const enabled = (svc.enabled ? 'yes' : 'no').padEnd(8);
     const restarts = String(svc.restartCount).padEnd(8);
     await cmd.write(`${name} ${module} ${status} ${enabled} ${restarts} ${svc.description}\n`);

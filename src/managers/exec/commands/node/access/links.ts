@@ -133,10 +133,13 @@ export const describeLink = async (
   ...(link.sockets ? { sockets: true } : {}),
 });
 
-/** The account a link shows things as, by name, and why it no longer may when it may not. */
+/**
+ * The account a link shows things as, by name, and why it may not when it may not. Groups that cannot
+ * be read are such a reason here, not an error: the link is there to be described all the same.
+ */
 const shownAs = async (vfs: NodeVFS, uid: number, names: Map<number, string>): Promise<NonNullable<ShareLink['as']>> => {
   const account = await accountOfUid(vfs, uid);
-  const refusal = account ? await displayRefusal(vfs, account) : 'the account is gone';
+  const refusal = account ? await displayRefusal(vfs, account).catch(() => 'its groups cannot be read now') : 'the account is gone';
   return { uid, ...(names.has(uid) ? { name: names.get(uid) } : {}), ...(refusal ? { refusal } : {}) };
 };
 

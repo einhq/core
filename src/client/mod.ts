@@ -200,11 +200,19 @@ export { dispatchSubcommand } from '../managers/exec/dispatch.ts';
 export { shq } from '../lib/shell-quote/mod.ts';
 export { type StepPhase, stepPhase } from '../lib/step-phase.ts';
 export { STEP_EXIT_INPUT, STEP_EXIT_TEMPORARY } from '../lib/step-exit.ts';
+/**
+ * A service's command, one run at a time: `runAlone(cmd, name, (stop) => …)` waits for a run before it
+ * that has been told to stop, as a restart may leave one, and refuses to run beside one that goes on.
+ */
+export { runAlone } from '../lib/services/run-alone.ts';
 /** What a service's `checkCommand` and `gaugeCommand` answer (see `ServiceConfig`). */
 export type { Gauge, HealthCheck } from '../lib/api/system.ts';
 
 /* Domain events */
 export { type DomainEvent, EVENTS_NODE_PATH, EVENTS_ROUTING_KEY, PIPELINE_EVENTS_NODE_PATH, PIPELINE_EVENTS_ROUTING_KEY } from '../lib/events/mod.ts';
+
+/** How an event is matched against what waits for it, by its type, its folder and its values: a pipeline's trigger and an automation's alike. Browser code takes them from `@ein/api`. */
+export { eventTypeMatches, pathIsUnder, textMatches, type TextMatchOptions, unmatchedField } from '../lib/api/event-match.ts';
 
 /* Capture times: the one string a file's date is, and the instant it names */
 export {

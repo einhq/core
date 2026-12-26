@@ -37,6 +37,23 @@ Deno.test('a released router delivers to every consumer, one macrotask later', a
   await router.dispose();
 });
 
+Deno.test('work for the release waits for it, and is done at once after it', async () => {
+  const router = new RouterManager();
+  const done: string[] = [];
+  const work = (name: string) => () => {
+    done.push(name);
+    return Promise.resolve();
+  };
+
+  await router.onRelease(work('waiting'));
+  assertEquals(done, []);
+  router.release();
+  await router.onRelease(work('later'));
+  assertEquals(done, ['waiting', 'later']);
+
+  await router.dispose();
+});
+
 Deno.test('what was published before release is delivered when it comes', async () => {
   const router = new RouterManager();
   await router.init();

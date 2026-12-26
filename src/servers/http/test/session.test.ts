@@ -228,6 +228,70 @@ Deno.test({
       assertEquals((await vfs.children(ADMIN_ACCESS, SESSIONS_PATH)).length, before);
     });
 
+    await t.step('while the settings cannot be read a session goes on, and none is made with the default lifetimes', async () => {
+      const usual = await fetch(`${baseUrl}/`, { headers: { ...NAVIGATION, cookie } });
+      await usual.body?.cancel();
+      assertEquals(usual.headers.has('set-cookie'), true);
+      // A write, so that nothing read before is kept
+      const change = await harness.createShellClient();
+      await change.exec('config set CFG_SESSION_EXPIRES_SEC 3700');
+      change.close();
+      const open = vfs.open;
+      vfs.open = ((...args: Parameters<typeof open>) => args[1] === '/etc/config' ? Promise.reject(new Error('connection terminated')) : open.apply(vfs, args)) as typeof open;
+      try {
+        const known = await fetch(`${baseUrl}/`, { headers: { ...NAVIGATION, cookie } });
+        await known.body?.cancel();
+        assertEquals([known.status, known.headers.get('set-cookie')], [usual.status, null]);
+        const fresh = await fetch(`${baseUrl}/`, { headers: NAVIGATION });
+        await fresh.body?.cancel();
+        assertEquals([fresh.status, fresh.headers.get('set-cookie')], [500, null]);
+      } finally {
+        vfs.open = open;
+      }
+      const again = await fetch(`${baseUrl}/`, { headers: { ...NAVIGATION, cookie } });
+      await again.body?.cancel();
+      assertEquals(again.headers.has('set-cookie'), true);
+      const reset = await harness.createShellClient();
+      await reset.exec('config unset CFG_SESSION_EXPIRES_SEC');
+      reset.close();
+    });
+
+    await t.step('while the session cannot be read its requests fail, and the browser keeps its cookie', async () => {
+      const ask = async (path: string, init: RequestInit = {}) => {
+        const answer = await fetch(`${baseUrl}${path}`, init);
+        await answer.body?.cancel();
+        return [answer.status, answer.headers.get('set-cookie')];
+      };
+      const token = 'B'.repeat(22);
+      await vfs.update<SessionAttrs>(ADMIN_ACCESS, sessionPath, { attrs: { handover: { token, expiresAt: Date.now() + PATIENCE_MS } } });
+      const handover = { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ handover: token }) };
+      const sessions = async () => (await vfs.children(ADMIN_ACCESS, SESSIONS_PATH)).map((entry) => entry.name);
+      const before = await sessions();
+      const get = vfs.get;
+      vfs.get = ((...args: Parameters<typeof get>) => args[1] === sessionPath ? Promise.reject(new Error('connection terminated')) : get.apply(vfs, args)) as typeof get;
+      try {
+        assertEquals(await ask('/', { headers: { ...NAVIGATION, cookie } }), [500, null]);
+        assertEquals(await ask('/file/tmp/probe.txt', { headers: { cookie } }), [500, null]);
+        assertEquals(await ask('/__session', { headers: { cookie } }), [500, null], 'a 401 would send the page to sign in');
+        assertEquals(await ask('/__session', handover), [500, null]);
+        await assertRejects(() => ShellClient.connect(baseUrl, cookie));
+      } finally {
+        vfs.get = get;
+      }
+      // An earlier step's sockets may still be dropping theirs
+      assertEquals((await sessions()).filter((name) => !before.includes(name)), []);
+      assertEquals((await ask('/__session', { headers: { cookie } }))[0], 204);
+      assertEquals((await ask('/__session', handover))[0], 204, 'the handover was not spent');
+    });
+
+    await t.step('a cookie whose name is a path names no session', async () => {
+      const [name, value] = cookie.split('=');
+      const [id, secret] = value.split('.');
+      const answer = await fetch(`${baseUrl}/__session`, { headers: { cookie: `${name}=x/../session-${id}.${secret}` } });
+      await answer.body?.cancel();
+      assertEquals(answer.status, 401);
+    });
+
     await t.step('the lifetimes follow the settings from the next navigation', async () => {
       const admin = await harness.createShellClient();
       try {
@@ -515,6 +579,64 @@ Deno.test({
         page.close();
         await page.closed;
       }
+    });
+
+    await t.step('a document loaded while a handover is pending loses neither that sign-in nor one made on it', async () => {
+      const load = async (cookieHeader?: string) => {
+        const answer = await fetch(`${baseUrl}/`, { headers: { ...NAVIGATION, ...(cookieHeader ? { cookie: cookieHeader } : {}) } });
+        await answer.body?.cancel();
+        return (answer.headers.get('set-cookie') ?? '').split(';')[0];
+      };
+      const take = async (cookieHeader: string, handover: string) => {
+        const answer = await fetch(`${baseUrl}/__session`, {
+          method: 'POST',
+          headers: { cookie: cookieHeader, 'content-type': 'application/json' },
+          body: JSON.stringify({ handover }),
+        });
+        await answer.body?.cancel();
+        return { status: answer.status, name: nameOf((answer.headers.get('set-cookie') ?? '').split(';')[0]) };
+      };
+      const nameOf = (cookieHeader: string) => cookieHeader.split('=')[1]?.split('.')[0];
+      const signIn = async (cookieHeader: string) => {
+        const page = await ShellClient.connect(baseUrl, cookieHeader);
+        const { handover } = await page.execJson<{ handover: string }>('login --session admin admin');
+        page.close();
+        await page.closed;
+        return handover;
+      };
+
+      // Other tabs load: their guest's cookies each take the handover, once in all, whether a socket wrote the session or not.
+      const old = await load();
+      const token = await signIn(old);
+      const [guest, second] = [await load(old), await load(old)];
+      assertEquals(new Set([nameOf(old), nameOf(guest), nameOf(second)]).size, 3);
+      const socket = await ShellClient.connect(baseUrl, guest);
+      assertEquals((await take(guest, 'A'.repeat(22))).status, 403);
+      assertEquals((await take(guest.replace(/\.[^.]*$/, `.${'0'.repeat(32)}`), token)).status, 403, 'a name alone takes nothing');
+      assertEquals((await take(await load(), token)).status, 403, "a stranger's cookie takes nothing");
+      assertEquals(await take(guest, token), { status: 204, name: nameOf(old) });
+      assertEquals((await take(second, token)).status, 403);
+      socket.close();
+      await socket.closed;
+
+      // Signed in on the page loaded meanwhile: that is the browser's sign-in from then on.
+      const given = await load();
+      const olderToken = await signIn(given);
+      const later = await load(given);
+      const laterToken = await signIn(later);
+      assertEquals((await take(later, olderToken)).status, 403);
+      assertEquals(await take(later, laterToken), { status: 204, name: nameOf(later) });
+
+      // A share link opened on the page loaded meanwhile gives way to the sign-in.
+      const before = await load();
+      const linkToken = await signIn(before);
+      const visitor = await load(before);
+      const linkPage = await ShellClient.connect(baseUrl, visitor);
+      const link = { id: 'l', uid: LINK_UID_BASE, path: '/tmp' };
+      await vfs.update(ADMIN_ACCESS, `${SESSIONS_PATH}/session-${nameOf(visitor)}`, { attrs: { access: { uid: link.uid, gid: GUEST_GID, gids: [GUEST_GID], link } } });
+      assertEquals(await take(visitor, linkToken), { status: 204, name: nameOf(before) });
+      linkPage.close();
+      await linkPage.closed;
     });
 
     await t.step('over HTTPS the cookie is the __Host- one, and the plain name is not read', async () => {

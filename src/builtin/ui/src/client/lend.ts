@@ -7,6 +7,7 @@
  * react-router-dom is lent by name, not as a namespace: reading its namespace by a computed key
  * would keep all of it in the shell, ~100 KB of server and framework code a module never uses.
  */
+import * as api from '@ein/api';
 import * as paths from '@ein/paths';
 import * as dnd from '@hello-pangea/dnd';
 import * as mantineCore from '@mantine/core';
@@ -108,6 +109,7 @@ const lent = {
   '@hello-pangea/dnd': dnd,
   '@preact/signals-react': signals,
   '@preact/signals-react/runtime': signalsRuntime,
+  '@ein/api': api,
   '@ein/paths': paths,
   '@ein/ui/components': components,
   '@ein/ui/hooks': hooks,

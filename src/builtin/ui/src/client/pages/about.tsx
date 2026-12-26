@@ -49,7 +49,7 @@ function ModuleRow({ module }: { module: ModuleEntry }) {
             {module.name}
           </Anchor>
           {module.version && <Text size='xs' c='dimmed' ff='monospace'>{module.version}</Text>}
-          {module.setup && !module.setup.ok && <Badge size='xs' variant='light' color='red' tt='none'>setup failed</Badge>}
+          {module.setup && !module.setup.ok && <Badge size='xs' variant='light' color='red' tt='none'>{module.away ? 'folder missing' : 'setup failed'}</Badge>}
         </Group>
         {module.description && <Text size='xs' c='dimmed' lineClamp={2}>{module.description}</Text>}
       </Box>

@@ -29,6 +29,8 @@ export type PanZoomOptions = {
   inset?: { right?: number; bottom?: number };
   /** A press that starts on such an element is the element's own: a node dragged, a port wired. The drawing does not move. */
   ignore?: (target: Element) => boolean;
+  /** The box stands in a page that scrolls: the wheel is the page's but for Ctrl+wheel (a trackpad's pinch), and `touch-action` is the box's to choose. */
+  inPage?: boolean;
   /** Each press on the box, before it is anything else. */
   onPress?: (target: EventTarget | null) => void;
 };
@@ -40,13 +42,13 @@ export type PanZoomOptions = {
  * press that moves less than `DRAG_THRESHOLD` is a click, so what is on the drawing still works; one
  * that moves further swallows the click that ends it.
  *
- * The box is `ref`'s element; give it `touch-action: none` and `overflow: hidden`, and move the
+ * The box is `ref`'s element; give it `touch-action: none` and `overflow: hidden` (or `clip`), and move the
  * drawing with `translate(x, y) scale(scale)` about its top-left corner. The listeners are native
  * rather than React's: the wheel's must not be passive, and React's events would also arrive from a
  * menu portalled outside the box. So they run before an element's own React handlers, and `ignore`
  * is how such an element keeps a press to itself.
  */
-export const usePanZoom = ({ content, minScale, maxScale = MAX_SCALE, inset, ignore, onPress }: PanZoomOptions) => {
+export const usePanZoom = ({ content, minScale, maxScale = MAX_SCALE, inset, ignore, inPage = false, onPress }: PanZoomOptions) => {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   /** The room the drawing is placed in: the box without the inset. */
   const [size, setSize] = useState<PanZoomSize>({ width: 0, height: 0 });
@@ -253,6 +255,7 @@ export const usePanZoom = ({ content, minScale, maxScale = MAX_SCALE, inset, ign
     };
 
     const onWheel = (event: WheelEvent) => {
+      if (inPage && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       stopAnimation();
       const current = viewRef.current;

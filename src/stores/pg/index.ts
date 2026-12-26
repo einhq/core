@@ -112,6 +112,13 @@ const CORE_ATTR_INDEXES: IndexDecl[] = [
   { name: 'labels', on: ['labels'], using: 'statistics' },
 ];
 
+/** The files `volatile-check` found the bytes of gone (`lostAt`), which what made them asks for. */
+const LOST_ATTR_INDEXES: IndexDecl[] = [
+  { name: 'lost', on: ['lostAt'], partial: 'lostAt' },
+  // How few files carry it, as `processing_rows` says of its attr.
+  { name: 'lost_rows', on: ['lostAt'], using: 'statistics' },
+];
+
 /** A name already taken under the parent — the `(parent_id, name)` primary key. */
 const UNIQUE_VIOLATION = '23505';
 
@@ -435,6 +442,7 @@ export class PgStore implements NodeStore {
       { name: 'replaced indexes dropped', run: (conn) => this.dropReplacedIndexes(conn) },
       { name: 'access-list repeats merged', run: (conn) => this.mergeAclRepeats(conn) },
       { name: 'statistics on the hidden bit', run: (conn) => this.addHiddenStatistics(conn) },
+      { name: 'index of lost files', run: (conn) => this.createAttrIndexes(conn, LOST_ATTR_INDEXES) },
     ];
   }
 

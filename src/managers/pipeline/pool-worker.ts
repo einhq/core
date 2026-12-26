@@ -7,6 +7,7 @@ import type { NodeVFS } from '../../vfs/node-vfs.ts';
 import type { PoolJob, PoolJobId } from '../../registries/pool/mod.ts';
 import type { TtyIf } from '../exec/types.ts';
 import { STEP_EXIT_INPUT, STEP_EXIT_TEMPORARY } from '../../lib/step-exit.ts';
+import { definitionAway } from './away.ts';
 import { refusalReason, stepErrorDetail, stepErrorLogDetail, stepOutputTail } from './step-error.ts';
 import { markOutput, runStep } from './step-run.ts';
 import { subjectIsIntact } from './subject.ts';
@@ -30,6 +31,12 @@ const RELEASE_RETRY_MS = 250;
  */
 const TEMPORARY_PAUSE_MS = 30_000;
 export const TEMPORARY_PAUSE_MAX_MS = 600_000;
+
+/**
+ * How long a job waits when the definition of its pipeline is away: long enough that thousands of
+ * them leave the worker its time for others, and the longest their work waits once it is back.
+ */
+const AWAY_PAUSE_MS = 10 * 60_000;
 
 /**
  * Jobs of a kind whose steps could not run yet, in a row with none of the kind completing between
@@ -871,6 +878,16 @@ export class PoolWorker {
     if (drop) {
       await this.releaseJob(job, () => this.vfs.poolComplete(ADMIN_ACCESS, this.poolPath, job.id, this.owner, { skipped: drop }));
       logger.info('dropped stale job', { step: msg.stepName, instance: msg.instancePath, reason: drop });
+      return;
+    }
+
+    // The pipeline's definition is away, and commands its steps need with it: the job is handed back
+    // unrun and the step stays 'waiting'. Its kind does not rest: another pipeline's jobs may be of it.
+    const pipelineDir = dirname(msg.instancePath);
+    const why = await definitionAway(this.vfs, join(dirname(dirname(pipelineDir)), 'definitions', basename(pipelineDir)));
+    if (why !== undefined) {
+      await this.releaseJob(job, () => this.vfs.poolRelease(ADMIN_ACCESS, this.poolPath, job.id, this.owner, AWAY_PAUSE_MS));
+      logger.debug('the definition of the pipeline is away, job waiting', { why, step: msg.stepName, instance: msg.instancePath });
       return;
     }
 

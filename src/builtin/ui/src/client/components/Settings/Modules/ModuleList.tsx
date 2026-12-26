@@ -9,16 +9,16 @@ import { ListFrame, ListRow } from '../ListDetail.tsx';
 /**
  * Whether a module works. It is installed when its directory is under `/usr/modules`; it works
  * once `mod setup` has put its commands on PATH and started its services, and boot carries on past
- * a module whose setup fails.
+ * a module whose setup fails, or whose folder is not there.
  */
-type ModuleState = 'failed' | 'not set up' | 'active';
+type ModuleState = 'away' | 'failed' | 'not set up' | 'active';
 
-export const moduleState = (module: ModuleEntry): ModuleState => !module.setup ? 'not set up' : module.setup.ok ? 'active' : 'failed';
+export const moduleState = (module: ModuleEntry): ModuleState => module.away ? 'away' : !module.setup ? 'not set up' : module.setup.ok ? 'active' : 'failed';
 
-export const STATE_COLOR: Record<ModuleState, string> = { failed: 'red', 'not set up': 'yellow', active: 'teal' };
-export const STATE_LABEL: Record<ModuleState, string> = { failed: 'Setup failed', 'not set up': 'Not set up', active: 'Active' };
+export const STATE_COLOR: Record<ModuleState, string> = { away: 'red', failed: 'red', 'not set up': 'yellow', active: 'teal' };
+export const STATE_LABEL: Record<ModuleState, string> = { away: 'Folder missing', failed: 'Setup failed', 'not set up': 'Not set up', active: 'Active' };
 
-const RANK: Record<ModuleState, number> = { failed: 0, 'not set up': 1, active: 2 };
+const RANK: Record<ModuleState, number> = { away: 0, failed: 0, 'not set up': 1, active: 2 };
 
 /** The order the list is in: a module that does not work first, since it is the one to look at, then by name. */
 export const byState = (a: ModuleEntry, b: ModuleEntry): number => RANK[moduleState(a)] - RANK[moduleState(b)] || a.name.localeCompare(b.name);

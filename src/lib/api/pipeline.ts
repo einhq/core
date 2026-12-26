@@ -148,6 +148,8 @@ export type PipelineTriggerSummary = {
   on?: string[];
   event?: string;
   nodeType?: string;
+  /** Only subjects in this folder, itself included. */
+  under?: string;
   match?: Record<string, string | string[]>;
   /** `match`'s keys and globs; the event is skipped when every key matches. */
   unless?: Record<string, string | string[]>;
@@ -179,7 +181,18 @@ export type PipelineSummary = {
   /** Step name to the pool kind it is delegated to. Absent entries are inline steps. */
   stepKinds?: Record<string, string>;
   steps: string[];
-  options?: { maxAttempts?: number; priority?: number };
+  /** Step name to the steps it waits for. Absent entries start at once. */
+  stepDependsOn?: Record<string, string[]>;
+  /** Step name to what it does, for those that say. */
+  stepDescriptions?: Record<string, string>;
+  /** The facts that follow from what it writes, as its definition says. */
+  announces?: string[];
+  options?: {
+    maxAttempts?: number;
+    priority?: number;
+    /** The pipeline that takes a file in, which the others wait on. */
+    entryPoint?: boolean | { kinds: string[]; marker: string; exempt?: string };
+  };
   error?: boolean;
 };
 

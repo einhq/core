@@ -22,7 +22,9 @@ import release from '../../../../../version.json' with { type: 'json' };
 const testCtx = createTestContext();
 let client: ShellClient;
 
-const HALF_HOUR_AGO = () => new Date(Date.now() - 1_800_000).toISOString();
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const HOUR = 3_600_000;
+const HALF_HOUR_AGO = () => ago(HOUR / 2);
 
 Deno.test({
   name: 'system commands',
@@ -102,18 +104,55 @@ Deno.test({
       assertEquals(host.lag?.series.map((point) => point.value), [4.5]);
     });
 
+    const GiB = 1024 ** 3;
+    const appendDisk = (path: string, hoursAgo: number, freeGiB: number, { total = 200, device = '/dev/sda1' } = {}) => {
+      const sample = { tier: 'disk', path, device, totalBytes: total * GiB, freeBytes: freeGiB * GiB };
+      return cmd.shouldSucceed(`log-append ${seriesPath('disk')} --data '${JSON.stringify([sample])}' --at ${ago(hoursAgo * HOUR)}`);
+    };
+
+    /** The newest tier's growth in GiB a day, and the days until it is full. */
+    const trend = async () => {
+      const [tier] = (await client.execJson<DiskUsage>('df')).tiers;
+      return [tier.bytesPerDay === undefined ? undefined : Math.round(tier.bytesPerDay / GiB), tier.daysUntilFull];
+    };
+
     await t.step('df projects when a growing tier fills', async () => {
-      // 1 GiB written in half an hour is 48 GiB a day; 96 GiB free lasts two days.
-      const GiB = 1024 ** 3;
-      const tier = (free: number) => `[{"tier":"disk","path":"/files","device":"/dev/sda1","totalBytes":${200 * GiB},"freeBytes":${free}}]`;
-      await cmd.shouldSucceed(`log-append ${seriesPath('disk')} --data '${tier(97 * GiB)}' --at ${HALF_HOUR_AGO()}`);
-      await cmd.shouldSucceed(`log-append ${seriesPath('disk')} --data '${tier(96 * GiB)}'`);
+      // Between the ends of two days 96 GiB more is used, so the 96 GiB free lasts two more, whatever
+      // was deleted between them and however fast the last hour went.
+      const readings = [[48, 192], [24, 150], [1, 160], [0, 96]];
+      for (const [hours, free] of readings) await appendDisk('/files', hours, free);
 
       const disk = await client.execJson<DiskUsage>('df');
       assertEquals(disk.tiers.length, 1);
       assertEquals(disk.tiers[0].usedPercent, 52);
+      assertEquals(Math.round(disk.tiers[0].bytesPerDay! / GiB), 48);
       assertEquals(disk.tiers[0].daysUntilFull, 2);
       assertEquals(disk.tiers[0].filesBytes, undefined);
+    });
+
+    await t.step('df gives no trend from less than a day', async () => {
+      await appendDisk('/young', 2, 100);
+      await appendDisk('/young', 0, 90);
+      assertEquals(await trend(), [undefined, undefined]);
+    });
+
+    await t.step('df starts a trend over when the disk is another or another size', async () => {
+      await appendDisk('/resized', 72, 10);
+      await appendDisk('/resized', 48, 300, { total: 400 });
+      await appendDisk('/resized', 0, 280, { total: 400 });
+      assertEquals(await trend(), [10, 28]);
+
+      await appendDisk('/moved', 72, 10);
+      await appendDisk('/moved', 48, 100, { device: '/dev/sdb1' });
+      await appendDisk('/moved', 0, 80, { device: '/dev/sdb1' });
+      assertEquals(await trend(), [10, 8]);
+    });
+
+    await t.step('df keeps the trend through a total size that drifts', async () => {
+      await appendDisk('/pool', 48, 100, { total: 200 });
+      await appendDisk('/pool', 24, 89, { total: 199 });
+      await appendDisk('/pool', 0, 78, { total: 198 });
+      assertEquals(await trend(), [10, 8]);
     });
 
     await t.step("df gives each tier its files' bytes from the node census", async () => {

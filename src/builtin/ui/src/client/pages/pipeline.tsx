@@ -3,7 +3,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { IconPlayerStop, IconRefresh, IconTrash } from '@tabler/icons-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Dialog, DialogActions, elapsed, EntityDetailHeader, PageLoader, statusColor } from '@ein/ui/components';
+import { Dialog, DialogActions, elapsed, EntityDetailHeader, PageLoader, PipelineSteps, statusColor } from '@ein/ui/components';
 import { countOf, formatDateTime } from '@ein/ui/lib';
 import { useAccessIds, usePipelineActions, usePipelineInstances, usePipelines } from '@ein/ui/hooks';
 import { HeaderTrail } from '../components/EntityDetail/HeaderTrail.tsx';
@@ -117,9 +117,19 @@ export default function PipelineDetailPage() {
                     <Text size='sm' mt={4}>{definition.options.priority}</Text>
                   </Box>
                 )}
+                {definition.announces && (
+                  <Box>
+                    <Text size='xs' c='dimmed'>Followed by</Text>
+                    <Group gap={4} mt={4}>
+                      {definition.announces.map((fact) => <Badge key={fact} variant='light' color='grape' size='sm' tt='none' ff='monospace'>{fact}</Badge>)}
+                    </Group>
+                  </Box>
+                )}
               </Group>
             </Card>
           )}
+
+          {definition && definition.steps.length > 1 && <PipelineSteps key={definition.name} definition={definition} />}
 
           <Card withBorder={admin}>
             <Group gap='xs' mb='md'>

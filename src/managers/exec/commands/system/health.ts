@@ -9,14 +9,15 @@
  * (`pipeline heal`) or needs a person; input nothing can process is counted apart, since nothing
  * will ever change it. Running steps that have gone quiet and queue entries dropped after their
  * delivery attempts are listed too, and so is each installed module whose setup failed, which does
- * nothing until a person sees to it. A module adds checks of its own through a service's
- * `checkCommand` (ems: whether EMS answers, what it is degraded in, the card), asked while that
- * service runs.
+ * nothing until a person sees to it, and each enabled service that has failed and stays down. A
+ * module adds checks of its own through a service's `checkCommand` (ems: whether EMS answers, what
+ * it is degraded in, the card), asked while that service runs.
  *
  * Everything here is a count or a bounded query — `pool-stat`, `pipeline-overview` and two
  * aggregates — so the dashboard and `top` poll it.
  */
 
+import { join } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Gauge, HealthAnswer, HealthCheck, PoolKindThroughput, PoolStatAnswer, PoolWorkerInfo } from '../../../../lib/api/system.ts';
 import { mayUseModule } from '../../../../modules/audience.ts';
@@ -88,13 +89,41 @@ const askServices = async (cmd: Command, field: 'checkCommand' | 'gaugeCommand')
   }));
 };
 
-/** The checks running services answer about what they watch. One that does not answer is a warning against the service. */
-export const serviceChecks = async (cmd: Command): Promise<HealthCheck[]> =>
-  (await askServices(cmd, 'checkCommand')).flatMap(({ service, answer }) =>
-    answer === null
-      ? [{ name: service, state: 'warn' as const, reason: 'its check did not answer', service }]
-      : answer.filter(isCheck).map((check) => ({ name: check.name, state: check.state, reason: check.reason, ...docsOf(check), service }))
-  );
+/** A failed check for each enabled service that has failed and will not be started again by itself. */
+const failedServices = async (cmd: Command): Promise<HealthCheck[]> => {
+  const manager = cmd.sys.serviceManager;
+  if (!manager) return [];
+  return (await manager.list())
+    .filter((service) => service.enabled && service.status === 'failed' && !service.restarting)
+    .map(({ name, lastExitCode }) => {
+      // Without an exit code the start itself threw, which only EiN's own log tells of
+      const what = lastExitCode === undefined
+        ? 'it could not be started (dmesg says why)'
+        : `it failed with exit code ${lastExitCode} and stays down; its errors are in ${join(manager.getLogsPath(name), 'stderr.log')}`;
+      return {
+        name: `service ${name}`,
+        state: 'fail' as const,
+        reason: `${what} (service restart ${name} starts it again)`,
+        docs: '/docs/admin/services-logs#when-ein-restarts-a-service-by-itself',
+      };
+    });
+};
+
+/**
+ * The checks about services: each one that has failed, and what running ones answer about what they watch.
+ * A running service that does not answer is a warning against it.
+ */
+export const serviceChecks = async (cmd: Command): Promise<HealthCheck[]> => {
+  const [failed, answers] = await Promise.all([failedServices(cmd), askServices(cmd, 'checkCommand')]);
+  return [
+    ...failed,
+    ...answers.flatMap(({ service, answer }) =>
+      answer === null
+        ? [{ name: service, state: 'warn' as const, reason: 'its check did not answer', service }]
+        : answer.filter(isCheck).map((check) => ({ name: check.name, state: check.state, reason: check.reason, ...docsOf(check), service }))
+    ),
+  ];
+};
 
 /** The gauges running services draw beside the host's: ems's card memory, say. */
 export const readGauges = async (cmd: Command): Promise<Gauge[]> =>

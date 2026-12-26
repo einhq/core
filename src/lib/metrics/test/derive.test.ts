@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { cpuPercent, downsample, eta, hostCpuPercent, percent, rate, within } from '../derive.ts';
+import { cpuPercent, downsample, eta, hostCpuPercent, netChange, percent, rate, within } from '../derive.ts';
 import { parseProcStat } from '../host.ts';
 import type { Sample } from '../types.ts';
 
@@ -51,6 +51,17 @@ Deno.test('rate: a reset with too little history after it yields nothing', () =>
     { at: now, value: { n: 9 } },
   ];
   assertEquals(rate(samples, (entry) => entry.n), undefined);
+});
+
+Deno.test('netChange: from the first reading to the last, through falls between them', () => {
+  const readings = [100, 40, 160].map((value, i) => ({ at: i * 1000, value }));
+  assertEquals(netChange(readings, 2000), 0.03);
+  assertEquals(netChange(readings.slice(0, 2), 1000), -0.06);
+});
+
+Deno.test('netChange: nothing from a single reading or under the least span', () => {
+  assertEquals(netChange([{ at: 0, value: 1 }], 0), undefined);
+  assertEquals(netChange([{ at: 0, value: 1 }, { at: 999, value: 2 }], 1000), undefined);
 });
 
 Deno.test('rate: skips entries missing the field', () => {

@@ -1,10 +1,12 @@
-import type { CmdReturn, Command } from '@ein/client';
+import type { CmdReturn } from '@ein/client';
 import { parseArgs } from '@ein/client';
 import { MOD_PATH, WWW_PATH } from '@ein/paths';
 import { encodeHex } from '@std/encoding/hex';
 import { toText } from '@std/streams/to-text';
 import { installationLicences, type ModulePackages } from '@ui/licences';
-import { buildModuleUi, type BuildOutcome, storedLicencesKey, writeLicencesFile, writeUiManifest } from '@ui/module-build';
+import { Mutex } from '../../../lib/async/mod.ts';
+import type { Command } from '../../../managers/exec/command.ts';
+import { brokenBuilds, buildModuleUi, type BuildOutcome, storedLicencesKey, writeLicencesFile, writeUiManifest } from '@ui/module-build';
 
 type ModJson = { name?: string; imports?: Record<string, string>; ui?: { routes?: Record<string, string> } };
 
@@ -51,12 +53,19 @@ const storeLicences = async (cmd: Command, modules: ModulePackages[]): Promise<{
   }
 };
 
+/**
+ * Held while modules are built and while the manifest is made of their builds: a build removes the
+ * module's files that are not its own, those another run is writing among them.
+ */
+const cacheLock = new Mutex();
+
 export const uiBuild = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { boolean: ['all', 'help'] });
   if (flags.help || (!flags.all && flags._.length === 0)) {
     await cmd.writeLn(
       "usage: ui-build <module>... | --all\nBundle modules' routes (mod.json ui.routes) into /var/cache/ui, unless unchanged since the last build,\n" +
-        "and write the installation's third-party notices there, with the installed modules' own packages.",
+        "and those of any other module whose stored bundle cannot be read. Write the installation's third-party\n" +
+        "notices there too, with the installed modules' own packages.",
     );
     return flags.help ? 0 : 1;
   }
@@ -74,14 +83,20 @@ export const uiBuild = async (cmd: Command): CmdReturn => {
 
   const wanted = flags.all ? withUi : flags._.map(String);
   const outcomes: Record<string, BuildOutcome> = {};
-  for (const name of wanted) {
-    outcomes[name] = withUi.includes(name)
-      ? await buildModuleUi(cmd, `${modulesPath}/${name}`)
-      : { state: 'failed', error: installed.includes(name) ? 'mod.json has no ui.routes' : 'not installed' };
-  }
+  await cacheLock.withLock(async () => {
+    // The manifest is made from every module's stored build, so one that cannot be used is built again
+    // whichever module was asked for.
+    const broken = await brokenBuilds(cmd, withUi.filter((name) => !wanted.includes(name)));
+    for (const name of [...wanted, ...broken]) {
+      outcomes[name] = withUi.includes(name)
+        ? await buildModuleUi(cmd, `${modulesPath}/${name}`)
+        : { state: 'failed', error: installed.includes(name) ? 'mod.json has no ui.routes' : 'not installed' };
+    }
+  });
+  // Not under the lock: it may wait for the network.
   const licences = await storeLicences(cmd, packages);
   // A module whose path another already has is left out of the manifest, built or not.
-  const { conflicts } = await writeUiManifest(cmd, withUi);
+  const { conflicts } = await cacheLock.withLock(() => writeUiManifest(cmd, withUi));
   for (const [name, error] of Object.entries(conflicts)) outcomes[name] = { state: 'failed', error };
 
   const failed = Object.values(outcomes).some((outcome) => outcome.state === 'failed') || licences.error !== undefined;

@@ -67,9 +67,8 @@ export type PrunedCompletedAttrs = { prunedCompleted?: number };
 type UndefinedSinceAttrs = { undefinedSince?: number };
 
 /**
- * How long a definition has to stay gone before its pipeline is retired. Redefining a pipeline
- * unlinks its definition and links it again, and `mod setup` redefines every pipeline it ships;
- * a definition seen missing once may be one in that gap.
+ * How long a definition has to stay gone before its pipeline is retired: one seen missing once may
+ * be on its way back, as when it is undefined and defined again by hand.
  */
 export const RETIRE_GRACE_MS = 10 * 60 * 1000;
 

@@ -55,7 +55,7 @@ export type ServiceInstance = {
   shell: Shell;
   /**
    * Hangs up the script itself, not just the command it is running. See
-   * `ServiceManager.runServiceScript`.
+   * `ServiceManager.runServiceScript`. Of an instance that waits to be restarted, it ends the wait.
    */
   hangup: AbortController;
   /** Settles when the script being stopped and its background jobs have ended; what a stop waits on. */
@@ -64,6 +64,8 @@ export type ServiceInstance = {
   restartCount: number;
   restartTimes: number[];
   lastExitCode?: number;
+  /** Set on an instance that has exited and is about to be started again: its `failed` is not where it ends. */
+  restarting?: boolean;
   config: ServiceConfig;
 };
 
@@ -74,6 +76,10 @@ export type ServiceInfo = {
   description?: string;
   startedAt?: number;
   restartCount?: number;
+  /** What the script last exited with, of an instance that is still known. */
+  lastExitCode?: number;
+  /** See `ServiceInstance.restarting`. */
+  restarting?: boolean;
   /** See `ServiceConfig.statusCommand`. Carried so a caller can decide whether to run it. */
   statusCommand?: string;
   /** See `ServiceConfig.checkCommand`. */

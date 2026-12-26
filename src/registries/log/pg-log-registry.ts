@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import type { RelayEventUnsubscriber, RouterManagerIf } from '../../managers/router/mod.ts';
-import { createExtension, migrate } from '../../lib/pg/mod.ts';
+import { createExtension, isOutage, migrate, PgListener } from '../../lib/pg/mod.ts';
 import { BoundRoutingKeys } from '../bound-routing-keys.ts';
 import { routingKeysMatch, routingPatternSources } from '../routing-key-match.ts';
 import { ensureResource, ResourceMode, ResourceSeekMode } from '../types.ts';
@@ -95,6 +95,9 @@ const RELAY_BATCH = 500;
  */
 const RELAY_QUEUE_MAX = 20_000;
 
+/** How long a blocked read waits before it asks a database that was away again. */
+const OUTAGE_RETRY_MS = 1_000;
+
 /** Minimum gap between "dropped N events" reports, so the report cannot itself be the flood. */
 const RELAY_DROP_REPORT_MS = 10_000;
 
@@ -111,7 +114,6 @@ export class PgLogRegistry implements LogRegistryIf {
   private initialized = false;
   private logs = new Map<string, Log>();
   private pool: Pool;
-  private listenPool: Pool;
   private tablePrefix: string;
   private relayUnsubscribe: RelayEventUnsubscriber | undefined;
 
@@ -123,11 +125,8 @@ export class PgLogRegistry implements LogRegistryIf {
   /** Blocking readers waiting for an append, by log id. */
   private waiters = new Map<string, Set<() => void>>();
 
-  // Shared LISTEN connection, for changes to the logs table made by another writer
-  private listenerConn?: PoolClient;
-  private listenerReady?: Promise<void>;
-  private listeners = new Map<string, Set<() => void>>();
-  private listeningChannels = new Set<string>();
+  /** Hears of changes to the logs table made by another writer. */
+  private listener: PgListener;
 
   /**
    * Which routing keys some log is bound to.
@@ -150,7 +149,16 @@ export class PgLogRegistry implements LogRegistryIf {
     }
     this.tablePrefix = name;
     this.pool = config.pool;
-    this.listenPool = config.listenPool ?? config.pool;
+    this.listener = new PgListener({
+      pool: config.listenPool ?? config.pool,
+      channels: [this.bindingsChannel],
+      onNotification: () => {
+        this.bound.invalidate();
+        void this.bound.refresh();
+      },
+      onOpen: () => void this.bound.resume(),
+      onLost: () => this.bound.suspend(),
+    });
   }
 
   /** Bring the tables to the registry's schema version, and start listening for relay events. */
@@ -247,30 +255,21 @@ export class PgLogRegistry implements LogRegistryIf {
    * Invalidate the bound set when the logs table changes underneath us.
    *
    * `touch`/`delete` keep it current for our own writes; this covers a writer we
-   * do not control, through the logs table's trigger.
+   * do not control, through the logs table's trigger. The set answers yes to every key
+   * while nothing is heard, and is read again once something is (`listener`).
    */
   private async watchLogBindings(): Promise<void> {
     try {
-      this.addListener(this.bindingsChannel, () => {
-        this.bound.invalidate();
-        void this.bound.refresh();
-      });
-      await this.ensureListener(this.bindingsChannel);
+      await this.listener.ready();
     } catch {
       // No invalidation channel means the cache cannot be trusted.
-      this.bound.invalidate();
+      this.bound.suspend();
     }
   }
 
   /** Unsubscribe from relay events and clean up resources. */
   async dispose(): Promise<void> {
-    if (this.listenerConn) {
-      this.listenerConn.release();
-      this.listenerConn = undefined;
-      this.listenerReady = undefined;
-      this.listeners.clear();
-      this.listeningChannels.clear();
-    }
+    this.listener.close();
 
     if (this.relayUnsubscribe) {
       this.relayUnsubscribe();
@@ -778,6 +777,8 @@ export class PgLogRegistry implements LogRegistryIf {
 
     // Blocking mode: wait for this registry's next append to the log
     return await new Promise<LogEntry[] | null>((resolve) => {
+      let retry: ReturnType<typeof setTimeout> | undefined;
+
       const tryRead = async () => {
         try {
           const inner = await this.fetch(id, limit, startId);
@@ -787,7 +788,13 @@ export class PgLogRegistry implements LogRegistryIf {
             resolve(inner);
           }
           // If still no rows, keep waiting for the next append
-        } catch {
+        } catch (err) {
+          // An empty answer is the end to whoever reads, so an outage is waited out.
+          if (isOutage(err) && !signal.aborted) {
+            clearTimeout(retry);
+            retry = setTimeout(tryRead, OUTAGE_RETRY_MS);
+            return;
+          }
           cleanup();
           resolve(null);
         }
@@ -806,6 +813,7 @@ export class PgLogRegistry implements LogRegistryIf {
       set.add(tryRead);
 
       const cleanup = () => {
+        clearTimeout(retry);
         set.delete(tryRead);
         if (set.size === 0 && this.waiters.get(id) === set) this.waiters.delete(id);
         signal.removeEventListener('abort', onAbort);
@@ -973,47 +981,6 @@ export class PgLogRegistry implements LogRegistryIf {
         [t, cls.compressAfter],
       );
     }
-  }
-
-  private ensureListener(channel: string): Promise<void> {
-    if (!this.listenerReady) {
-      this.listenerReady = (async () => {
-        const conn = await this.listenPool.connect();
-        conn.on('notification', (msg: { channel: string }) => {
-          const callbacks = this.listeners.get(msg.channel);
-          if (callbacks) {
-            for (const cb of callbacks) cb();
-          }
-        });
-        this.listenerConn = conn;
-      })();
-    }
-
-    const ready = this.listenerReady;
-
-    if (this.listeningChannels.has(channel)) {
-      return ready;
-    }
-
-    return ready.then(async () => {
-      if (!this.listeningChannels.has(channel)) {
-        await this.listenerConn!.query(`LISTEN ${channel}`);
-        this.listeningChannels.add(channel);
-      }
-    });
-  }
-
-  private addListener(channel: string, callback: () => void): () => void {
-    let set = this.listeners.get(channel);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(channel, set);
-    }
-    set.add(callback);
-    return () => {
-      set!.delete(callback);
-      if (set!.size === 0) this.listeners.delete(channel);
-    };
   }
 
   private async query<T extends Record<string, unknown> = Record<string, unknown>>(

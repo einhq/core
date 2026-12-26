@@ -47,7 +47,8 @@ pgTest("the node store merges a stored access list's repeated grantees", async (
     assertEquals((await store.getNode(ids.repeated)).props.acl?.length, 5);
 
     const migrateAgain = async () => {
-      await ctx.pool.query(`UPDATE ${ctx.prefix}_schema SET version = version - 1 WHERE part = 'nodes'`);
+      // The migrations before the merge, whatever comes after it.
+      await ctx.pool.query(`UPDATE ${ctx.prefix}_schema SET version = 5 WHERE part = 'nodes'`);
       const again = new PgStore({ pgPool: ctx.pool, name: ctx.prefix });
       await again.initialize();
       const acls: Record<string, ModeACL[] | undefined> = {};

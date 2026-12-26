@@ -56,6 +56,13 @@ export const pipelineList = async (cmd: Command): CmdReturn => {
           stepKinds: Object.fromEntries(
             Object.entries(def.steps).filter(([, step]) => step.kind).map(([name, step]) => [name, step.kind!]),
           ),
+          stepDependsOn: Object.fromEntries(
+            Object.entries(def.steps).filter(([, step]) => step.dependsOn?.length).map(([name, step]) => [name, step.dependsOn!]),
+          ),
+          stepDescriptions: Object.fromEntries(
+            Object.entries(def.steps).filter(([, step]) => step.description).map(([name, step]) => [name, step.description!]),
+          ),
+          announces: def.announces,
           options: def.options,
         });
       } catch {

@@ -33,7 +33,7 @@ import {
   uiNav,
   underBase,
 } from '@ein/ui/signals';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { loginUrlFor } from '../../lib/login-return.ts';
 import { HeaderSearch } from './HeaderSearch.tsx';
@@ -319,18 +319,23 @@ export function AppHeader({ menuOpen, onToggleMenu }: { menuOpen: boolean; onTog
   const elevated = currentUser.value?.elevated === true;
   const mayElevate = currentUser.value?.mayElevate === true && !elevated;
   const [elevateOpen, setElevateOpen] = useState(false);
-  const handleLeaveElevation = () =>
-    void leaveElevation()
-      .then(() => globalThis.location.reload())
-      .catch((error) => console.error('leaving admin mode failed', error));
+  // One such change at a time: a second click gives the session another secret, and the first one's
+  // reload would then come before the browser has that secret's cookie.
+  const changingSignIn = useRef(false);
+  const changeSignIn = (change: () => Promise<void>, failed: string) => {
+    if (changingSignIn.current) return;
+    changingSignIn.current = true;
+    void change().catch((error) => {
+      console.error(failed, error);
+      changingSignIn.current = false;
+    });
+  };
+  const handleLeaveElevation = () => changeSignIn(() => leaveElevation().then(() => globalThis.location.reload()), 'leaving admin mode failed');
 
   // Hidden things are shown with the password and hidden again with a click; either way the page
   // loads again, and hiding them loads every other tab of the sign-in again too.
   const [showingHidden, setShowingHidden] = useState(false);
-  const hide = () =>
-    void hideHidden()
-      .then(reloadWithoutHidden)
-      .catch((error) => console.error('hiding hidden things failed', error));
+  const hide = () => changeSignIn(() => hideHidden().then(reloadWithoutHidden), 'hiding hidden things failed');
 
   // The sign-in may show things as one of the account's groups (`show-as --session`), for a slideshow
   // on this screen with others looking on: the header says so while it lasts, and stopping it asks

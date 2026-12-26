@@ -8,4 +8,9 @@ export interface RouterManagerIf extends ManagerIf {
   on(handler: RelayEventConsumer): RelayEventUnsubscriber;
   /** Flush startup queue and switch to live delivery. Call once after boot. */
   release(): void;
+  /**
+   * Runs `work` once what has been published so far is no longer held for the boot: now, after
+   * {@link release}, and otherwise when that comes. Not run when the process ends before it.
+   */
+  onRelease(work: () => Promise<void>): Promise<void>;
 }

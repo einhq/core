@@ -2,7 +2,7 @@ import { unsetRcEntry } from '../../../../lib/config/mod.ts';
 import type { ConfigWriteAnswer } from '../../../../lib/api/config.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { resolveEntries, shownValue, writableOptions, writeOptions } from './store.ts';
+import { readBackEntries, shownValue, writableOptions, writeOptions } from './store.ts';
 
 export const configUnset = async (cmd: Command): CmdReturn => {
   if (cmd.args.length === 0) {
@@ -22,7 +22,7 @@ export const configUnset = async (cmd: Command): CmdReturn => {
     // What each falls back *to*, not what the table says: on a host whose
     // container supplies the value, clearing a setting lands on the
     // deployment's number and reporting the compiled default would be a lie.
-    const entries = await resolveEntries(cmd);
+    const entries = await readBackEntries(cmd);
     const fallbacks = options.map((option) => entries.find((entry) => entry.key === option.key)!);
 
     if (cmd.json) {

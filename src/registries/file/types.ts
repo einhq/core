@@ -30,18 +30,33 @@ export type FileStatX = FileStat & {
  */
 export type FileTier = 'disk' | 'volatile' | 'db';
 
+/** Says that what a file was given is recorded wherever it is to be known, and told to whoever goes by it. */
+export type Settle = () => Promise<void>;
+
 export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {
   /**
    * Put `content` in place of what `id` holds, creating it when it is not there. The change is one
    * step, once all of it has come: whoever opens it meanwhile gets the content before or after, and a
    * stream that breaks off or a stop part-way leaves the one or the other. On an SFTP server that
    * cannot rename over a file it is written in place instead, as it comes.
+   * @returns from a registry that keeps note of it, what to call once the new content is recorded: until
+   * then a later `init` tells `id` in {@link finished}
    */
-  replace(id: string, content: Content, opts: ResourceOptions): Promise<void>;
+  replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void>;
 
   /**
-   * The ids whose new content `init` finished putting in place, where a stop had cut {@link replace}
-   * short: what is known of their content elsewhere is of the old.
+   * The ids whose new content is in place and was not recorded before a stop, or an error: `init` finished
+   * putting it there, or {@link replace} had and was not settled. What is known of their content elsewhere
+   * may be of the old. Every `init` tells an id again until {@link settleFinished} is called for it.
    */
   finished?(): string[];
+
+  /**
+   * What `id`, one of {@link finished}, holds where its new content was put, which need not be where `opts`
+   * lead. A registry without it has one place for a file.
+   */
+  statFinished?(id: string, opts: ResourceOptions): Promise<FileStatX>;
+
+  /** Says that what `id`, one of {@link finished}, holds now is recorded wherever it is to be known, and told to whoever goes by it. */
+  settleFinished?(id: string): Promise<void>;
 }

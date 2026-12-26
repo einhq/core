@@ -5,10 +5,23 @@ import { GROUPS_PATH } from '../../../../lib/paths.ts';
 import { ADMIN_ACCESS, ADMIN_UID, GUEST_UID, isAdmin, isVisitor, SUDO_GROUPNAME } from '../../../../lib/access/mod.ts';
 import { isMemberOf } from '../../../../lib/auth/member-gids.ts';
 import { guestMayBrowse, publicUrl } from '../../../../lib/config/mod.ts';
+import { createLogger } from '../../../logger/mod.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 import type { Whoami } from '../../../../lib/api/mod.ts';
 import { heldShareLinks } from '../node/access/links.ts';
+
+const logger = createLogger('user-whoami');
+
+/** What `read` answers, or undefined when the settings cannot be read: who someone is does not hang on them. */
+const settingOrNothing = async <T>(read: Promise<T>): Promise<T | undefined> => {
+  try {
+    return await read;
+  } catch (error) {
+    logger.error('answers without the settings, which cannot be read', { error: (error as Error).message });
+    return undefined;
+  }
+};
 
 export const userWhoami = async (cmd: Command): CmdReturn => {
   parseArgs(cmd.args);
@@ -42,7 +55,7 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
     // The group the sign-in shows things as, so the Web UI says so and keeps nothing of it with the account's.
     const groups = cmd.access.showAs === undefined ? [] : await cmd.sys.vfs.children<GroupAttrs>(ADMIN_ACCESS, GROUPS_PATH);
     const shownAs = groups.find((entry) => isGroupNode(entry.node) && entry.node.attrs.gid === cmd.access.showAs);
-    const shownAt = await publicUrl(cmd.sys.vfs);
+    const shownAt = await settingOrNothing(publicUrl(cmd.sys.vfs));
     if (cmd.json) {
       await cmd.write(
         JSON.stringify(
@@ -63,7 +76,7 @@ export const userWhoami = async (cmd: Command): CmdReturn => {
             ...(shownAs ? { showAs: { groupname: shownAs.name, gid: shownAs.node.attrs.gid, ...(shownAs.node.attrs.title ? { title: shownAs.node.attrs.title } : {}) } } : {}),
             // Whether visitors who have not signed in browse: the Web UI lets the guest in on it, and
             // tells a signed-in reader whether what visitors are granted is public.
-            guestBrowsing: await guestMayBrowse(cmd.sys.vfs),
+            guestBrowsing: await settingOrNothing(guestMayBrowse(cmd.sys.vfs)) ?? false,
             // Where links handed to others are made, when the administrator says.
             ...(shownAt ? { publicUrl: shownAt } : {}),
             ...(links.length > 0 ? { links } : {}),

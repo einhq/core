@@ -56,6 +56,8 @@ export class RouterRegistry implements RouterRegistryIf {
   constructor(private config: RouterRegistryConfig) {}
 
   async init(): Promise<void> {
+    if (this.relayUnsubscribe) return;
+
     // Readers of a routed node see everything published on its key, not just
     // what was written through the node itself — that is what makes
     // `cat /dev/events` a live tail of the routing key.

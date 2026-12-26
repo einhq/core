@@ -14,7 +14,7 @@ import type { Pool } from 'pg';
 import { migrate } from '../../lib/pg/mod.ts';
 import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
-import { ensureResource, type ResourceMode, type ResourceOptions } from '../types.ts';
+import { ensureResource, type ResourceMode, ResourceNotFoundError, type ResourceOptions } from '../types.ts';
 import { PgBlobHandle } from './pg-blob-handle.ts';
 import type { BlobRegistryIf, BlobStat, BlobStatX } from './types.ts';
 
@@ -164,7 +164,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
       );
       if (row.rows.length === 0) {
         await client.query('COMMIT');
-        throw new Error(`resource not found: ${id}`);
+        throw new ResourceNotFoundError(id);
       }
       const oid = row.rows[0].loid;
       const fdResult = await client.query(
@@ -197,7 +197,7 @@ export class PgBlobRegistry implements BlobRegistryIf {
       );
       if (row.rows.length === 0) {
         await client.query('COMMIT');
-        throw new Error(`resource not found: ${id}`);
+        throw new ResourceNotFoundError(id);
       }
       const oid = row.rows[0].loid;
       const fdResult = await client.query(

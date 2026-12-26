@@ -60,7 +60,8 @@ source /_files/init/env.sh
 
 echo "Running boot script..."
 echo "> /_files/init/boot.sh"
-/_files/init/boot.sh
+# Without its root the system must not go on: what follows would set up the empty one in memory.
+/_files/init/boot.sh || exit 1
 
 echo "Mounting core's files..."
 mknode -p -t directory ${LIB_PATH}
@@ -91,6 +92,6 @@ true
 `);
 
   if (code !== 0) {
-    throw new Error(`Startup script failed with exit code ${code}`);
+    throw new Error(`startup script failed with exit code ${code}`);
   }
 }

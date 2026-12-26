@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import type { Pool } from 'pg';
 import type { IdLockManager } from '../../lib/async/mod.ts';
-import { AbstractResourceHandle, modeFlags, type RegistryIf, type ResourceMode, type ResourceOptions, ResourceSeekMode } from '../types.ts';
+import { AbstractResourceHandle, modeFlags, type RegistryIf, type ResourceMode, ResourceNotFoundError, type ResourceOptions, ResourceSeekMode } from '../types.ts';
 import type { BlobStat, BlobStatX } from './types.ts';
 
 // PostgreSQL large object mode flags
@@ -48,7 +48,7 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
       [this.id],
     );
     if (row.rows.length === 0) {
-      throw new Error(`resource not found: ${this.id}`);
+      throw new ResourceNotFoundError(this.id);
     }
     this.oid = row.rows[0].loid;
 

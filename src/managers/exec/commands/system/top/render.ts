@@ -10,7 +10,16 @@
  */
 
 import { GUEST_UID } from '../../../../../lib/access/mod.ts';
-import type { HealthAnswer, HostMetrics, MetricPoint, ProcessEntry, ServiceEntry, ShellOrigin, StorageTier } from '../../../../../lib/api/system.ts';
+import {
+  type HealthAnswer,
+  type HostMetrics,
+  type MetricPoint,
+  type ProcessEntry,
+  type ServiceEntry,
+  serviceState,
+  type ShellOrigin,
+  type StorageTier,
+} from '../../../../../lib/api/system.ts';
 import { cut, textWidth } from '../../../../shell/terminal/width.ts';
 import { fmtAge, fmtBytes, fmtTty } from '../lib.ts';
 import { labelLine, quoteWord } from '../ps.ts';
@@ -464,7 +473,7 @@ const SERVICE_MARK: Record<string, [string, string]> = {
 };
 
 const serviceMark = (service: ServiceEntry): Row => {
-  const [mark, style] = SERVICE_MARK[service.status] ?? ['◐', STYLE.warn];
+  const [mark, style] = SERVICE_MARK[serviceState(service)] ?? ['◐', STYLE.warn];
   return [span(mark + ' ', style)];
 };
 
@@ -476,7 +485,7 @@ const servicePanel = (data: TopData, now: number): Panel => {
     draw: (width, height) => {
       if (!data.services) return box([span('Services')], [], pending(data.errors.services), width, height);
       const inner = boxInner(width);
-      const failed = services.filter((service) => service.status === 'failed').length;
+      const failed = services.filter((service) => service.enabled && serviceState(service) === 'failed').length;
       const running = services.filter((service) => service.status === 'running').length;
       const info: Row = [span(count(running), STYLE.value), span(' running', STYLE.dim), ...(failed ? [span(`  ${failed} failed`, STYLE.bad)] : [])];
       const restarts = (service: ServiceEntry): Row => service.restartCount > 0 ? [span(` ↻${service.restartCount}`, STYLE.warn)] : [];
@@ -498,7 +507,7 @@ const servicePanel = (data: TopData, now: number): Panel => {
         ]);
       } else {
         // Too many for a line each: marks and names, as many to a line as fit, the failed first.
-        const order = (service: ServiceEntry) => ['failed', 'running', 'stopped'].indexOf(service.status) + 1;
+        const order = (service: ServiceEntry) => ['failed', 'restarting', 'starting', 'stopping', 'running', 'stopped'].indexOf(serviceState(service));
         const lines = Math.max(1, height - 2);
         content = [[]];
         let shown = 0;

@@ -40,6 +40,7 @@ export class BoundRoutingKeys {
   private compiled: CompiledRoutingKeys = compileRoutingKeys([]);
   private inFlight: Promise<void> | undefined;
   private pending = false;
+  private suspended = false;
   /** Keys `add()` widened by while a load runs, which that load's result may predate. */
   private addedDuringLoad = new Set<string>();
 
@@ -103,6 +104,22 @@ export class BoundRoutingKeys {
   }
 
   /**
+   * Answer yes to everything until `resume`, whatever is loaded meanwhile: nothing says when a
+   * loaded set goes stale.
+   */
+  suspend(): void {
+    this.suspended = true;
+    this.invalidate();
+  }
+
+  /** Changes are heard of again: forget what was missed, and load what is bound now. */
+  async resume(): Promise<void> {
+    this.suspended = false;
+    this.invalidate();
+    await this.refresh();
+  }
+
+  /**
    * Reload from the source of truth.
    *
    * Concurrent calls coalesce, and a call arriving while a load is running sets
@@ -121,7 +138,7 @@ export class BoundRoutingKeys {
         do {
           this.pending = false;
           const keys = await this.load();
-          if (!this.pending) {
+          if (!this.pending && !this.suspended) {
             this.keys = new Set([...keys, ...this.addedDuringLoad]);
             this.compiled = compileRoutingKeys(this.keys);
           }

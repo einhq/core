@@ -7,6 +7,7 @@ import { groupHomeProblem } from '../auth/group-home.ts';
 import { readManifests, readModJson } from '../../../../modules/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { awayFolder, awayProblem } from '../../../../modules/away.ts';
 import { setupOne } from './mod-setup.ts';
 import { rebuildModulePages } from './module-pages.ts';
 
@@ -26,7 +27,13 @@ export const modGroups = async (cmd: Command): CmdReturn => {
     await cmd.writeError(`mod groups: name a module\n${USAGE}`);
     return 1;
   }
-  if (!await readModJson(cmd.sys.vfs, cmd.access, join(cmd.env.MOD_PATH, name))) {
+  // One whose folder is away has its groups, and cannot be set up for others.
+  const away = await awayFolder(cmd.sys.vfs, name);
+  if (away !== undefined && (flags.everyone || groups.length > 0)) {
+    await cmd.writeError(`mod groups: ${name}: ${awayProblem(name, away)}\n`);
+    return 1;
+  }
+  if (away === undefined && !await readModJson(cmd.sys.vfs, cmd.access, join(cmd.env.MOD_PATH, name))) {
     await cmd.writeError(`mod groups: no module ${name}\n`);
     return 1;
   }

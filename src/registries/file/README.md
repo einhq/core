@@ -28,8 +28,12 @@ IDs starting with `/` are treated as absolute paths relative to the root.
   wait for it. The file is made as long as the content first, so a full disk is an error with the old
   content whole. A copy that fails after that leaves a part, and its content for `init()`, until the
   file is written, replaced or deleted.
-- `init()` finishes the copies a stop or an error cut short, whose ids `finished()` tells, and removes
-  what else a stop left. A mounted folder's registry (`storePath`) keeps its content and notes in the store's folder,
+- `replace()` of a bucketed file notes in `.ein-replacing`, before the content is in place, that it is new, and
+  returns what removes that note, for the caller to call once the content is recorded. It costs two more
+  syncs of the disk.
+- `init()` finishes the copies a stop or an error cut short, and removes what else a stop left. `finished()`
+  tells the ids of those files and of the ones whose note `replace()` left. The notes stay, and every
+  `init()` tells the ids again, until `settleFinished()` says that the new content is recorded. A mounted folder's registry (`storePath`) keeps its content and notes in the store's folder,
   and leaves both to the store's `init()`.
 
 ### SftpFileRegistry

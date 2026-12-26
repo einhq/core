@@ -180,3 +180,20 @@ Deno.test('add() widens by pattern too', async () => {
   bound.add(['media.#']);
   assert(bound.has('media.file.discovered'));
 });
+
+Deno.test('a suspended set answers yes whatever is loaded, until it is resumed', async () => {
+  let keys = ['a'];
+  const bound = new BoundRoutingKeys(() => Promise.resolve(keys));
+  await bound.refresh();
+  assertEquals(bound.has('b'), false);
+
+  const loading = bound.refresh();
+  bound.suspend();
+  await loading;
+  await bound.refresh();
+  assertEquals(bound.has('b'), true);
+
+  keys = ['b'];
+  await bound.resume();
+  assertEquals([bound.has('a'), bound.has('b')], [false, true]);
+});

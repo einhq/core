@@ -10,7 +10,8 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import type { Access } from '../../lib/access/types.ts';
-import type { AttrRef, NodeAggregateQuery, NodeQueryCursor, NodeQueryEntry, NodeQueryOrder, NodeVFS } from '../../vfs/mod.ts';
+import type { FileTier } from '../../registries/file/types.ts';
+import type { AttrCondition, AttrRef, NodeAggregateQuery, NodeQueryCursor, NodeQueryEntry, NodeQueryOrder, NodeVFS } from '../../vfs/mod.ts';
 
 export type QueryVfsFactory = () => Promise<{ vfs: NodeVFS; dispose: () => Promise<void> }>;
 
@@ -700,6 +701,30 @@ export async function runQueryConformance(t: Deno.TestContext, factory: QueryVfs
       await assertRejects(() => vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'birthtime' }] }));
       await assertRejects(() => vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'type', truncate: 'year' }] }));
       await assertRejects(() => vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'id', truncate: 'month' }] }));
+      await assertRejects(() => vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'tier', truncate: 'year' }] }));
+    });
+
+    await t.step('aggregate groups on the tier a file is routed to, set on it or not', async () => {
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'tiers', { props: { mode: 0o755 } });
+      const stored = async (name: string, size: number, attrs: Record<string, unknown>, tier?: FileTier) => {
+        await vfs.create(ADMIN_ACCESS, 'file', '/tiers', name, { props: { mode: 0o644, tier }, attrs: { fixture: 'tiers', size, ...attrs } });
+      };
+
+      await stored('original', 1, {});
+      await stored('rendition', 2, { sourceId: 'x' });
+      await stored('frozen', 4, { sourceId: 'x', frozen: true });
+      await stored('thawed', 8, { sourceId: 'x', frozen: false });
+      await stored('sourceless', 16, { sourceId: '' });
+      await stored('kept', 32, { sourceId: 'x' }, 'disk');
+      await stored('cache', 64, {}, 'volatile');
+      await stored('small', 128, {}, 'db');
+
+      const where: AttrCondition[] = [{ ref: 'fixture', op: 'eq', value: 'tiers' }];
+      assertEquals(await vfs.aggregate(ADMIN_ACCESS, { types: ['file'], where, group: [{ column: 'tier' }], sum: 'size' }), [
+        { key: ['db'], count: 1, sum: 128 },
+        { key: ['disk'], count: 4, sum: 53 },
+        { key: ['volatile'], count: 3, sum: 74 },
+      ]);
     });
 
     await t.step('unreadable nodes are filtered out', async () => {

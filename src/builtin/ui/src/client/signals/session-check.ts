@@ -1,7 +1,10 @@
 import { effect } from '@preact/signals-react';
 import { loginUrlFor } from '../lib/login-return.ts';
-import { shellClientEpoch } from './shell-client.ts';
+import { handoverUnderWay } from './session-handover.ts';
+import { execCommand, shellClientEpoch } from './shell-client.ts';
+import { handoversElsewhereOver } from './sign-in-channel.ts';
 import { isAuthenticated } from './user.ts';
+import type { Whoami } from '@ein/api';
 
 /** How often at most a navigation or a failed picture asks the server again. */
 const CHECK_INTERVAL_MS = 60_000;
@@ -9,6 +12,15 @@ const CHECK_INTERVAL_MS = 60_000;
 /** When the server was last asked; the document's own response wrote the cookie at load. */
 let lastCheck = Date.now();
 let checking = false;
+
+/** Whether the server says the cookie signs in nothing, for someone signed in whose tab is not taking up another. */
+async function signedOut(): Promise<boolean> {
+  const response = await fetch('/__session', { cache: 'no-store' });
+  return response.status === 401 && isAuthenticated.value && !handoverUnderWay();
+}
+
+/** The account the shell's socket acts as. */
+const whoSocketIs = async (): Promise<string> => (await execCommand<Whoami>('user-whoami')).username;
 
 /**
  * Ask the server whether this browser's cookie still signs it in (`GET /__session`), for someone
@@ -21,23 +33,47 @@ let checking = false;
  * where an in-page move would keep the old socket, still signed in. Signing in returns to the page
  * the reader was on.
  *
- * At most once a `CHECK_INTERVAL_MS` unless `force`d.
+ * At most once a `CHECK_INTERVAL_MS` unless `force`d, and not while the page takes up the cookie of
+ * a new secret (`handoverUnderWay`), when the old one signs in nothing. Another tab may be taking it
+ * up, and a login page loaded then would replace the cookie it needs, so the server is asked once
+ * more when no other tab is (`handoversElsewhereOver`, given `answerMs`). A socket opened meanwhile
+ * with the old cookie is the guest's (`socketUser`), so the page then loads again to open its own.
  */
-export async function checkSession(force = false): Promise<void> {
-  if (!isAuthenticated.value || checking) return;
+export async function checkSession(force = false, { answerMs, socketUser = whoSocketIs }: { answerMs?: number; socketUser?: () => Promise<string> } = {}): Promise<void> {
+  if (!isAuthenticated.value || checking || handoverUnderWay()) return;
   if (!force && Date.now() - lastCheck < CHECK_INTERVAL_MS) return;
   checking = true;
   lastCheck = Date.now();
   try {
-    const response = await fetch('/__session', { cache: 'no-store' });
-    if (response.status === 401 && isAuthenticated.value) {
+    if (!await signedOut()) return;
+    await handoversElsewhereOver(answerMs);
+    if (handoverUnderWay()) return;
+    if (await signedOut()) {
       const { pathname, search, hash } = globalThis.location;
       globalThis.location.replace(loginUrlFor(pathname + search + hash));
+    } else if (await socketUser() === 'guest' && isAuthenticated.value && !handoverUnderWay()) {
+      globalThis.location.reload();
     }
   } catch {
     // Offline: the next check asks again.
   } finally {
     checking = false;
+  }
+}
+
+/**
+ * When another tab is taking a handover as this page loads, wait until it is over
+ * (`handoversElsewhereOver`, given `answerMs`) and, as the guest, load the page again if the browser's
+ * cookie signs it in by then. Asked before the page's socket opens, so that a handover over by the time
+ * it has is heard of too. The page's own socket would stay the guest's, of a session the cookie no longer names.
+ */
+export async function joinSignInElsewhere(answerMs?: number): Promise<void> {
+  try {
+    if (!await handoversElsewhereOver(answerMs) || isAuthenticated.value) return;
+    const { status } = await fetch('/__session', { cache: 'no-store' });
+    if (status === 204 && !isAuthenticated.value && !handoverUnderWay()) globalThis.location.reload();
+  } catch {
+    // Offline: the page stays the guest's until it is loaded again.
   }
 }
 

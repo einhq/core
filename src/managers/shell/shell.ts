@@ -72,7 +72,7 @@ import {
 } from '../../lib/access/mod.ts';
 import type { ShellOrigin } from '../../lib/api/system.ts';
 import { BOOT_ID } from '../../lib/boot-id/mod.ts';
-import { guestMayBrowse, listConfigOptions, settingsVersion, withoutSettings } from '../../lib/config/mod.ts';
+import { guestMayBrowse, holdsNoSettings, leavesSettingsOpen, listConfigOptions, settingsVersion, userConfigPath, withoutSettings } from '../../lib/config/mod.ts';
 import { globToRegex, hasGlobChars } from '../../lib/glob/mod.ts';
 import { getMimeFromExt } from '../../lib/media/mod.ts';
 import { createLogger } from '../logger/mod.ts';
@@ -145,8 +145,20 @@ type ShellJob = {
  */
 const jobScope = new AsyncLocalStorage<readonly ShellJob[]>();
 
+/**
+ * One reading of the shell's own bashrc and what it sources. `failure` is the first error that left
+ * open what they set, which sourcing alone does not tell: a failed `[ -r <file> ]` or `source` is a
+ * status, and the script goes on.
+ */
+type ShellSetup = { readonly etcPath: string; failure?: unknown };
+
 /** Set while the shell sources its own bashrc, which runs with the shell's access but is not what anyone typed. */
-const shellSetup = new AsyncLocalStorage<true>();
+const shellSetup = new AsyncLocalStorage<ShellSetup>();
+
+/** Whether `error` says that a path leads to nothing its reader may see, as a file test's false does; any other leaves the answer open. */
+const leadsNowhere = (error: unknown): boolean =>
+  holdsNoSettings(error) || error instanceof Deno.errors.NotFound || error instanceof Deno.errors.PermissionDenied || error instanceof Deno.errors.NotADirectory ||
+  (error as { code?: unknown } | undefined)?.code === 'ENAMETOOLONG';
 
 const JOBS_LOG_BASE = `${LOGS_PATH}/jobs`;
 const JOB_STATUS_FILE = 'status.json';
@@ -782,19 +794,36 @@ export class Shell implements TtyIf {
   /**
    * The files a shell of this sign-in sources, in order: `/etc/bashrc`, which in turn sources the
    * configuration layers, then `/etc/bashrc.d/<group>` for each group it is in, by name — those
-   * there are.
+   * there are. What could not be looked up is left out, and is `setup`'s failure.
    */
-  private async rcFiles(etcPath: string): Promise<string[]> {
+  private async rcFiles(setup: ShellSetup): Promise<string[]> {
     const files: string[] = [];
-    const rcFile = join(etcPath, 'bashrc');
-    if (await this.config.vfs.exists(this.access!, rcFile)) files.push(rcFile);
+    const rcFile = join(setup.etcPath, 'bashrc');
+    try {
+      if (await this.config.vfs.exists(this.access!, rcFile)) files.push(rcFile);
+    } catch (error) {
+      if (!holdsNoSettings(error)) setup.failure ??= error;
+    }
     try {
       const groups = await groupEntriesFor(this.config.vfs, this.access!, BASHRC_GROUPS_PATH);
       files.push(...groups.map((group) => join(BASHRC_GROUPS_PATH, group)));
     } catch (error) {
-      logger.error("failed to list the groups' shell setup", { tty: this.name, error });
+      setup.failure ??= error;
     }
     return files;
+  }
+
+  /**
+   * Note `error`, from looking up or reading `path`, as the failure of the setup being sourced, if
+   * one is and `path` is one of its files: under `etcPath`, a group's, or the account's own `.config`. A file
+   * elsewhere that someone's setup asks for does not keep their settings from being read.
+   */
+  private async noteSetupFailure(path: string, error: unknown): Promise<void> {
+    const setup = shellSetup.getStore();
+    if (!setup || setup.failure !== undefined) return;
+    const own = path.startsWith(`${setup.etcPath}/`) || dirname(path) === BASHRC_GROUPS_PATH || path === userConfigPath(this.getEnv().HOME ?? '/');
+    if (!own) return;
+    if (await leavesSettingsOpen(this.config.vfs, this.access!, path, error, setup.etcPath)) setup.failure ??= error;
   }
 
   /**
@@ -821,13 +850,16 @@ export class Shell implements TtyIf {
    * personal setting would apply to an SSH session (whose shell is constructed
    * after authentication) but not to the Web UI, whose shell opens as guest on
    * connect and logs in afterwards.
+   *
+   * What cannot be read is left out, and the next command reads it all again.
    */
   private async sourceBashrc({ timer, opening = false }: { timer?: StepTimer; opening?: boolean } = {}): Promise<void> {
     const etcPath = this.getEnv().ETC_PATH || ETC_PATH;
     // Taken before reading, so a change while it is read is seen by the next refresh.
     this.settingsSeen = await settingsVersion(this.config.vfs, etcPath);
+    const setup: ShellSetup = { etcPath };
     try {
-      const files = await this.rcFiles(etcPath);
+      const files = await this.rcFiles(setup);
       timer?.mark('bashrc-exists');
       if (files.length > 0) {
         const env = this.ctx.getEnv();
@@ -839,15 +871,19 @@ export class Shell implements TtyIf {
       // sourced environment already in it, `login` persists once at its end.
       for (const file of files) {
         try {
-          await shellSetup.run(true, () => this.executor.execute(`source "${file}"`, this.ctx));
+          await shellSetup.run(setup, () => this.executor.execute(`source "${file}"`, this.ctx));
         } catch (err) {
+          setup.failure ??= err;
           await this.pipeWrite('2', `Error: ${(err as Error).message}\n`);
         }
       }
       timer?.mark('bashrc-source');
-    } catch {
-      // Do nothing
+    } catch (error) {
+      setup.failure ??= error;
     }
+    if (setup.failure === undefined) return;
+    this.settingsSeen = undefined;
+    logger.error('failed to read settings', { tty: this.name, error: setup.failure });
   }
 
   /**
@@ -864,11 +900,11 @@ export class Shell implements TtyIf {
 
   /**
    * Read the settings again for the account this shell has just become, so that none of the last
-   * one's own stays.
+   * one's own stays, also when not all of its own can be read.
    */
   private async followAccount(): Promise<void> {
     this.settingsSeen = undefined;
-    await this.refreshSettings();
+    await this.refreshSettings({ partly: true });
   }
 
   /**
@@ -883,23 +919,39 @@ export class Shell implements TtyIf {
    * shell sees the old settings or the new, never a setting cleared and not
    * yet read back. What was read for an account the shell is no longer is
    * dropped: `followAccount` reads the next one's.
+   *
+   * When a file cannot be read the environment stays as it was, unless `partly` takes over what
+   * could be, and the next command tries again.
    */
-  private async refreshSettings(): Promise<void> {
+  private async refreshSettings({ partly = false }: { partly?: boolean } = {}): Promise<void> {
     if (!this.access) return;
     const etcPath = this.getEnv().ETC_PATH || ETC_PATH;
     const version = await settingsVersion(this.config.vfs, etcPath);
     if (version === undefined || version === this.settingsSeen) return;
     this.settingsSeen = version;
 
+    const setup: ShellSetup = { etcPath };
     try {
-      const files = await this.rcFiles(etcPath);
-      if (files.length === 0) return;
+      const files = await this.rcFiles(setup);
+      if (files.length === 0 && setup.failure === undefined) return;
       const access = this.access;
       const before = this.ctx.getEnv();
       const sub = this.ctx.subContext();
       sub.setEnv(this.clearedSettings(before));
       sub.setEnv(Shell.withoutModuleBins(before));
-      for (const file of files) await shellSetup.run(true, () => this.executor.execute(`source "${file}"`, sub));
+      for (const file of files) {
+        if (setup.failure !== undefined && !partly) break;
+        try {
+          await shellSetup.run(setup, () => this.executor.execute(`source "${file}"`, sub));
+        } catch (error) {
+          setup.failure ??= error;
+        }
+      }
+      if (setup.failure !== undefined) {
+        this.settingsSeen = undefined;
+        logger.error('failed to re-read settings', { tty: this.name, error: setup.failure });
+        if (!partly) return;
+      }
 
       if (this.access !== access || this.ctx.getEnv().HOME !== before.HOME) return;
       const after = sub.getEnv();
@@ -912,7 +964,6 @@ export class Shell implements TtyIf {
       }
       logger.debug('settings re-read', { tty: this.name, changed: Object.keys(changed) });
     } catch (error) {
-      // The next command tries again.
       this.settingsSeen = undefined;
       logger.error('failed to re-read settings', { tty: this.name, error });
     }
@@ -1771,16 +1822,18 @@ export class Shell implements TtyIf {
    * a softlink, which `**` then does not go down into.
    */
   async readDirectory(ctx: ExecContextIf, path: string): Promise<DirectoryEntry[] | null> {
+    const abspath = resolve(ctx.getCwd(), path);
     try {
       await this.assertNotRefusedGuest();
-      const children = await this.config.vfs.children(this.access!, resolve(ctx.getCwd(), path));
+      const children = await this.config.vfs.children(this.access!, abspath);
 
       return children.map((child) => {
         const link = child.node.type === NODE_TYPE_SOFTLINK;
 
         return { name: child.name, directory: child.node.type === NODE_TYPE_DIRECTORY || child.childCount > 0 || link, link };
       });
-    } catch {
+    } catch (error) {
+      await this.noteSetupFailure(abspath, error);
       return null;
     }
   }
@@ -1850,6 +1903,10 @@ export class Shell implements TtyIf {
     return this.expandGlobSegments(join(path, segment), joinShown(shown, segment), rest);
   }
 
+  /**
+   * `**`: `path` and every directory below it, each followed by the remaining segments. A softlink is
+   * matched but not gone down into, as in bash: links that lead round in a circle have no end.
+   */
   private async expandRecursiveGlob(path: string, shown: string, remainingSegments: string[]): Promise<string[]> {
     const results: string[] = [];
 
@@ -1861,6 +1918,10 @@ export class Shell implements TtyIf {
         // Hidden directories are entered only for a pattern that starts with .
         const nextPattern = remainingSegments[0];
         if (child.name.startsWith('.') && (!nextPattern || !nextPattern.startsWith('.'))) {
+          continue;
+        }
+        if (child.node.type === NODE_TYPE_SOFTLINK) {
+          if (remainingSegments.length === 0) results.push(joinShown(shown, child.name));
           continue;
         }
         results.push(...await this.expandRecursiveGlob(join(path, child.name), joinShown(shown, child.name), remainingSegments));
@@ -1900,11 +1961,16 @@ export class Shell implements TtyIf {
     await this.assertNotRefusedGuest();
     const abspath = resolve(ctx.getCwd(), path);
 
-    const handle = await this.config.vfs.open(this.access!, abspath, { mode: 'r' });
     try {
-      return await toText(handle.readable);
-    } finally {
-      await handle.close();
+      const handle = await this.config.vfs.open(this.access!, abspath, { mode: 'r' });
+      try {
+        return await toText(handle.readable);
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      await this.noteSetupFailure(abspath, error);
+      throw error;
     }
   }
 
@@ -1951,7 +2017,7 @@ export class Shell implements TtyIf {
     return id !== undefined && (id === this.io.stdin || this.isTerminalOutput(id));
   }
 
-  /** Test a path against one of `test`'s conditions. */
+  /** Test a path against one of `test`'s conditions. Rejects when the path could not be looked up. */
   async testPath(ctx: ExecContextIf, path: string, op: PathTestOperation, path2?: string): Promise<boolean> {
     if (op === 'FD_IS_TERMINAL') return this.isTerminalFd(ctx, path);
     // The guest who must sign in sees no path, so a redirection fails before its command runs.
@@ -2069,9 +2135,10 @@ export class Shell implements TtyIf {
         default:
           return false;
       }
-    } catch {
-      // Node doesn't exist or access denied
-      return false;
+    } catch (error) {
+      if (leadsNowhere(error)) return false;
+      await this.noteSetupFailure(abspath, error);
+      throw error;
     }
   }
 

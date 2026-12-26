@@ -29,6 +29,15 @@ export type FileAttrs = NodeAttrs & {
    */
   writtenAt?: string;
 
+  /**
+   * When EiN found the file's bytes gone from the volatile tier (ISO 8601, `volatile-check`), which
+   * set `size` to 0. What made the file makes it again; writing its content takes the mark off.
+   */
+  lostAt?: string;
+
+  /** The size a file with `lostAt` had: bytes of that length found there later are its own, and it is as it was. */
+  lostSize?: number;
+
   /** If true, prevents write operations to this file */
   frozen?: boolean;
 

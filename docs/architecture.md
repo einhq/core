@@ -85,6 +85,8 @@ The three required fields are always present. The optional managers are wired up
 
 `pgListenPool` is a small separate pool (`POSTGRES_LISTEN_POOL_MAX`, default 4) holding nothing but LISTEN/NOTIFY connections. Four registries — log, queue, pool and track — each keep one for their whole lifetime, and a connection in that state cannot serve a query, so on the shared pool they were a fifth of it standing still before any work arrived. Both are reported per tick in the `runtime` metrics series beside event-loop lag, which is where the two halves of "the shell feels slow" are read together.
 
+Connections that PostgreSQL ends, as at a restart or a failover, fail the queries under way on them and are logged as `connection lost`; the pools open new ones for what comes next (`reportLostConnections`, [src/lib/pg/lost-connections.ts](../src/lib/pg/lost-connections.ts)). Each registry's LISTEN connection is a `PgListener` ([src/lib/pg/listener.ts](../src/lib/pg/listener.ts)), which connects again by itself, a try a second, and tells its registry when it is lost and when it listens again, since what was notified in between was missed.
+
 ---
 
 ## VFS Layer
@@ -214,6 +216,10 @@ The node a mount stands on cannot be removed or moved while the mount is there: 
 the path it was mounted at, which is what `mounts` lists and its events are published under.
 `unmount` looks a path up in the mount table before resolving it, so it reaches a mount point that
 a later mount covers — the boot's `/_files`, once `/` is remounted onto PostgreSQL.
+
+`mount --wait <seconds>` tries again, once a second, while PostgreSQL is away (`isOutage`). Boot mounts
+`/` so, for a minute, and ends with the mount's error when it does not come: the process exits, and
+nothing is set up on the memory store the system starts with.
 
 ### Write durability
 
@@ -407,6 +413,12 @@ write access alone and takes turns with `rewrite`. A PUT over a file that has co
 registry collects a bucketed file's new content in `<root>/.ein-replacing` (`ReplacingFolder`); a file
 addressed by path, on a filesystem mount, gets its temporary file beside it.
 
+The content and the node are written one after the other, so the disk registry puts a note of a bucketed
+file (`.<uuid>.done`) in `.ein-replacing`, synced, before the content takes its place, and `replace` returns
+what removes it (`Settle`). The VFS calls that once the node has the new size and hash and the event of it is
+no longer held for a boot. After a stop in between, or when the node could not be written, the next start finds
+the note and records what the file holds.
+
 A file with other hard links, such as an album folder's, keeps its inode: a rename would leave the
 others the old content. Its new content is collected whole in `.ein-replacing`, a note there names the
 file, and the content is copied in; whoever opens the file meanwhile, by any of its names, waits for the
@@ -418,7 +430,10 @@ start; whatever gives the file other content before that, or deletes it, drops t
 
 When the store's registry starts it finishes each copy a note names whose file holds a beginning of
 the content, and removes what else a stop left, the temporary files beside a mount's files included; the
-VFS then records the finished files' size and hash on their nodes (`FileRegistryIf.finished`). A file is
+VFS then records the finished files' size and hash on their nodes (`FileRegistryIf.finished`). The note of a finished copy
+stays, renamed, until that is done and the event of it is no longer held for the boot (`settleFinished`,
+`RouterManager.onRelease`), so a start that ends before it, or cannot write on the node, leaves it for the
+next one, which sends the event again too. A file is
 left alone when it holds anything else: the copy had not begun, or it has been written since. A
 filesystem mount's registry uses the store's folder (`storePath`), never one in the mounted folder, where
 whoever may write in the mount could make a note that EiN would act on with its own rights.
@@ -490,7 +505,7 @@ Deliberately not a general query DSL: conditions are AND-ed, never nested, and t
 - `query` is access-filtered — the node's own read permission, and a path to it the caller could walk (see _Reachability_ under Access control) — and fans out across mounts. `aggregate` counts in the store, and for anyone but an administrator only what `query` would return: the store is handed the caller and counts a node it may read whose stored reach admits it (see _Reachability_). Use it to size UI controls, not to list data.
 - **The query contract: fewer than `limit` entries means there are no more.** `LocalNodeVFS` reads its store until it holds `limit` readable, reachable rows or the store has none left: it asks for what is still wanted from an administrator's or a reach-keeping store's query (the memory and pg stores are handed the caller and return only rows it may read whose stored reach admits it), twice that from any other store, drops what the caller may not read or reach, and asks again from after the last row. While a run of hidden rows goes on each request doubles the one before, up to 1,000 rows, though never below twice what is still wanted. A feed therefore never ends early behind another user's private rows, and a caller paging a query stops at the first short page. The stores keep the same contract: `queryNodes` answers fewer rows than asked only when exhausted. Each mount answers the same way, and the answers are merged in order.
 - **`counts` and `minCount`.** An aggregate's `counts` names lists of conditions, and each bucket carries `counts[name]`, the rows meeting that list, from the same pass (`COUNT(*) FILTER (WHERE …)`); names are identifiers. `minCount` keeps the buckets counting at least that many (`HAVING`), which makes "the checksums two files share" one statement. Across several stores a bucket's count is a sum, so `LocalNodeVFS` asks the mounts for every bucket and the store under its root only for those that could still reach `minCount` with the most any bucket gathered elsewhere, then filters the merged buckets; with a router-only root and the data store mounted at `/` that is `minCount` itself.
-- `aggregate` groups on an ordered tuple of attr projections and/or node columns (`group: [{ ref: 'pipelineName' }, { ref: 'status' }]`). Bucket keys are positional tuples in the same order. The attrs JSONB has no key holding the node's type, so `{ column: 'type' }` is the only way to count nodes per type — and unlike an attr group it excludes nothing for a missing key, so those buckets sum to the whole tree. Measured at 82ms over 482k nodes on the live corpus, served by `${nodesTable}_type_idx`. `{ column: 'id' }` is one bucket per node — the ids of every match, beside any attr groups, with no node read and no path resolved — for a command that ranks a large set and then reads only the page it shows through `getNodesByIds`. An attr group with `each: true` reads an array element by element (a `LATERAL` over `jsonb_array_elements_text`): a node counts once under each distinct element, so `{ ref: 'labels', each: true }` counts how many nodes carry each label, and the buckets need not sum to the nodes matched.
+- `aggregate` groups on an ordered tuple of attr projections and/or node columns (`group: [{ ref: 'pipelineName' }, { ref: 'status' }]`). Bucket keys are positional tuples in the same order. The attrs JSONB has no key holding the node's type, so `{ column: 'type' }` is the only way to count nodes per type — and unlike an attr group it excludes nothing for a missing key, so those buckets sum to the whole tree. Measured at 82ms over 482k nodes on the live corpus, served by `${nodesTable}_type_idx`. `{ column: 'id' }` is one bucket per node — the ids of every match, beside any attr groups, with no node read and no path resolved — for a command that ranks a large set and then reads only the page it shows through `getNodesByIds`. `{ column: 'tier' }` is the storage tier a file is routed to, the one set on the node or else the one its attrs give it (`tierOf`). An attr group with `each: true` reads an array element by element (a `LATERAL` over `jsonb_array_elements_text`): a node counts once under each distinct element, so `{ ref: 'labels', each: true }` counts how many nodes carry each label, and the buckets need not sum to the nodes matched.
 
 PostgreSQL gets expression indexes on the collated `takenAtUtc` and `mimetype`+`takenAtUtc` projections, emitted from the same `attrSortExpr()` the query builder uses so the two cannot drift. They are deliberately **not** partial on `derived`: that predicate arrives as a bound parameter, so a partial index would never match and would silently degrade to a full scan. A third index covers the collated `sha256` projection and serves the checksum lookups: one `= $1` for a file's copies, which is also the arrival check every staged media file gets in `exif-extract` and every decision about a staged duplicate finding (an `in` over up to 500 checksums: an unscoped query in id order whose `in` is on an attr leading an index is read value by value, a lateral `= k.v` lookup per value, so its plan, the generic one too, is an index lookup per checksum however long the list), and for a `duplicates` scan `in` lists of 500 checksums (`= ANY($1)`), ordered by checksum and paged from a cursor; this one **is** partial (`WHERE (attributes->>'sha256') IS NOT NULL`) — most rows carry no checksum, and a strict `= $1` or `= ANY($1)` lookup implies `IS NOT NULL`, so the planner can still use it. The same partial shape covers `embeddingType` (a batch pass paging through one kind of embedding, from its cursor), `personId` (a person's faces), `devicePath`+`takenAtUtc` (a camera's media, filter and ordering from one index) and the pipeline-instance columns. A module declares its own in `mod.json` `indexes`, made by `mod setup` (`ensureAttrIndexes`); a key may be a nested attr (`duplicate.inbox`), and the partial attr may differ from the keys. Archive's `duplicate_found` is one: `(duplicate.inbox, duplicate.kind, duplicate.where, node_id)` where `duplicate.kind` is set, so a staged inbox's duplicate findings are a range, a page of one class (equalities on all three keys, the node-id keyset) comes off it in order with no sort, an inbox's counts and finding ids read its prefix, and the markers and trashed forms that carry no `kind` stay out of it (`src/stores/pg/test/attr-index-paging.test.ts` holds these plans, generic ones too). A declaration with `using: 'statistics'` makes no index, only the planner's statistics on one attr's text: for `IS NULL` on an expression it knows nothing about PostgreSQL assumes one row in two hundred, so `missing` on an attr few rows carry looks so selective that reading the whole attrs table and hashing it beats reading a subtree's rows by key. Archive's `duplicate_deferred` is one, for staging's Files tab (`search --within … --missing duplicate.deferred`); with it the listing reads every table as it does without the condition (`src/stores/pg/test/missing-plan.test.ts`, generic plans too). The nodes table has statistics on the hidden bit (`mode & 4096`) for the same reason, since every read for someone who does not see hidden things tests it (`src/stores/pg/test/restored-statistics.test.ts`). A database loaded from a dump has these statistics objects empty, since `pg_restore` makes them after the rows, and an autovacuum's ANALYZE between the two comes again only once a tenth of the rows have changed; without them the planner reads the whole table for `IS NOT NULL` on any attr. So a store that starts and finds one empty analyzes its table (`fillStatistics`, `src/stores/pg/test/statistics.test.ts`).
 
@@ -846,7 +861,9 @@ Each registry has a memory implementation (dev) and a PostgreSQL implementation 
 
 **Frozen bytes are read-only on disk.** A `frozen` file refuses writes in `LocalNodeVFS.open`, and the disk registry holds its bytes without write bits as well, so nothing on the host writes them either — an album folder's hard link shares their inode. Every attrs update ends in a registry `touch` with the node's attrs, and `DiskFileRegistry.touch` clears a bucketed file's write bits while `frozen` is set and gives the owner's back once it is lifted (a `cp` of a frozen file is frozen by the same update); a symlink to bytes kept elsewhere is left alone. What is frozen is what a command creates or marks frozen, and an upload over HTTP (`storeBody`, for `/file` and WebDAV's PUT) or SFTP (its close, and a rename that retypes it, as WebDAV's MOVE does) whose sniffed type `/etc/frozen-uploads` lists (`src/lib/media/frozen-uploads.ts`, seeded once at boot from `src/builtin/core/etc/`), and so is a file of such a type that `unzip --as-upload` takes out of an archive, as the Archive's staging expansion does; nothing else EiN writes itself is.
 
-`tier` is a **node prop** (a `NodeSpecialProps` field with a dedicated column, like `softlink`), **set once at creation and immutable thereafter** — the bytes physically live on the tier they were first written to, so changing it would strand them; `vfs.update` rejects a change with `NodeTierImmutableError`. The resolved tier is `props.tier ?? (attrs.sourceId && !attrs.frozen ? 'volatile' : 'disk')`. `LocalNodeVFS` merges `props.tier` into the `opts` bag it threads to the registry on `touch`/`open`/`stat`/`statX`/`delete` (`tierOpts`); `exists`/`list`/`count` fan out across backends since ids are globally unique ULIDs.
+`tier` is a **node prop** (a `NodeSpecialProps` field with a dedicated column, like `softlink`), **set at creation, and not a caller's to change** — the bytes physically live on the tier they were first written to, so changing it would strand them; `vfs.update` rejects a change with `NodeTierImmutableError`. An update of `sourceId` or `frozen` that would resolve a file with content to the other of disk and volatile records `disk` in the same write, and copies the bytes there first where they are on the volatile tier (`TieredFileRegistry.settleOnDisk`): a version whose `frozen` mark is lifted stays with the originals, to be read, copied and written there, and a rendition that is frozen or loses its `sourceId`, which nothing makes again, comes to them. One whose content is gone, or is not what the node says, is refused. A file without content yet records nothing, and is written where its attrs then say. `vfs.moveToDisk`, an administrator's, sets the tier to `disk` together with the bytes: it copies them there from the volatile tier in one step, checked against the node's size and hash, records the tier, and removes the volatile file once the disk itself has the copy, so a stop at any point leaves the bytes where the node says or where the next call finds them, which finishes. The resolved tier is `props.tier ?? (attrs.sourceId && !attrs.frozen ? 'volatile' : 'disk')`. A copy (`vfs.copy`) points `sourceId` at the copied file when that is copied with it and above it, and gets `tier: 'disk'` where nothing makes its bytes again: a frozen version, a rendition copied without its file, and what was on that tier by its own `tier`. Core up to 0.3.14 left such copies on the volatile tier, where a frozen one reads as empty; `tier-repair` ([tier-repair.ts](../src/managers/exec/commands/vfs/tier-repair.ts)) finds them, and renditions moved away from their file, and with `--apply` moves them with `moveToDisk`. A version whose mark those releases lifted has its bytes on the disk tier and no tier on its node: what reads, writes or copies a volatile file that is not as long there as its node says looks on the disk tier too (`contentOpts`), and `tier-repair` records `disk` on it. `LocalNodeVFS` merges `props.tier` into the `opts` bag it threads to the registry on `touch`/`open`/`stat`/`statX`/`delete` (`tierOpts`); `exists`/`list`/`count` fan out across backends since ids are globally unique ULIDs.
+
+**Volatile bytes that are gone are found and made again.** `volatile-check` ([volatile-check.ts](../src/managers/exec/commands/vfs/volatile-check.ts)) asks the volatile tier for every file with a `sourceId`, in batches (`vfs.statMany`), and where the bytes are gone, or are not as long as the node says and have not changed for ten minutes, it makes the node an empty one marked with when and with the size it had (`size` 0, `lostAt`, `lostSize`). What makes the file, a module's heal, asks for `lostAt` with size 0 (index `lost`) and makes it again; bytes written there, or a `file-sync` that finds some, take the mark off. The next check marks one still gone anew, so that what was not there to hear of it does, and gives one whose bytes are back at that length its size again, as when a disk is mounted that was not. One whose bytes are on the disk tier, as a version's are whose mark core up to 0.3.14 lifted, is reported and left as it is, for `tier-repair`. An original's missing bytes are never marked: they cannot be made again, and reading them fails, while a rendition's answer 404 over HTTP. The service `volatile-check` runs it a minute after EiN starts and then hourly with `--if-due`: a whole check, one that met no file being written, records itself in `.ein-checked` in the tier's root, and the next is due a week later, or at once where the record is not there, which is how a restore without the renditions (`setup.sh --restore`) or an emptied folder is seen at the next start, or where a file was marked after it was written, as when the check before ran without that folder's disk. A folder that cannot be written marks nothing, so a disk that is not mounted does not make every rendition a lost one. A file with `tier: volatile` and no `sourceId`, a cache, is its maker's to find missing: `vfs.rewrite` reads one whose bytes are gone as empty. Until it is marked, a `copy` that takes along the file it was made from leaves the copy marked in the same way; a copy without that file, or of an original or a version without its bytes, is refused, since nothing would make those again.
 
 ---
 
@@ -883,7 +900,7 @@ graph TD
 | PipelineEngine | [src/managers/pipeline/](../src/managers/pipeline/) | In-process, concurrency-capped step scheduler triggered by VFS events     |
 
 A pipeline trigger is decided in-process for as long as it can be. Its declarative guards come
-first and cost no process: `match` starts it only when every named field's glob matches,
+first and cost no process: `under` starts it only for a node in a folder, `match` starts it only when every named field's glob matches,
 `unless` skips it when every one does (`unless: {nodePath: '/var/**'}` keeps a whole
 subtree out at no process per write), and `wants` skips it where the subject's folder does not want
 its family of work (below). The derived-file guard, `skipIfExists` and `skipIfAttr` cost
@@ -1467,7 +1484,7 @@ It reads the **whole tree before writing anything**, and writes the **root last*
 | Type         | Key attrs                                                                                      | Backed by                                |
 | ------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `directory`  | —                                                                                              | PgStore / InMemoryStore                  |
-| `file`       | name, mimetype, size, sha256, sourceId, frozen, shown (+ immutable `tier` prop)                | file registry (tiered: disk/volatile/db) |
+| `file`       | name, mimetype, size, sha256, sourceId, frozen, shown, lostAt (+ immutable `tier` prop)        | file registry (tiered: disk/volatile/db) |
 | `buffer`     | capacity                                                                                       | buffer registry                          |
 | `queue`      | routingKeys                                                                                    | queue registry                           |
 | `pool`       | agingSeconds, agingBoost, agingMax, leaseMs, maxAttempts, backoff\*                            | pool registry                            |
@@ -1766,6 +1783,20 @@ or opens a share link reads its settings again the same way, so none of the last
 install is handed its caller's settings, since boot installs modules before `config publish` has written
 the deployment's. The servers read their own settings, a session's lifetimes and a terminal's grace, from
 the system's files as they need them.
+
+A settings file sets nothing when it is missing, refused to its reader, or no file. Any other failure to
+read one is an error, which [read-settings.ts](../src/lib/config/read-settings.ts) passes on and does not
+keep, so that a database error never puts a setting back to its default: the SSH server then takes keys
+alone, a known HTTP session goes on with the cookie it has, and no new one is made. One module's file
+whose content is lost is left out and logged.
+
+A shell that sources the files goes by the same rules, which sourcing alone would not show: a failed
+`[ -r <file> ]` or `source` is a status, and `/etc/bashrc` goes on. So its file tests, its reads and its
+listings of a folder note the first failure among its own setup files (`noteSetupFailure` in
+[shell.ts](../src/managers/shell/shell.ts)). A re-read with a failure changes nothing in the shell, and one that opens
+or changes account has what could be read; either way it reads them all again before its next command. A module's, group's or account's file whose
+content is lost counts as left out, not as a failure, since that lasts until someone mends it. A
+file test whose lookup fails is an error, status 2 and a word on stderr, and never false.
 
 After `/etc/bashrc` a shell sources `/etc/bashrc.d/<group>` for each group of its sign-in that has
 one, by name (`groupEntriesFor` in [member-gids.ts](../src/lib/auth/member-gids.ts); an
@@ -2161,7 +2192,10 @@ first `/__shell` socket writes, with the cookie's name and secret, since that is
 tty and a `login --session` go. A client that never opens a socket costs no node, and a script
 navigating in a loop none either. A cookie whose node is missing is taken up as such a session again
 when its name and secret are the shape this server makes (a ULID, 32 hex digits), so a guest whose
-session was collected keeps its cookie. _Navigation_ is the literal test, not just shorthand:
+session was collected keeps its cookie. Only a missing node, or one the cookie may not use, counts as
+no session: when the node cannot be read, as while the database is away, the request fails with a 500
+and writes no cookie, so the browser keeps the one it has.
+_Navigation_ is the literal test, not just shorthand:
 `get-default` is also the SPA fallback, answering any unresolvable path with `index.html`, so a stale
 bookmark, a missing asset or a scanner would each get a cookie it will never present again. It reads
 `Sec-Fetch-Mode: navigate`, falling back to an `Accept` that prefers `text/html` — the arm that runs
@@ -2205,7 +2239,11 @@ name, so a sign-in does not trust the cookie it finds. `login --session`, `logou
 name, and answer with a one-time `handover` token; the page posts it to `POST /__session`
 (`{ "handover": "<token>" }`, within a minute, once), which writes the cookie of the new secret.
 Whoever planted the old cookie in the browser holds a secret that matches nothing from then on, and
-the token reached only the socket that signed in. Secrets and tokens are compared in constant time
+the token reached only the socket that signed in. A document loaded in another tab before the token is
+taken presents the old cookie and gets the browser a new guest session's: the server remembers for the
+token's minute whose cookie that one replaced (in memory, `guestsDuringHandover`), and takes the token
+with it too, unless someone has signed in on that guest session since. The page loaded so waits until
+the other tab is done and loads again signed in (`joinSignInElsewhere`). Secrets and tokens are compared in constant time
 (`sameToken`). A `login --session` typed in a terminal changes the secret too, and its page, which
 takes up no token, is sent to the login page at its next check.
 
@@ -2216,8 +2254,10 @@ after the shell's WebSocket reconnects. That re-issues the cookie of the session
 the document, and mints none. A 401 means the cookie expired while the tab sat unused, or the session
 ended, while the API shell's socket still holds the access it opened with: the shell then loads
 `/login?next=<the page>` as a new document, which gets the browser a new session to sign in, and the
-sign-in returns to that page. An in-page move to the login page would keep the old socket, still
-signed in, and the login page would send the reader straight back.
+sign-in returns to that page. Another tab may be taking up a new secret's cookie just then, for which
+the browser must still hold the old one, so the shell first waits until none is, and asks again. An
+in-page move to the login page would keep the old socket, still signed in, and the login page would
+send the reader straight back.
 
 Every request that presents the cookie, each asset a page loads among them, reads the session node
 to check it. It writes the session's `lastActivity` only when that is a minute old or more

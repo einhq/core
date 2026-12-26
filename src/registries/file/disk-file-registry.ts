@@ -6,8 +6,8 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import type { Content } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { DiskFileHandle } from './disk-file-handle.ts';
-import { copied, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
-import { FileRegistryIf, FileStat, FileStatX } from './types.ts';
+import { copied, type Replaced, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
+import { FileRegistryIf, FileStat, FileStatX, Settle } from './types.ts';
 
 type DiskFileRegistryConfig = {
   rootPath: string;
@@ -23,10 +23,14 @@ type DiskFileRegistryConfig = {
 /** The folder under a store's root where the new content of files collects before it takes their place. */
 const REPLACING_DIR = '.ein-replacing';
 
+/** New content that is in its file, with the note of it when one is kept. */
+type Placed = { replaced?: Replaced };
+
 export class DiskFileRegistry implements FileRegistryIf {
   private initialized = false;
   private replacing: ReplacingFolder;
-  private finishedIds: string[] = [];
+  /** By id, the files `init` found with new content that is not recorded yet. */
+  private finishedCopies = new Map<string, Replaced[]>();
 
   constructor(private config: DiskFileRegistryConfig) {
     const store = config.storePath === undefined ? config.rootPath : config.storePath;
@@ -41,15 +45,24 @@ export class DiskFileRegistry implements FileRegistryIf {
 
     await Deno.mkdir(this.config.rootPath, { recursive: true });
     if (this.config.storePath === undefined) {
-      const paths = await this.replacing.recover();
-      this.finishedIds = paths.filter((path) => path === resolve(this.getAbspath(basename(path)))).map((path) => basename(path));
+      for (const copy of await this.replacing.recover()) {
+        const id = basename(copy.path);
+        // A mount's file has no id, and what it holds is recorded nowhere
+        if (copy.path !== resolve(this.getAbspath(id))) await this.replacing.settle(copy);
+        else this.finishedCopies.set(id, [...this.finishedCopies.get(id) ?? [], copy]);
+      }
     }
 
     this.initialized = true;
   }
 
   finished(): string[] {
-    return this.finishedIds;
+    return [...this.finishedCopies.keys()];
+  }
+
+  async settleFinished(id: string): Promise<void> {
+    for (const copy of this.finishedCopies.get(id) ?? []) await this.replacing.settle(copy);
+    this.finishedCopies.delete(id);
   }
 
   /** Releases any held resources. */
@@ -130,20 +143,30 @@ export class DiskFileRegistry implements FileRegistryIf {
    * write in, or whose owner EiN may not give a file to. The copy is made from content held whole, once the
    * file has room for it, and one that a stop or an error cuts short is finished by `init`; without a store to
    * hold it in, it is written as it comes. A file removed meanwhile stays removed.
+   * @returns for a bucketed file, what to call once its new content is recorded: a note of it is on the
+   * disk before the content is in place, and stays until then
    */
-  async replace(id: string, content: Content, opts: ResourceOptions): Promise<void> {
+  async replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void> {
     await this.touch(id, opts);
     const abspath = this.getAbspath(id);
     const path = await Deno.realPath(abspath);
     // A rename asks only for the folder's write bit; the file's own is asked for here.
     (await Deno.open(path, { write: true })).close();
     const info = await Deno.stat(path);
+    const byId = !id.startsWith('/');
+    let placed: Placed | undefined;
     if ((info.nlink ?? 1) === 1) {
-      const bucketed = !id.startsWith('/') && !(await Deno.lstat(abspath)).isSymlink;
+      const bucketed = byId && !(await Deno.lstat(abspath)).isSymlink;
       const folder = bucketed && this.replacing.path !== undefined ? this.replacing.path : dirname(path);
-      if (await this.replacing.withTemporary(folder, (temporary) => this.swap(abspath, path, temporary, info, content))) return await superseded(abspath);
+      placed = await this.replacing.withTemporary(folder, (temporary) => this.swap(abspath, path, temporary, info, content, byId));
+      if (placed) await superseded(abspath);
     }
-    await this.copyInto(abspath, content);
+    const { replaced } = placed ?? await this.copyInto(abspath, content);
+    if (!replaced) return;
+    const settle = () => this.replacing.settle(replaced);
+    if (byId) return settle;
+    // What a mount's file holds is recorded nowhere
+    await settle();
   }
 
   /** An empty file at `path` with the mode and owner `info` tells; undefined when that is not permitted. */
@@ -165,36 +188,41 @@ export class DiskFileRegistry implements FileRegistryIf {
 
   /**
    * Fills a file at `temporary` with `content` and renames it over the one at `path`, which is `abspath`
-   * with its symlinks followed, or copies it there when a rename is not permitted.
-   * @returns false, with `content` not read, when the temporary file may not be made as it has to be
+   * with its symlinks followed, or copies it there when a rename is not permitted. With `noted`, a note
+   * of it is made first.
+   * @returns undefined, with `content` not read, when the temporary file may not be made as it has to be
    */
-  private async swap(abspath: string, path: string, temporary: string, info: Deno.FileInfo, content: Content): Promise<boolean> {
+  private async swap(abspath: string, path: string, temporary: string, info: Deno.FileInfo, content: Content, noted: boolean): Promise<Placed | undefined> {
     const file = await this.makeTemporary(temporary, info);
-    if (!file) return false;
+    if (!file) return undefined;
     try {
       await writeContent(file, content);
     } finally {
       file.close();
     }
-    await Deno.lstat(path);
+    const replaced = noted ? await this.replacing.note(abspath) : undefined;
     try {
+      await Deno.lstat(path);
       await Deno.rename(temporary, path);
+      return { replaced };
     } catch (error) {
+      if (replaced) await this.replacing.settle(replaced);
       if (!(error instanceof Deno.errors.PermissionDenied)) throw error;
       await Deno.chmod(temporary, 0o600);
-      await this.copyInto(abspath, (await Deno.open(temporary, { read: true })).readable);
+      return await this.copyInto(abspath, (await Deno.open(temporary, { read: true })).readable);
     }
-    return true;
   }
 
-  private async copyInto(abspath: string, content: Content): Promise<void> {
-    if (await this.replacing.copyInto(abspath, content)) return;
+  private async copyInto(abspath: string, content: Content): Promise<Placed> {
+    const replaced = await this.replacing.copyInto(abspath, content);
+    if (replaced) return { replaced };
     const file = await Deno.open(abspath, { write: true, truncate: true });
     try {
       await writeContent(file, content);
     } finally {
       file.close();
     }
+    return {};
   }
 
   /** Checks whether a file with the given id exists on disk. */

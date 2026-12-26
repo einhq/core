@@ -177,7 +177,11 @@ export class SSHServer {
     client.on('authentication', async (ctx: ServerAuthContext) => {
       try {
         // Read at each attempt, so turning passwords off needs no restart
-        const passwords = await sshPasswordsAllowed(this.config.vfs);
+        const passwords = await sshPasswordsAllowed(this.config.vfs).catch((error) => {
+          // They may be turned off, so only a key gets in, which is also the way in to mend the settings
+          logger.error('passwords are refused: the settings cannot be read', { error: (error as Error).message });
+          return false;
+        });
         const offered = passwords ? ['publickey', 'password'] : ['publickey'];
         if (ctx.method === 'password' && passwords) {
           const user = await this.authenticatePassword(

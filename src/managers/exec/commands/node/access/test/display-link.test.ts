@@ -3,7 +3,8 @@
  * as that account sees it — its groups, its home — to a visitor who never signs in, who still
  * writes nothing. Only the account itself or an administrator makes one, never as an account that
  * is or may become an administrator; it opens nothing once the account may no longer be shown as,
- * once it has expired, or once it is turned off, and a deleted account's links go with it. An
+ * once it has expired, or once it is turned off, nor while the store fails to say whether the
+ * account may be shown as, and a deleted account's links go with it. An
  * account taken out of everyone reads, and shows, nothing shared with every account.
  */
 
@@ -173,6 +174,27 @@ Deno.test({
         assertEquals((await visitor.exec(`share-link open ${again.link.token}`)).success, false);
         const listed = await admin.execJson<ShareLink[]>('share-link list /archive/boards/kitchen.yaml');
         assert(listed[0].as?.refusal?.includes('sudo'), JSON.stringify(listed[0].as));
+
+        // Nor does it open when the store fails just as the group is asked about.
+        const get = vfs.get.bind(vfs);
+        for (const failing of ['/etc/groups/sudo', '/etc/groups/sudo/users/display']) {
+          let failed = 0;
+          vfs.get = ((access, ref, opts) => {
+            if (ref !== failing) return get(access, ref, opts);
+            failed++;
+            return Promise.reject(new Error('connection lost'));
+          }) as typeof vfs.get;
+          try {
+            const opened = await visitor.exec(`share-link open ${again.link.token}`);
+            assertEquals([opened.success, failed], [false, 1], failing);
+            // The link is still listed, with why it opens nothing now.
+            const described = await admin.execJson<ShareLink[]>('share-link list /archive/boards/kitchen.yaml');
+            assertEquals(described.map((link) => [link.id, link.as?.refusal]), [[again.link.id, 'its groups cannot be read now']]);
+          } finally {
+            vfs.get = get;
+          }
+          assertEquals((await visitor.execJson<Whoami>('user-whoami')).links ?? [], []);
+        }
       } finally {
         visitor.close();
       }

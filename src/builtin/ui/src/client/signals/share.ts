@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals-react';
+import { focusToReturnTo } from '../lib/focus-return.ts';
 
 /**
  * The node whose access dialog is open, or `null` when none is.
@@ -20,13 +21,23 @@ export type ShareLinkOptions = { page: string; sockets?: boolean; noun?: string 
 /** The link options the open dialog makes links with, when its page gave any. */
 export const accessModalLink = signal<ShareLinkOptions | null>(null);
 
+/** What had focus when the dialog was asked for. */
+let opener: HTMLElement | null = null;
+
 export function openAccessModal(path: string, link?: ShareLinkOptions) {
+  opener = focusToReturnTo();
   accessModalLink.value = link ?? null;
   accessModalPath.value = path;
 }
 
+/**
+ * Close the dialog and give focus back to what opened it. Mantine's own focus return does not: it
+ * remembers what had focus when a mounted dialog opens, and each opening mounts this one already open.
+ */
 export function closeAccessModal() {
   accessModalPath.value = null;
+  opener?.focus({ preventScroll: true });
+  opener = null;
 }
 
 /**

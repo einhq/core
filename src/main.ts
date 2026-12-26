@@ -8,7 +8,7 @@ import { LOGS_PATH, SERVICES_PATH } from './lib/paths.ts';
 import { resolve } from '@std/path';
 import { Pool } from 'pg';
 import { registerPoolStats } from './lib/metrics/runtime.ts';
-import { PriorityPool, updateExtensions } from './lib/pg/mod.ts';
+import { PriorityPool, reportLostConnections, updateExtensions } from './lib/pg/mod.ts';
 import { setFirstAdminPassword } from './init/admin-password.ts';
 import { boot } from './init/boot.ts';
 import { SYSTEM_TIME_ZONE } from './lib/datetime/mod.ts';
@@ -106,10 +106,13 @@ async function main() {
     connectionString: POSTGRES_URL,
     max: Number(Deno.env.get('POSTGRES_LISTEN_POOL_MAX') ?? 4),
     connectionTimeoutMillis: PG_CONNECT_TIMEOUT_MS,
+    // Nothing is ever sent on a connection that only listens, so one whose server is gone without a
+    // word shows only by this.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 60_000,
     options: `-c timezone=${SYSTEM_TIME_ZONE}`,
   });
-  // As in `PriorityPool`: a connection lost while idle is reported here, never thrown.
-  pgListenPool.on('error', (err: Error) => logger.warn('idle listen connection lost', { error: err.message }));
+  reportLostConnections(pgListenPool, logger);
 
   // A new PostgreSQL image brings new extension libraries; the database takes their SQL side here,
   // before anything uses it.

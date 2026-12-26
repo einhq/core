@@ -2,25 +2,45 @@ import { basename, dirname, join } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import { IdLockManager } from '../../lib/async/mod.ts';
 import { withoutSettings } from '../../lib/config/mod.ts';
-import { runAsBackground } from '../../lib/pg/mod.ts';
+import { isOutage, runAsBackground, throughOutage } from '../../lib/pg/mod.ts';
 import type { ExecutionManager } from '../exec/mod.ts';
-import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID } from '../../lib/access/mod.ts';
+import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
+import { awayFolder } from '../../modules/away.ts';
+import { moduleSetupOf } from '../../modules/setup-state.ts';
 import { createLogger } from '../logger/mod.ts';
 import type { BufferManagerIf } from '../buffer/mod.ts';
 import type { ResourceHandleIf } from '../../registries/types.ts';
 import { Shell } from '../shell/shell.ts';
+import { ensureSystemSession } from '../shell/system-session.ts';
 import type { NodeVFS } from '../../vfs/node-vfs.ts';
 import { NODE_TYPE_DIRECTORY } from '../../vfs/types/directory.ts';
 import { type LogAttrs, NODE_TYPE_LOG } from '../../vfs/types/log.ts';
-import { NODE_TYPE_SESSION, type SessionAttrs } from '../../vfs/types/session.ts';
 import type { ManagerIf } from '../types.ts';
-import type { RestartPolicy, ServiceConfig, ServiceInfo, ServiceInstance, ServiceStatus } from './types.ts';
+import { moduleOfService, serviceLink } from './owner.ts';
+import type { ServiceConfig, ServiceInfo, ServiceInstance, ServiceStatus } from './types.ts';
 
 const logger = createLogger('service-registry');
 
 const DEFAULT_STOP_TIMEOUT = 5000;
 const DEFAULT_RESTART_WINDOW = 60000;
 const DEFAULT_MAX_RESTARTS = 3;
+const FIRST_RESTART_DELAY = 1000;
+const RESTART_DELAY_GROWTH = 5;
+/** Far longer than `mod install` takes between renaming a module's old folder away and the new one in. */
+const MODULE_SWAP_MS = 1000;
+
+/** Waits `ms`, or until `signal` aborts. */
+const waitUnlessAborted = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done);
+  });
 
 const encodeLogLine = (line: string): string => JSON.stringify(line.endsWith('\r') ? line.slice(0, -1) : line);
 
@@ -58,7 +78,7 @@ export class ServiceManager implements ManagerIf {
   }
 
   async start(name: string, env: Record<string, string>): Promise<void> {
-    await this.locks.withLocks([name], () => this.startLocked(name, env));
+    await this.locks.withLocks([name], () => this.startOnRequest(name, env));
   }
 
   async stop(name: string): Promise<void> {
@@ -69,7 +89,8 @@ export class ServiceManager implements ManagerIf {
     await this.locks.withLocks([name], async () => {
       // Stop is best-effort: an instance that has already exited makes stopLocked
       // throw "is not running", and a restart still starts a fresh one.
-      if (this.services.has(name)) {
+      // One that waits to be restarted has nothing to stop, and keeps its wait should this start throw.
+      if (this.services.has(name) && !this.services.get(name)?.restarting) {
         try {
           await this.stopLocked(name);
         } catch (err) {
@@ -78,8 +99,20 @@ export class ServiceManager implements ManagerIf {
           });
         }
       }
-      await this.startLocked(name, env);
+      await this.startOnRequest(name, env);
     });
+  }
+
+  /** Start a service someone asked for. One that waits to be restarted goes on waiting when this start throws. */
+  private async startOnRequest(name: string, env: Record<string, string>): Promise<void> {
+    const current = this.services.get(name);
+    try {
+      await this.startLocked(name, env);
+    } catch (err) {
+      if (current?.restarting) this.services.set(name, current);
+      logger.error(`Failed to start service '${name}':`, err);
+      throw err;
+    }
   }
 
   private getAvailablePath(name: string): string {
@@ -100,9 +133,28 @@ export class ServiceManager implements ManagerIf {
       await handle.close();
       const parsed = JSON.parse(content);
       return { ...config, ...parsed };
-    } catch {
+    } catch (err) {
+      // A service started without its config would run without its restart policy
+      if (isOutage(err)) throw err;
       return config;
     }
+  }
+
+  /** What the service `name` lacks to be started, or undefined when its files are there. */
+  private async missingFiles(name: string): Promise<string | undefined> {
+    const servicePath = this.getAvailablePath(name);
+    if (!await this.vfs.exists(ADMIN_ACCESS, servicePath)) {
+      const registered = await this.vfs.exists(ADMIN_ACCESS, servicePath, { follow: false });
+      return registered ? `the folder of service '${name}' is missing: ${servicePath} leads nowhere` : `service '${name}' does not exist`;
+    }
+    if (!await this.vfs.exists(ADMIN_ACCESS, join(servicePath, 'start.sh'))) return `service '${name}' has no start.sh script`;
+    return undefined;
+  }
+
+  /** The installed module that ships the service `name`, when that module's folder is away. */
+  private async awayModule(name: string): Promise<string | undefined> {
+    const module = moduleOfService(await serviceLink(this.vfs, this.servicesPath, name));
+    return module !== undefined && await awayFolder(this.vfs, module) !== undefined ? module : undefined;
   }
 
   private async startLocked(
@@ -120,16 +172,6 @@ export class ServiceManager implements ManagerIf {
     const servicePath = this.getAvailablePath(name);
     const startScript = join(servicePath, 'start.sh');
 
-    if (!await this.vfs.exists(ADMIN_ACCESS, servicePath)) {
-      throw new Error(`service '${name}' does not exist`);
-    }
-
-    if (!await this.vfs.exists(ADMIN_ACCESS, startScript)) {
-      throw new Error(`service '${name}' has no start.sh script`);
-    }
-
-    const config = await this.loadConfig(name);
-
     const instance: ServiceInstance = {
       name,
       status: 'starting',
@@ -139,8 +181,36 @@ export class ServiceManager implements ManagerIf {
       startedAt: Date.now(),
       restartCount: restartState?.restartCount ?? 0,
       restartTimes: restartState?.restartTimes ?? [],
-      config,
+      config: { name },
     };
+
+    let kept = true;
+    try {
+      let missing = await this.missingFiles(name);
+      if (missing) {
+        const module = await this.awayModule(name);
+        // `health` lists a module whose setup failed, which says it for all of its services
+        const told = module !== undefined && moduleSetupOf(module)?.ok === false;
+        kept = !told && await this.vfs.exists(ADMIN_ACCESS, servicePath, { follow: false });
+        if (kept) {
+          // An update takes a module's folder away for a moment
+          if (module !== undefined) await new Promise((resolve) => setTimeout(resolve, MODULE_SWAP_MS));
+          missing = await this.missingFiles(name);
+        }
+        if (missing) throw new Error(missing);
+      }
+
+      instance.config = await this.loadConfig(name);
+    } catch (err) {
+      // Shows as failed and not as stopped, so that `health` lists it, unless nobody registered it or its module
+      // is listed instead. With the database away, the service may well exist.
+      if (kept || isOutage(err)) {
+        instance.status = 'failed';
+        this.services.set(name, instance);
+      }
+      throw err;
+    }
+    const { config } = instance;
     this.services.set(name, instance);
 
     try {
@@ -149,30 +219,7 @@ export class ServiceManager implements ManagerIf {
       await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, this.servicesPath, 'sessions');
       await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, sessionsBase, name);
       const sessionPath = join(sessionsBase, name, 'session');
-      await this.vfs.ensure<SessionAttrs>(
-        ADMIN_ACCESS,
-        NODE_TYPE_SESSION,
-        dirname(sessionPath),
-        basename(sessionPath),
-        {
-          props: {
-            mode: 0o700,
-          },
-          attrs: {
-            secret: crypto.randomUUID().replaceAll('-', ''),
-            // The system's own work, which sees hidden nodes as `ADMIN_ACCESS` does.
-            access: {
-              uid: ADMIN_UID,
-              gid: ADMIN_GID,
-              gids: [ADMIN_GID],
-              seesHidden: true,
-            },
-            createdAt: Date.now(),
-            lastActivity: Date.now(),
-            env: {},
-          },
-        },
-      );
+      await ensureSystemSession(this.vfs, sessionPath);
 
       const shell = new Shell({
         cem: this.cem,
@@ -198,8 +245,10 @@ export class ServiceManager implements ManagerIf {
 
       this.runServiceScript(instance, startScript);
     } catch (err) {
+      // Kept as a failed instance, so that a start that throws shows as failed and not as stopped
       instance.status = 'failed';
-      this.services.delete(name);
+      instance.restarting = restartState !== undefined;
+      await instance.shell?.close().catch(() => {});
       throw err;
     }
   }
@@ -261,43 +310,16 @@ export class ServiceManager implements ManagerIf {
     }
 
     const policy = instance.config.restartPolicy || 'never';
-    const shouldRestart = this.shouldRestart(instance, policy, exitCode);
+    const wanted = policy === 'always' || (policy === 'on-failure' && exitCode !== 0);
 
-    if (shouldRestart) {
+    if (wanted && this.mayRestart(instance)) {
       const env = instance.shell.getEnv();
-      instance.restartCount++;
-      instance.restartTimes.push(Date.now());
-      logger.info(`Restarting service '${name}' (attempt ${instance.restartCount})`);
-
       try {
         await instance.shell.close();
       } catch {
         // Ignore close errors
       }
-
-      // The process is gone during the restart delay. Marking that accurately
-      // lets an explicit restart replace it without waiting on a dead shell.
-      instance.status = 'failed';
-
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-
-      await this.locks.withLocks([name], async () => {
-        // A manual restart may have replaced this instance during the delay.
-        // In that case the requested lifecycle operation wins.
-        if (this.services.get(name) !== instance) return;
-
-        try {
-          this.services.delete(name);
-          await this.startLocked(name, env, {
-            restartCount: instance.restartCount,
-            restartTimes: instance.restartTimes,
-          });
-        } catch (err) {
-          logger.error(`Failed to restart service '${name}':`, err);
-          instance.status = 'failed';
-          this.services.set(name, instance);
-        }
-      });
+      await this.restartAfterFailure(instance, env);
     } else {
       instance.status = exitCode === 0 ? 'stopped' : 'failed';
       try {
@@ -308,21 +330,73 @@ export class ServiceManager implements ManagerIf {
     }
   }
 
-  private shouldRestart(instance: ServiceInstance, policy: RestartPolicy, exitCode: number): boolean {
-    if (policy === 'never') return false;
-    if (policy === 'on-failure' && exitCode === 0) return false;
+  /**
+   * Start the service of an instance that has ended again, after a delay that grows with each restart
+   * in the window. A start that throws is an attempt like one whose script fails, and is followed by
+   * the next until the restart limit is reached. A stop, or a start someone asks for, ends the wait.
+   */
+  private async restartAfterFailure(instance: ServiceInstance, env: Record<string, string>): Promise<void> {
+    const { name } = instance;
+    // Nothing runs during the delay. Marking that accurately lets an explicit
+    // start or restart replace the instance without waiting on a dead shell.
+    instance.status = 'failed';
+    instance.restarting = true;
 
-    const maxRestarts = instance.config.maxRestarts ?? DEFAULT_MAX_RESTARTS;
+    let settled = false;
+    while (!settled) {
+      const delay = this.restartDelay(instance);
+      instance.restartCount++;
+      instance.restartTimes.push(Date.now());
+      logger.info(`Restarting service '${name}' in ${Math.round(delay / 1000)} s (attempt ${instance.restartCount})`);
+
+      await waitUnlessAborted(delay, instance.hangup.signal);
+
+      settled = await this.locks.withLocks([name], async () => {
+        // Stopped or started by someone during the delay: the requested operation wins.
+        if (this.services.get(name) !== instance) return true;
+
+        try {
+          await this.startLocked(name, env, {
+            restartCount: instance.restartCount,
+            restartTimes: instance.restartTimes,
+          });
+          return true;
+        } catch (err) {
+          logger.error(`Failed to restart service '${name}':`, err);
+          // The ended instance is kept rather than the one that never ran: its config is the one that was read whole.
+          this.services.set(name, instance);
+          instance.lastExitCode = undefined;
+          instance.restarting = this.mayRestart(instance);
+          return !instance.restarting;
+        }
+      });
+    }
+  }
+
+  private recentRestarts(instance: ServiceInstance): number {
     const restartWindow = instance.config.restartWindow ?? DEFAULT_RESTART_WINDOW;
     const now = Date.now();
-    const recentRestarts = instance.restartTimes.filter((t) => now - t < restartWindow);
+    return instance.restartTimes.filter((t) => now - t < restartWindow).length;
+  }
 
-    if (recentRestarts.length >= maxRestarts) {
-      logger.warn(`Service '${instance.name}' exceeded max restarts (${maxRestarts}) within window`);
-      return false;
-    }
+  private mayRestart(instance: ServiceInstance): boolean {
+    const maxRestarts = instance.config.maxRestarts ?? DEFAULT_MAX_RESTARTS;
+    if (this.recentRestarts(instance) < maxRestarts) return true;
 
-    return true;
+    logger.warn(`Service '${instance.name}' exceeded max restarts (${maxRestarts}) within window`);
+    return false;
+  }
+
+  /**
+   * How long to wait before the next restart: 1, 5 and 15 seconds with the default limits. A delay longer
+   * than the first is at most three quarters of the restart's share of the window, so that a service
+   * that keeps failing soon reaches the limit before its first restart leaves the window.
+   */
+  private restartDelay(instance: ServiceInstance): number {
+    const maxRestarts = instance.config.maxRestarts ?? DEFAULT_MAX_RESTARTS;
+    const restartWindow = instance.config.restartWindow ?? DEFAULT_RESTART_WINDOW;
+    const longest = Math.max(FIRST_RESTART_DELAY, 0.75 * restartWindow / maxRestarts);
+    return Math.min(FIRST_RESTART_DELAY * RESTART_DELAY_GROWTH ** this.recentRestarts(instance), longest);
   }
 
   private async setupLogCapture(name: string, shell: Shell): Promise<void> {
@@ -376,9 +450,7 @@ export class ServiceManager implements ManagerIf {
         pending += decoder.decode(chunk, { stream: true });
         const lines = pending.split('\n');
         pending = lines.pop() ?? '';
-        if (lines.length > 0) {
-          controller.enqueue(encoder.encode(`${lines.map(encodeLogLine).join('\n')}\n`));
-        }
+        for (const line of lines) controller.enqueue(encoder.encode(`${encodeLogLine(line)}\n`));
       },
       flush: (controller) => {
         pending += decoder.decode();
@@ -388,8 +460,15 @@ export class ServiceManager implements ManagerIf {
       },
     });
 
+    // Each chunk is one line, so what is written again after an outage is that line alone.
+    const log = new WritableStream<Uint8Array>({
+      write: async (chunk) => {
+        await throughOutage(() => logHandle.write(chunk));
+      },
+    });
+
     try {
-      await sourceHandle.readable.pipeThrough(entries).pipeTo(logHandle.writable);
+      await sourceHandle.readable.pipeThrough(entries).pipeTo(log);
     } finally {
       await sourceHandle.close();
       await logHandle.close();
@@ -400,6 +479,13 @@ export class ServiceManager implements ManagerIf {
     const instance = this.services.get(name);
     if (!instance) {
       throw new Error(`service '${name}' is not running`);
+    }
+
+    if (instance.restarting) {
+      this.services.delete(name);
+      instance.hangup.abort(new Error('service stopping'));
+      logger.info(`Service '${name}' stopped while it waited to be restarted`);
+      return;
     }
 
     if (instance.status === 'stopping') {
@@ -451,6 +537,12 @@ export class ServiceManager implements ManagerIf {
     logger.info(`Service '${name}' stopped`);
   }
 
+  /** Drop what is known of a service that has ended, once it is no longer registered. */
+  forget(name: string): void {
+    const instance = this.services.get(name);
+    if (instance && !instance.restarting && (instance.status === 'failed' || instance.status === 'stopped')) this.services.delete(name);
+  }
+
   get(name: string): ServiceInstance | undefined {
     return this.services.get(name);
   }
@@ -467,7 +559,8 @@ export class ServiceManager implements ManagerIf {
   async getInfo(name: string): Promise<ServiceInfo> {
     const instance = this.services.get(name);
     const config = await this.loadConfig(name);
-    const enabled = await this.vfs.exists(ADMIN_ACCESS, this.getEnabledPath(name));
+    // The link itself: the service of a module whose folder is away is enabled still.
+    const enabled = await this.vfs.exists(ADMIN_ACCESS, this.getEnabledPath(name), { follow: false });
 
     return {
       name,
@@ -476,6 +569,8 @@ export class ServiceManager implements ManagerIf {
       description: config.description,
       startedAt: instance?.startedAt,
       restartCount: instance?.restartCount,
+      lastExitCode: instance?.lastExitCode,
+      restarting: instance?.restarting,
       statusCommand: config.statusCommand,
       checkCommand: config.checkCommand,
       gaugeCommand: config.gaugeCommand,
@@ -520,8 +615,8 @@ export class ServiceManager implements ManagerIf {
         if (!this.services.has(name) || this.services.get(name)?.status !== 'running') {
           await this.start(name, env);
         }
-      } catch (err) {
-        logger.error(`Failed to start service '${name}':`, err);
+      } catch {
+        // Logged by the start; the others are started all the same
       }
     }
   }

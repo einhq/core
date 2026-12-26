@@ -9,6 +9,7 @@
 import { signal } from '@preact/signals-react';
 import type { AccessInfo, AccessSetResult, NodeOwnership } from '@ein/api';
 import { countOf } from '../lib/count-of.ts';
+import { focusToReturnTo } from '../lib/focus-return.ts';
 import { buildDefaultSharingCommand, buildHideCommand, buildReferenceCommand, isHiddenNode, isPrivateMedia } from '../lib/share.ts';
 import { shq } from '../lib/shquote.ts';
 import { notify } from './notify.ts';
@@ -33,9 +34,31 @@ export type MakePrivateRequest = {
 /** The request the make-private dialog is open for, or null. */
 export const makePrivateRequest = signal<MakePrivateRequest | null>(null);
 
+/** What had focus when the dialog was asked for. */
+let opener: HTMLElement | null = null;
+
 /** Ask to make `paths` private: the dialog says what follows. */
 export function openMakePrivate(request: MakePrivateRequest): void {
+  openMakePrivateFrom(focusToReturnTo(), request);
+}
+
+/**
+ * `openMakePrivate` for one that asks only after waiting for something: `returnTo`, taken
+ * (`focusToReturnTo`) before the wait, is what the closed dialog focuses.
+ */
+export function openMakePrivateFrom(returnTo: HTMLElement | null, request: MakePrivateRequest): void {
+  opener = returnTo;
   makePrivateRequest.value = request;
+}
+
+/**
+ * Close the dialog and give focus back to what opened it. Mantine's own focus return does not after
+ * the first opening of a page load, which mounts the dialog already open, nor to a menu's item.
+ */
+export function closeMakePrivate(): void {
+  makePrivateRequest.value = null;
+  opener?.focus({ preventScroll: true });
+  opener = null;
 }
 
 /** Whether the reader may make anything private: signed in, and not showing things as a group. */

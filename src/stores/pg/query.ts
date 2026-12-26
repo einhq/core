@@ -351,14 +351,16 @@ export const buildQuerySql = (
     if (!ranged) clauses.push(`(${attrTextExpr(query.orderBy!.ref, column)}) IS NOT NULL`);
   }
 
-  // The cursor names `a.node_id`, not `n.id`: the join makes them equal, but PostgreSQL carries
+  // The cursor names `a.node_id`, not `n.id` alone: the join makes them equal, but PostgreSQL carries
   // only equalities across a join, so a bound on `n.id` reaches an attrs index scan as a filter
-  // and every page reads the walk from its start again.
+  // and every page reads the walk from its start again. In id order it names both, or a merge join
+  // reads the nodes from their start for every page.
   if (query.after) {
     if (sortExpr) {
       clauses.push(`(${sortExpr}, a.node_id) ${cmp} (${params.bind(query.after.value ?? '')}, ${params.bind(query.after.id)})`);
     } else {
-      clauses.push(`a.node_id ${cmp} ${params.bind(query.after.id)}`);
+      const id = params.bind(query.after.id);
+      clauses.push(`a.node_id ${cmp} ${id}`, `n.id ${cmp} ${id}`);
     }
   }
 
@@ -404,6 +406,12 @@ const buildEachSql = (query: StoreNodeQuery, each: number, nodesTable: string, a
   return { text, values: params.values };
 };
 
+/** `tierOf` in SQL, over a node `n` and its attrs: an attr counts as set when JavaScript holds its value truthy. */
+const tierExpr = (column: string): string => {
+  const isSet = (attr: string) => `COALESCE(${column}->'${attr}', 'null') NOT IN ('null', 'false', '0', '""')`;
+  return `COALESCE(n.tier, CASE WHEN ${isSet('sourceId')} AND NOT ${isSet('frozen')} THEN 'volatile' ELSE 'disk' END)`;
+};
+
 /**
  * One `GROUP BY` over the attrs (an `each` group a lateral join over the array's elements), with a `FILTER`ed count per entry of `counts` (`c_<i>`, in their
  * order) and `minCount` as a `HAVING`. A scope reads only the members of `withinId` and leaves out
@@ -439,15 +447,16 @@ export const buildAggregateSql = (
   const laterals: string[] = [];
   const groupExprs = query.group.map((group) => {
     if (isColumnGroup(group)) {
-      // The attrs row carries the id, so only `type` and `birthtime` need the
-      // join. Both are NOT NULL, as `id` is, and every node has an attrs row,
-      // so the count needs no null guard.
+      // The attrs row carries the id, so only the others need the join. No key
+      // is ever NULL, and every node has an attrs row, so the count needs no
+      // null guard.
       if (group.column === 'id') return 'a.node_id';
       needsNodes = true;
 
       if (group.column === 'birthtime') {
         return `to_char(n.birth_time, '${group.truncate === 'year' ? 'YYYY' : 'YYYY-MM'}')`;
       }
+      if (group.column === 'tier') return tierExpr(column);
       return `n.${group.column}`;
     }
 

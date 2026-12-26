@@ -38,6 +38,13 @@ Deno.test({
       assertEquals(await run(`printf '<%s>' **/*.jpg`), '<sub/deep/two.jpg><sub/one.jpg>');
     });
 
+    await t.step('** matches a softlink and does not go down it, with links that lead round in a circle', async () => {
+      await run('mkdir -p loop/in; echo x > loop/in/one.jpg; ln -s $d/loop loop/a; ln -s $d/loop loop/b; ln -s $d/loop/self loop/self');
+      assertEquals((await run(`compgen -G 'loop/**/*.jpg'`)).split('\n'), ['loop/in/one.jpg']);
+      assertEquals((await run(`compgen -G 'loop/**'`)).split('\n').sort(), ['loop', 'loop/a', 'loop/b', 'loop/in', 'loop/in/one.jpg', 'loop/self']);
+      assertEquals(await run(`printf '<%s>' loop/**/*.jpg; rm -r loop`), '<loop/in/one.jpg>');
+    });
+
     await t.step('a directory named by a quoted variable is listed whatever it holds', async () => {
       assertEquals(await run(`x=sub; printf '<%s>' "$x"/*`), '<sub/deep><sub/one.jpg>');
     });

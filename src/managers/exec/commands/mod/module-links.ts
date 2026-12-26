@@ -86,15 +86,21 @@ const linksOf = async (cmd: Command, name: string, modulePath: string, groups: s
     { source: join(modulePath, 'etc', 'config'), linkPath: join(moduleConfigDir(cmd.env.ETC_PATH), name), what: 'settings' },
   ];
   const shipped = await dropInsOf(cmd, modulePath);
-  const linked = [];
-  for (const dir of (await namesIn(etc, cmd)).filter((entry) => DROP_IN.test(entry))) {
-    if ((await namesIn(join(etc, dir), cmd)).includes(name)) linked.push(dir);
-  }
-  for (const dir of new Set([...shipped, ...linked])) {
+  for (const dir of new Set([...shipped, ...await linkedDropIns(cmd, name)])) {
     const link = { source: join(modulePath, 'etc', dir), linkPath: join(etc, dir, name), what: dir };
     if (!links.some((known) => known.linkPath === link.linkPath)) links.push(link);
   }
   return links;
+};
+
+/** The drop-in directories of `/etc` that have an entry named after the module `name`. */
+export const linkedDropIns = async (cmd: Command, name: string): Promise<string[]> => {
+  const etc = etcOf(cmd);
+  const linked: string[] = [];
+  for (const dir of (await namesIn(etc, cmd)).filter((entry) => DROP_IN.test(entry))) {
+    if ((await namesIn(join(etc, dir), cmd)).includes(name)) linked.push(dir);
+  }
+  return linked;
 };
 
 /** Whether a module's `etc/` entry is linked rather than copied into `/etc`. */

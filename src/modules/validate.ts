@@ -14,6 +14,7 @@ import { join } from '@std/path';
 import type { Access } from '../lib/access/mod.ts';
 import type { NodeVFS } from '../vfs/mod.ts';
 import type { CoreFit } from '../lib/api/mod.ts';
+import { awayFolder } from './away.ts';
 import { validateConfigOption } from '../lib/config/registry.ts';
 import { contributionsOf, validateContributions } from '../lib/contributions/registry.ts';
 import { manifestConfigOptions, MODULE_API_VERSION, type ModuleManifest } from './types.ts';
@@ -314,7 +315,9 @@ export const checkDependencies = async (
     const depManifest = await readModJson(vfs, access, join(modulesPath, depName));
 
     if (!depManifest) {
-      errors.push(`${manifest.name}: requires module '${depName}' (${depRange}), which is not installed`);
+      const away = await awayFolder(vfs, depName);
+      const why = away === undefined ? 'which is not installed' : `and there is no module in its folder ${away}`;
+      errors.push(`${manifest.name}: requires module '${depName}' (${depRange}), ${why}`);
       continue;
     }
 

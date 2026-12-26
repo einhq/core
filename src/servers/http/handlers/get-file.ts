@@ -1,5 +1,6 @@
 import { parseByteRange } from '../../../lib/utils/mod.ts';
-import { ResourceSeekMode } from '../../../registries/types.ts';
+import { tierOf } from '../../../registries/file/tier.ts';
+import { type ResourceHandleIf, ResourceNotFoundError, ResourceSeekMode } from '../../../registries/types.ts';
 import type { Access } from '../../../lib/access/mod.ts';
 import { hiddenSignal } from '../../../lib/auth/hidden.ts';
 import type { AccessVia } from '../../../lib/api/mod.ts';
@@ -303,7 +304,8 @@ export async function serveFile(
       return new Response(null, { headers: responseHeaders });
     }
 
-    const fh = await config.vfs.open(access, entry, { mode: 'r' });
+    const fh = await openContent(config, access, entry, node);
+    if (!fh) return lostRendition(responseHeaders);
     const { signal, release } = responseSignal(req, sessionPath, taken);
     return new Response(fileBody(fh, size, signal, release), { headers: responseHeaders });
   }
@@ -316,7 +318,8 @@ export async function serveFile(
     return new Response(null, { status: 206, headers: responseHeaders });
   }
 
-  const fh = await config.vfs.open(access, entry, { mode: 'r' });
+  const fh = await openContent(config, access, entry, node);
+  if (!fh) return lostRendition(responseHeaders);
   try {
     await fh.seek(range.start, ResourceSeekMode.Start);
   } catch (error) {
@@ -325,4 +328,20 @@ export async function serveFile(
   }
   const { signal, release } = responseSignal(req, sessionPath, taken);
   return new Response(fileBody(fh, length, signal, release), { status: 206, headers: responseHeaders });
+}
+
+/** The content of `node`, or undefined for a rendition whose bytes are gone from the volatile tier. */
+async function openContent(config: HttpServerConfig, access: Access, entry: NodeEntry, node: Node<FileAttrs>): Promise<ResourceHandleIf | undefined> {
+  try {
+    return await config.vfs.open(access, entry, { mode: 'r' });
+  } catch (error) {
+    if (error instanceof ResourceNotFoundError && tierOf({ ...node.attrs, tier: node.props.tier }) === 'volatile') return undefined;
+    throw error;
+  }
+}
+
+/** The answer for a rendition whose bytes are gone: as for one never made, and kept by no cache. */
+function lostRendition(headers: Headers): Response {
+  for (const name of ['ETag', 'Cache-Control', 'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges']) headers.delete(name);
+  return new Response(null, { status: 404, headers });
 }

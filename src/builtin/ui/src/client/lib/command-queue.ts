@@ -1,8 +1,8 @@
 /**
  * A serial queue of commands a page runs on behalf of decisions it has already drawn: each task
  * runs after the one before it has settled, in the order given, so commands that touch the same
- * things never race and an undo always follows what it undoes. Pure: the hook `useCommandQueue`
- * holds one per page.
+ * things never race and an undo always follows what it undoes. Pure: the
+ * kit's `createGuardedCommandQueue` is one that asks before EiN is closed while anything waits or runs.
  *
  * A task waits `queued`, then is `running`; one that succeeds leaves the queue, and one that fails
  * stays `failed` until it is retried (queued again at the end) or dismissed. One still queued can

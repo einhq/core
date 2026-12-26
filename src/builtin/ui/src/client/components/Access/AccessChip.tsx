@@ -1,7 +1,7 @@
 import { Anchor, Badge, Group, Popover, Stack, Text, Tooltip } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
 import { IconEyeOff, IconLock, IconUsers, IconWorld } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NodeOwnership } from '@ein/api';
 import { displayName } from '../../lib/accounts.ts';
 import { type Audience, audienceWords, isHiddenNode, otherGroups, ownershipAudience, ownershipVisibility, type Visibility } from '../../lib/share.ts';
@@ -82,6 +82,7 @@ function namedAudience(audience: Audience, ids: ReturnType<typeof useIdentities>
 export function AccessChip({ path, ownership, compact = false }: { path: string; ownership: NodeOwnership; compact?: boolean }) {
   useSignals();
   const [opened, setOpened] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null);
   const ids = useIdentities();
   const hidden = isHiddenNode(ownership);
   const visibility = ownershipVisibility(ownership, guestBrowsing.value);
@@ -100,6 +101,7 @@ export function AccessChip({ path, ownership, compact = false }: { path: string;
 
   const badge = (
     <Badge
+      ref={chip}
       component='button'
       type='button'
       variant='light'
@@ -114,6 +116,8 @@ export function AccessChip({ path, ownership, compact = false }: { path: string;
 
   const openSettings = () => {
     setOpened(false);
+    // The link goes with the popover: the dialog gives focus back to the chip.
+    chip.current?.focus({ preventScroll: true });
     openAccessModal(path);
   };
 

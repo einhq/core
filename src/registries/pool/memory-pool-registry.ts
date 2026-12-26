@@ -562,6 +562,7 @@ export class MemoryPoolRegistry implements PoolRegistryIf {
     const now = Date.now();
     const offer = req.offer ?? {};
     const kinds = req.kinds && req.kinds.length > 0 ? new Set(req.kinds) : undefined;
+    const except = new Set(req.exceptKinds);
 
     // Exclusivity classes currently held. An expired-but-unswept lease still
     // holds its class: fail-safe, and it matches the PG unique index, which
@@ -579,6 +580,7 @@ export class MemoryPoolRegistry implements PoolRegistryIf {
       if (job.poolId !== poolId || job.state !== 'ready') continue;
       if (job.availableAt.getTime() > now) continue;
       if (kinds && !kinds.has(job.kind)) continue;
+      if (except.has(job.kind)) continue;
       if (job.exclusive && held.has(job.exclusive)) continue;
       if (!matches(job.requires, offer)) continue;
 
