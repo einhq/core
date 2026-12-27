@@ -170,6 +170,9 @@ export const WWW_PATH = `${VAR_PATH}/www`;
  * the store and the image: a folder of the host's keeps them across a new container.
  */
 export const MOD_INSTALL_PATH = `${VAR_PATH}/lib/modules`;
+
+/** What this installation keeps of the repairs it has run (`repairs`). */
+export const REPAIRS_PATH = `${VAR_PATH}/lib/repairs.json`;
 /**
  * Uploads sent in pieces collect here until their last byte arrives, one folder per account by its
  * uid; only the administrator reads it.

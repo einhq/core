@@ -29,6 +29,7 @@ import type {
 import type { PipelineOverview } from '../../../../../lib/api/pipeline.ts';
 import type { Command } from '../../../command.ts';
 import { readPipelineOverview } from '../../pipeline/pipeline-overview.ts';
+import { repairChecks } from '../repairs.ts';
 import { statAllPools } from '../../pool/pool-stat.ts';
 import { listServices } from '../../service/service-list.ts';
 import { LEVELS, readLogLines } from '../../utils/dmesg.ts';
@@ -99,8 +100,8 @@ const SOURCES: Source[] = [
     name: 'health',
     everyMs: 15_000,
     read: async (cmd) => {
-      const [attention, checks, modules] = await Promise.all([readAttention(cmd), serviceChecks(cmd), moduleChecks(cmd)]);
-      return { attention, serviceChecks: checks, moduleChecks: modules };
+      const [attention, checks, modules, repairs] = await Promise.all([readAttention(cmd), serviceChecks(cmd), moduleChecks(cmd), repairChecks(cmd)]);
+      return { attention, serviceChecks: checks, moduleChecks: [...modules, ...repairs] };
     },
   },
   { name: 'gauges', everyMs: 15_000, read: async (cmd) => ({ gauges: await readGauges(cmd) }) },

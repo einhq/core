@@ -171,12 +171,14 @@
   // `src/builtin/` resolve against this map.
   "workspace": ["./modules/*"],
   "tasks": {
-    "test": "deno test --allow-all --parallel src/ modules/",
+    // The parallel tasks make localStorage's database first: test files that make it at the same
+    // moment, where none is yet, fail with "database is locked".
+    "test": "deno eval 'localStorage.length' && deno test --allow-all --parallel src/ modules/",
     "test:one": "deno test --allow-all",
     "test:check": "deno test --no-run src/ modules/",
     // PG tier needs a running postgres (make db); container tier runs inside the EiN image (make container-test)
-    "test:pg": "EIN_TEST_PG=postgres://ein:ein@localhost:5432/ein deno test --allow-all --parallel src/ modules/",
-    "test:coverage": "deno test --allow-all --parallel src/ modules/ --coverage=coverage/ --clean",
+    "test:pg": "deno eval 'localStorage.length' && EIN_TEST_PG=postgres://ein:ein@localhost:5432/ein deno test --allow-all --parallel src/ modules/",
+    "test:coverage": "deno eval 'localStorage.length' && deno test --allow-all --parallel src/ modules/ --coverage=coverage/ --clean",
     "coverage:report": "deno coverage coverage/ --include='src/'",
     "coverage:lcov": "deno coverage coverage/ --lcov --output=coverage.lcov",
     "coverage:html": "deno coverage coverage/ --lcov --output=coverage.lcov && genhtml coverage.lcov -o coverage_html",

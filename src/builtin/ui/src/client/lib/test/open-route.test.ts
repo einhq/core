@@ -20,11 +20,42 @@ Deno.test('open route: a folder key wins over the type, the longest folder over 
   nodeRoutes.value = {};
 });
 
+Deno.test("open route: what is under a folder left out has none, not a shorter folder's nor its type's", () => {
+  nodeRoutes.value = { file: '/files/{path}', '/archive/papers/': '/papers?paper={path}', '/archive/papers/kinds/': false };
+  assertEquals(openRoute('file', '/archive/papers/kinds/letter.yaml'), null);
+  assertEquals(openRoute('file', '/archive/papers/kinds/deep/letter.yaml'), null);
+  assertEquals(openRoute('file', '/archive/papers/2025/bill.pdf'), '/papers?paper=%2Farchive%2Fpapers%2F2025%2Fbill.pdf');
+  assertEquals(openRoute('file', '/archive/papers/2025/kinds/bill.pdf'), '/papers?paper=%2Farchive%2Fpapers%2F2025%2Fkinds%2Fbill.pdf');
+  nodeRoutes.value = {};
+});
+
+Deno.test("open route: a folder's route is for the types it names, and not for what a file keeps in its own folders", () => {
+  nodeRoutes.value = { directory: '/folders/{path}', '/archive/papers/': { route: '/papers?paper={path}', types: ['file'] }, '/etc/things/': '/things/{rest}' };
+  assertEquals(openRoute('file', '/archive/papers/2025/bill.pdf'), '/papers?paper=%2Farchive%2Fpapers%2F2025%2Fbill.pdf');
+  assertEquals(openRoute('directory', '/archive/papers/2025'), null);
+  assertEquals(openRoute('file', '/archive/papers/2025/bill.pdf/metadata/text'), null);
+  assertEquals(openRoute('file', '/archive/papers/2025/bill.pdf/thumbnails/preview.webp'), null);
+  assertEquals(openRoute('file', '/etc/things/hall-light.yaml/metadata/text'), null);
+  assertEquals(openRoute('directory', '/etc/things/mod'), '/things/mod');
+  nodeRoutes.value = {};
+});
+
 Deno.test("share links: a folder's key is for what is under it, of the types it names when it names any", () => {
   shareLinkKinds.value = { album: { shows: 'node' }, '/archive/papers/': { shows: 'node', noun: 'paper', types: ['file'] } };
   assertEquals(shareLinkOf('album', '/archive/albums/Sailing')?.shows, 'node');
   assertEquals(shareLinkOf('file', '/archive/papers/2025/bill.pdf')?.noun, 'paper');
   assertEquals(shareLinkOf('directory', '/archive/papers/2025'), undefined);
   assertEquals(shareLinkOf('file', '/archive/albums/Sailing/a.jpg'), undefined);
+  shareLinkKinds.value = {};
+});
+
+Deno.test('share links: a folder left out gets none, nor does what a file keeps in its own folders', () => {
+  shareLinkKinds.value = { '/archive/papers/': { shows: 'node', types: ['file'] }, '/archive/papers/kinds/': false };
+  assertEquals(shareLinkOf('file', '/archive/papers/kinds/letter.yaml'), undefined);
+  assertEquals(shareLinkOf('file', '/archive/papers/kinds/deep/letter.yaml'), undefined);
+  assertEquals(shareLinkOf('file', '/archive/papers/kinds.pdf')?.shows, 'node');
+  assertEquals(shareLinkOf('file', '/archive/papers/2025/kinds/bill.pdf')?.shows, 'node');
+  assertEquals(shareLinkOf('file', '/archive/papers/bill.pdf/metadata/text'), undefined);
+  assertEquals(shareLinkOf('file', '/archive/papers/bill.pdf/thumbnails/preview.webp'), undefined);
   shareLinkKinds.value = {};
 });

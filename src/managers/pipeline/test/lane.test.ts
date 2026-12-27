@@ -1,7 +1,7 @@
 /**
  * Lanes: work a `lane: 'bulk'` fact starts runs `LANE_OFFSET.bulk` below the normal lane's — its
  * trigger job, its instance (`lane`) and each pooled step — and a normal announcement of the same
- * subject lifts a waiting bulk trigger into the normal lane, run and all. A pool claims normal
+ * subject lifts a waiting bulk trigger, or a bulk run it is folded into, into the normal lane. A pool claims normal
  * work before bulk work, and aging below the gap reorders bulk work among itself only; both pool
  * registries are held to that, the PostgreSQL one in its tier.
  */
@@ -22,6 +22,7 @@ const harness = new SystemTestHarness({ ssh: false, boot: true });
 
 const FACT = 'test.lane.happened';
 const HELD_FACT = 'test.lane.held';
+const FOLDED_FACT = 'test.lane.folded';
 const POOL = `${POOLS_PATH}/lanepool`;
 const TRIGGERS = `${POOLS_PATH}/triggers`;
 
@@ -88,6 +89,7 @@ Deno.test({
   try {
     await client.exec('mkdir -p /work');
     await define('test-lane', ['trigger:', `  on: ${FACT}`, ...steps]);
+    await define('test-lane-folded', ['trigger:', `  on: ${FOLDED_FACT}`, ...steps, 'options:', '  coalesce: rerun']);
     // Held in the trigger pool for a while, so its jobs can be read before they become instances.
     await define('test-lane-held', ['trigger:', `  on: ${HELD_FACT}`, ...steps, 'options:', '  debounceMs: 2500']);
 
@@ -102,6 +104,24 @@ Deno.test({
       assertEquals((await instance('test-lane', normal)).attrs.lane, undefined);
       assertEquals((await stepJob('test-lane', bulk))?.priority, 30 + LANE_OFFSET.bulk);
       assertEquals((await stepJob('test-lane', normal))?.priority, 30);
+    });
+
+    await t.step('a normal trigger folded into a waiting bulk run lifts it, and a bulk one after it changes nothing', async () => {
+      const id = await makeFile('/work/folded.bin');
+      await emit(FOLDED_FACT, '/work/folded.bin', 'bulk');
+      await waitFor(async () => (await stepJob('test-lane-folded', id))?.priority === 30 + LANE_OFFSET.bulk, 'the bulk step pooled');
+      const queued = (await stepJob('test-lane-folded', id))!.id;
+
+      await emit(FOLDED_FACT, '/work/folded.bin');
+      await waitFor(async () => (await stepJob('test-lane-folded', id))?.priority === 30, 'the lifted step job');
+      assertEquals((await stepJob('test-lane-folded', id))!.id, queued, 'the same job');
+      const { attrs } = await instance('test-lane-folded', id);
+      assertEquals([attrs.lane, attrs.rerun?.triggerEvent?.lane], [undefined, undefined]);
+
+      const before = attrs.rerun!.at;
+      await emit(FOLDED_FACT, '/work/folded.bin', 'bulk');
+      await waitFor(async () => (await instance('test-lane-folded', id)).attrs.rerun!.at > before, 'the bulk trigger folded in');
+      assertEquals((await instance('test-lane-folded', id)).attrs.rerun?.triggerEvent?.lane, undefined);
     });
 
     await t.step('a bulk trigger job waits at the offset; a normal announcement lifts it, and its run is in the normal lane', async () => {

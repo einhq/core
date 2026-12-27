@@ -60,20 +60,20 @@ export const onPageChange = (listener: (location: Location, action: NavigationTy
 
 /**
  * Which route opens a node, from every module's `ui.open`: by its type, or by a folder it is under
- * (a key starting with `/`). The shell links what it finds — search results, the header's
+ * (a key starting with `/`), of the types it names when it names any, `false` for a folder left out. The shell links what it finds — search results, the header's
  * completions, the explorer's Open — without knowing whose pages those are. Filled when the
  * manifest is read.
  */
-export const nodeRoutes = signal<Record<string, string>>({});
+export const nodeRoutes = signal<NonNullable<ModuleUi['open']>>({});
 
 /**
  * Which nodes a share link may open, and how, from every module's `ui.shareLinks`: by type, or by
- * a folder a node is under. Filled when the manifest is read.
+ * a folder a node is under, `false` for a folder left out. Filled when the manifest is read.
  */
-export const shareLinkKinds = signal<Record<string, ShareLinkKind>>({});
+export const shareLinkKinds = signal<Record<string, ShareLinkKind | false>>({});
 
 /** How a share link opens a node, as the module whose node it is says. */
-export type ShareLinkKind = NonNullable<ModuleUi['shareLinks']>[string];
+export type ShareLinkKind = Exclude<NonNullable<ModuleUi['shareLinks']>[string], false>;
 
 /** The key of `table` a node is under — the longest folder, else its type — as `ui.open` and `ui.shareLinks` key them. */
 const keyFor = (table: Record<string, unknown>, type: string, path: string): string | undefined => {
@@ -83,12 +83,24 @@ const keyFor = (table: Record<string, unknown>, type: string, path: string): str
   return folder ?? (type in table ? type : undefined);
 };
 
-/** How a share link opens the node, or undefined when no installed module offers a link for it. */
-export const shareLinkOf = (type: string, path: string): ShareLinkKind | undefined => {
-  const key = keyFor(shareLinkKinds.value, type, path);
-  const kind = key === undefined ? undefined : shareLinkKinds.value[key];
-  return kind?.types && !kind.types.includes(type) ? undefined : kind;
+/** What a file keeps in folders of its own: its metadata and renditions. */
+const FILES_OWN = /\/(metadata|thumbnails)\//;
+
+/**
+ * What `table` holds for a node, and under which key: undefined when nothing does, or its folder is
+ * left out, or names types the node is not of. A folder's key is not for what a file under it keeps
+ * in its own folders.
+ */
+const entryFor = <V extends string | { types?: string[] }>(table: Record<string, V | false>, type: string, path: string): { key: string; value: V } | undefined => {
+  const key = keyFor(table, type, path);
+  const value = key === undefined ? undefined : table[key];
+  if (key === undefined || !value) return undefined;
+  if (typeof value !== 'string' && value.types && !value.types.includes(type)) return undefined;
+  return key.startsWith('/') && FILES_OWN.test(path.slice(key.length - 1)) ? undefined : { key, value };
 };
+
+/** How a share link opens the node, or undefined when no installed module offers a link for it. */
+export const shareLinkOf = (type: string, path: string): ShareLinkKind | undefined => entryFor(shareLinkKinds.value, type, path)?.value;
 
 /** Core's own node types the shell names in a sentence, and the patterns of their pages. */
 const CORE_TYPES: Record<string, NodeTypeLook> = {
@@ -123,16 +135,18 @@ const coreRoute = (type: string, path: string): string | null => {
 
 /**
  * The route that opens a node, or null when neither core nor an installed module gives one: the
- * longest folder it is under that a module names, else its type. `{rest}` is the path after that
- * folder without its extension.
+ * longest folder it is under that a module names, which may leave it out (`false`) or be for other
+ * types, else its type. A folder's route is not for what a file under it keeps in its own folders.
+ * `{rest}` is the path after that folder without its extension.
  */
 export const openRoute = (type: string, path: string): string | null => {
   const own = coreRoute(type, path);
   if (own) return own;
-  const key = keyFor(nodeRoutes.value, type, path);
-  const folder = key?.startsWith('/') ? key : undefined;
-  const template = key === undefined ? undefined : nodeRoutes.value[key];
-  if (!template) return null;
+  const entry = entryFor(nodeRoutes.value, type, path);
+  if (!entry) return null;
+  const { key, value } = entry;
+  const template = typeof value === 'string' ? value : value.route;
+  const folder = key.startsWith('/') ? key : undefined;
   const segments = path.split('/');
   const rest = folder ? path.slice(folder.length).replace(/\.[^./]+$/, '') : '';
   return template

@@ -321,7 +321,7 @@ the normal lane, the bulk offset below it for a bulk fact (see Lanes in
 [architecture.md](../architecture.md#lanes)) — and the pool orders `eff_priority DESC, created_at
 ASC`. Within a lane an unfiltered claim is therefore strict global FIFO, which starves one class of
 pipeline systematically rather than randomly: a pipeline triggered by a _domain event_
-(`media-face-assign` on `media.face.detected`, `media-voiceprint` on
+(`media-face-assign` on `media.faces.completed`, `media-voiceprint` on
 `media.transcript.generated`) can only be announced once an upstream step has already run
 on that file, so its job is always younger than the upstream jobs of every file queued
 since. Behind a backlog it is permanently last — measured in production, the oldest 200 ready
@@ -984,9 +984,8 @@ Upload lands: the PUT handler writes size/sha256/mimetype
                 → media-stills, media-fingerprint, media-faces, media-device,
                   plus media-transcribe for video/audio
                     → detect-faces writes <file>/regions/face-N (+ embedding child) for each face passing the quality gate, marks <file> facesAt
-                      → bridge derives media.face.detected (one per face)
-                        → media-face-assign
                       → bridge derives media.faces.completed (also when zero faces)
+                        → media-face-assign, for a file with faces
                         → media-speaker-faces, for a video whose voices are already printed
 ```
 

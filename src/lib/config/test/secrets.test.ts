@@ -15,8 +15,9 @@ import { isSecretKey, serviceKey } from '../read-settings.ts';
 
 const testCtx = createTestContext({ boot: true });
 
-const URL_KEY = 'CFG_EXAMPLE_URL';
-const KEY = 'CFG_EXAMPLE_KEY';
+// Set in the environment, which test files that run in parallel share: names no other file reads.
+const URL_KEY = 'CFG_SECRETS_TEST_URL';
+const KEY = 'CFG_SECRETS_TEST_KEY';
 const SET = 'sk-invented-0123';
 const DEPLOYED = 'sk-deployed-4567';
 

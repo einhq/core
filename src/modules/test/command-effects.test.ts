@@ -13,7 +13,9 @@
 import { assertEquals } from '@std/assert';
 import { type CmdSpec, judgeLine } from '../../client/mod.ts';
 import { createTestContext } from '../../client/testing.ts';
+import { CORE_REPAIRS, validateRepairs } from '../../lib/repairs/mod.ts';
 import { repoModules } from '../repo.ts';
+import type { ModuleManifest } from '../types.ts';
 
 // Every module in the checkout, so a command any of them brings is held to the rule. A core test
 // rather than the assistant's: it is the assistant's reason, but the rule binds every module.
@@ -32,6 +34,14 @@ Deno.test({ name: 'command-effects', sanitizeResources: false, sanitizeOps: fals
 
     await t.step('every command declares its effect', () => {
       assertEquals(specs.filter((spec) => spec.effect !== 'read' && spec.effect !== 'write' && !spec.group).map((spec) => spec.name), []);
+    });
+
+    await t.step('every declared repair is well formed and names a command there is', () => {
+      const names = new Set(specs.map((spec) => spec.name));
+      const ofModules = repoModules().map(({ dir }): ModuleManifest => JSON.parse(Deno.readTextFileSync(`${dir}/mod.json`)));
+      assertEquals(ofModules.flatMap(({ repairs }) => validateRepairs(repairs)), []);
+      const declared = [...CORE_REPAIRS, ...ofModules.flatMap(({ repairs }) => repairs ?? [])];
+      assertEquals(declared.flatMap(({ command, asks }) => [command, asks?.command]).filter((line) => line && !names.has(line.split(' ')[0])), []);
     });
 
     await t.step('every flag says whether it takes a value, which the judge reads the line by', () => {

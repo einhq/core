@@ -65,7 +65,7 @@ type Manifest = {
   name: string;
   imports?: Record<string, string>;
   exports?: Record<string, string>;
-  ui?: { routes?: Record<string, string>; open?: Record<string, string>; shareLinks?: ModuleUi['shareLinks']; workers?: Record<string, string> };
+  ui?: { routes?: Record<string, string>; open?: ModuleUi['open']; shareLinks?: ModuleUi['shareLinks']; workers?: Record<string, string> };
   nodeTypes?: Partial<NodeTypeDoc>[];
 };
 

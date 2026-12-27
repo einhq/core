@@ -357,20 +357,32 @@ files of a module's own that are plain files to the VFS.
 `/etc/automations/hall-light.yaml`, `media%2Fgpu-hot` for a deeper one). The longest folder a node
 is under wins, and wins over its type.
 
+A folder with `false` is left out of a shorter one, for files that are not what its page shows. What is
+under it has no route, not its type's either, so the explorer opens a text file there in the editor:
+
+```json
+"open": { "/archive/documents/": { "route": "/documents?document={path}", "types": ["file"] }, "/archive/documents/types/": false }
+```
+
+A folder's route given as an object is for the node types in `types` alone: a subfolder there has no
+route. What a file keeps in its own `metadata/` and `thumbnails/` has no folder's route either.
+
 ### `ui.shareLinks`
 
 Which nodes the access dialog offers a share link for, keyed as `ui.open` is — a node type, or a
 folder starting and ending with `/`, the longest winning — and how the link opens one:
 
 ```json
-"shareLinks": { "album": { "shows": "node" }, "/archive/dashboards/": { "shows": "account", "noun": "dashboard" }, "/archive/documents/": { "shows": "node", "noun": "document", "types": ["file"] } }
+"shareLinks": { "album": { "shows": "node" }, "/archive/dashboards/": { "shows": "account", "noun": "dashboard" }, "/archive/documents/": { "shows": "node", "noun": "document", "types": ["file"] }, "/archive/documents/types/": false }
 ```
 
 `node` is a link that opens the node and what is below it, for a page that shows nothing from
 elsewhere (an album). `account` is a display link (`share-link create --as`): the page shows what
 other modules hold, so the link shows it as an account the person sharing picks sees it, and the
 dialog asks which. `noun` is what the dialog calls the node, and `types` the node types under the
-folder a link is offered for, when not all are (the files, not the folders they are in). A node no module names gets no link
+folder a link is offered for, when not all are (the files, not the folders they are in). A folder with `false` is left out of the
+links of a shorter one, for files that are not what its page shows, and what a file keeps in its own
+`metadata/` and `thumbnails/` never gets a folder's link. A node no module names gets no link
 in the dialog; `share-link` itself makes one for any node its caller may change.
 
 ## Not in the manifest: the module's folders

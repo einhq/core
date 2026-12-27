@@ -99,7 +99,7 @@ export function embeddingConformanceTests(name: string, setup: () => Promise<Emb
         assertEquals(matches[0].id, 'exact');
       });
 
-      await t.step('findSimilar can return more than the minimum HNSW search breadth', async () => {
+      await t.step('findSimilar returns a wide limit in full', async () => {
         const count = 80;
         for (let i = 0; i < count; i++) {
           await writeEmbedding(registry, `wide-${i}`, 'wide', [1, 0, 0]);

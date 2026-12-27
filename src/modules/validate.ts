@@ -12,6 +12,7 @@ import { canParse, greaterThanRange, parse, parseRange, satisfies, tryParseRange
 import { inRange } from './version.ts';
 import { join } from '@std/path';
 import type { Access } from '../lib/access/mod.ts';
+import { validateRepairs } from '../lib/repairs/mod.ts';
 import type { NodeVFS } from '../vfs/mod.ts';
 import type { CoreFit } from '../lib/api/mod.ts';
 import { awayFolder } from './away.ts';
@@ -130,6 +131,9 @@ const insideModule = (field: string, value: unknown): string | undefined => {
  */
 const ROUTE_PATH = /^(\/(:?[A-Za-z0-9_.~-]+))+$/;
 
+/** Whether `value` is a list of node types, as `ui.open` and `ui.shareLinks` take one. */
+const isTypeList = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.every((type) => typeof type === 'string' && type !== '');
+
 /** A worker's name in `ui.workers` (as module-build checks it). */
 const WORKER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -173,9 +177,13 @@ export const checkUi = (manifest: ModuleManifest): ValidationResult => {
     if (typeof open !== 'object' || open === null || Array.isArray(open)) {
       errors.push(`${manifest.name}: ui.open must map node types to routes`);
     } else {
-      for (const [key, route] of Object.entries(open)) {
+      for (const [key, value] of Object.entries(open)) {
         const folder = key.startsWith('/');
         if (folder && (!key.endsWith('/') || key === '/')) errors.push(`${manifest.name}: ui.open['${key}'] names a folder, so it ends with /`);
+        if (value === false && folder) continue;
+        const typed = folder && typeof value === 'object' && value !== null;
+        const { route, types } = (typed ? value : { route: value }) as { route?: unknown; types?: unknown };
+        if (typed && !isTypeList(types)) errors.push(`${manifest.name}: ui.open['${key}'].types must list node types`);
         const placeholders = folder ? /\{(?!path\}|name\}|parent\}|rest\})/ : /\{(?!path\}|name\}|parent\})/;
         if (typeof route !== 'string' || !route.startsWith('/') || placeholders.test(route)) {
           errors.push(
@@ -192,10 +200,11 @@ export const checkUi = (manifest: ModuleManifest): ValidationResult => {
     } else {
       for (const [key, kind] of Object.entries(shareLinks)) {
         if (key.startsWith('/') && (!key.endsWith('/') || key === '/')) errors.push(`${manifest.name}: ui.shareLinks['${key}'] names a folder, so it ends with /`);
+        if (kind === false && key.startsWith('/')) continue;
         const { shows, noun, types } = (typeof kind === 'object' && kind !== null ? kind : {}) as { shows?: unknown; noun?: unknown; types?: unknown };
         if (shows !== 'node' && shows !== 'account') errors.push(`${manifest.name}: ui.shareLinks['${key}'].shows must be 'node' or 'account'`);
         if (noun !== undefined && (typeof noun !== 'string' || noun === '')) errors.push(`${manifest.name}: ui.shareLinks['${key}'].noun must be a word`);
-        if (types !== undefined && !(Array.isArray(types) && types.length > 0 && types.every((type) => typeof type === 'string' && type !== ''))) {
+        if (types !== undefined && !isTypeList(types)) {
           errors.push(`${manifest.name}: ui.shareLinks['${key}'].types must list node types`);
         }
       }
@@ -276,6 +285,7 @@ export const checkReference = (manifest: ModuleManifest): ValidationResult => {
     if (manifest[field] !== undefined && !Array.isArray(manifest[field])) errors.push(`${manifest.name}: ${field} must be an array`);
   }
   if (errors.length) return { errors, warnings };
+  for (const problem of validateRepairs(manifest.repairs)) warnings.push(`${manifest.name}: ${problem}`);
   for (const problem of validateContributions(contributionsOf(manifest))) warnings.push(`${manifest.name}: ${problem}`);
 
   for (const doc of manifest.nodeTypes ?? []) {

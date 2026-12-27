@@ -7,12 +7,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, isAbsolute, join, normalize, relative } from '@std/path';
 import { ulid } from '@std/ulid';
 import { Access, AccessLevel } from '../lib/access/types.ts';
-import { ADMIN_ACCESS, modeUnder } from '../lib/access/constants.ts';
+import { ADMIN_ACCESS, modeUnder, VISITOR_ATTRS_ATTR } from '../lib/access/constants.ts';
 import { markBelow } from '../lib/access/hidden-below.ts';
 import { matchLinkAccess } from '../lib/access/hidden-links.ts';
+import { isKeptComment, withoutLinks } from '../lib/comments/kept.ts';
 import { DEV_PATH, isTrashPath } from '../lib/paths.ts';
 import type { RelationAttrs } from '../lib/api/relation.ts';
-import { isAdmin, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
+import { isAdmin, isVisitor, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
+import { asksWithheld, readsAsAccount, shownTo, withholdsAttrs, withoutLinkGrant } from '../lib/access/visitor-attrs.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
 import { createSha256, createSha256Stream } from '../lib/hash/mod.ts';
@@ -73,7 +75,7 @@ import {
 } from './assert-access.ts';
 import { NODE_TYPE_DIRECTORY } from './types/directory.ts';
 import { EPHEMERAL_NODE_TYPES } from './types/ephemeral.ts';
-import { FILE_SETTLED_MS, type FileAttrs, isDerivedFile, NODE_TYPE_FILE } from './types/file.ts';
+import { type FileAttrs, isDerivedFile, NODE_TYPE_FILE } from './types/file.ts';
 import { NODE_TYPE_POOL } from './types/pool.ts';
 import { NODE_TYPE_QUEUE } from './types/queue.ts';
 import {
@@ -109,8 +111,12 @@ import type { NodeVFS } from './node-vfs.ts';
 import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeProps, NodeType } from './node.ts';
 import {
   type AggregateBucket,
+  type AttrCondition,
+  type AttrRef,
+  attrRefPaths,
   compareAggregateKeys,
   compareText,
+  isColumnGroup,
   type LinkEntry,
   mergePositionGrids,
   type NodeAggregateQuery,
@@ -174,6 +180,51 @@ const WRITE_TREE_CONCURRENCY = 16;
 
 /** Whom a store counts an aggregate for: nobody in particular for an administrator. */
 const readerOf = (access: Access): { reader?: Access } => bypassesAccess(access) ? {} : { reader: access };
+
+/** The entries of a listing `access` may read, each as it reads it. */
+const readableEntries = <T extends NodeAttrs>(access: Access, listed: NodeChildEntry<T>[]): NodeChildEntry<T>[] =>
+  listed.filter((child) => verifyAccess(access, child.node.props, 'r')).map((child) => {
+    const node = shownTo(access, child.node);
+    return node === child.node ? child : { ...child, node };
+  });
+
+/** The list of the attrs a visitor reads that a node of `type` takes from the folder it is put in: a file or a folder, from a folder that has one. */
+const listFor = (parent: Node, type: NodeType): unknown =>
+  parent.type === NODE_TYPE_DIRECTORY && (type === NODE_TYPE_FILE || type === NODE_TYPE_DIRECTORY) ? parent.attrs[VISITOR_ATTRS_ATTR] : undefined;
+
+/** The top-level attrs that `where` and `refs` read. */
+const namesIn = (where: AttrCondition[] = [], refs: AttrRef[] = []): string[] =>
+  [...where.map((condition) => condition.ref), ...refs].flatMap(attrRefPaths).map(([name]) => name);
+
+/**
+ * `query`, which reads the attrs `names`, as a store that only counts is asked it for `access`, in parts
+ * whose counts add up: for a visitor without the nodes that keep attrs from it, whose counts would
+ * tell them, and for one that reads as an account also those of them the account reads by itself.
+ */
+const withoutKept = <Q extends { where?: AttrCondition[] }>(access: Access, query: Q, names: string[]): { access: Access; query: Q }[] => {
+  if (!asksWithheld(access, names)) return [{ access, query }];
+  const listing = (op: 'missing' | 'exists'): Q => ({ ...query, where: [...query.where ?? [], { ref: VISITOR_ATTRS_ATTR, op }] });
+  return [{ access, query: listing('missing') }, ...(readsAsAccount(access) ? [{ access: withoutLinkGrant(access), query: listing('exists') }] : [])];
+};
+
+/** The buckets of several answers to parts of one aggregate as one's, those of one key added up. */
+const mergeBuckets = (answers: AggregateBucket[][]): AggregateBucket[] => {
+  const merged = new Map<string, AggregateBucket>();
+  for (const bucket of answers.flat()) {
+    const id = JSON.stringify(bucket.key);
+    const running = merged.get(id);
+    if (!running) {
+      merged.set(id, { ...bucket, ...(bucket.counts ? { counts: { ...bucket.counts } } : {}) });
+      continue;
+    }
+    running.count += bucket.count;
+    if (bucket.sum !== undefined) running.sum = (running.sum ?? 0) + bucket.sum;
+    for (const [name, count] of Object.entries(bucket.counts ?? {})) {
+      running.counts = { ...running.counts, [name]: (running.counts?.[name] ?? 0) + count };
+    }
+  }
+  return [...merged.values()];
+};
 
 /** Cycle guard for walking up the hierarchy. */
 const MAX_PATH_DEPTH = 64;
@@ -1707,7 +1758,9 @@ export class LocalNodeVFS implements NodeVFS {
 
   async gridWithin(access: Access, query: PositionGridQuery): Promise<PositionCell[]> {
     validatePositionGrid(query);
-    return await this.gridEverywhere(access, query, await this.excludedRoots(query.notWithin));
+    const asked = withoutKept(access, query, namesIn(query.where, query.firstBy === undefined ? [] : [query.firstBy]));
+    const excluded = await this.excludedRoots(query.notWithin);
+    return mergePositionGrids(await Promise.all(asked.map((part) => this.gridEverywhere(part.access, part.query, excluded))), query.listUpTo);
   }
 
   private async gridEverywhere(access: Access, query: PositionGridQuery, excluded: Map<NodeVFS, NodeId[]>): Promise<PositionCell[]> {
@@ -1868,7 +1921,8 @@ export class LocalNodeVFS implements NodeVFS {
    * A row the caller cannot read, or reach by a path it could walk, is dropped, and the store is
    * asked again from after it. A store keeping reach drops those rows itself (`reader`), so it is
    * asked for what is still wanted; any other is asked for twice that, more while a run of refused
-   * rows goes on, so a feed never ends early behind rows its reader cannot see.
+   * rows goes on, so a feed never ends early behind rows its reader cannot see. A node that keeps
+   * attrs from a visitor (`VISITOR_ATTRS_ATTR`) is no answer to a query by such attrs, which would tell them.
    */
   private async queryStore(access: Access, query: StoreNodeQuery): Promise<NodeQueryEntry[]> {
     const entries: NodeQueryEntry[] = [];
@@ -1876,20 +1930,21 @@ export class LocalNodeVFS implements NodeVFS {
 
     const filtered = !bypassesAccess(access);
     const reached = filtered && this.store.reachable !== undefined;
+    const asksKept = asksWithheld(access, namesIn(query.where, query.orderBy && [query.orderBy.ref]));
     let after = query.after;
     let asked = 0;
     for (;;) {
       const remaining = query.limit - entries.length;
       asked = filtered && !reached ? Math.max(2 * remaining, Math.min(2 * asked, QUERY_BATCH_MAX)) : remaining;
       const rows = await this.store.queryNodes({ ...query, after, limit: asked, ...(reached ? { reader: access } : {}) });
-      const readable = rows.filter((row) => verifyAccess(access, row.node.props, 'r'));
+      const readable = rows.filter((row) => verifyAccess(access, row.node.props, 'r') && !(asksKept && withholdsAttrs(access, row.node)));
 
       // One batched resolution for the whole batch rather than a walk per row.
       const { open } = await this.pathsIn(access, readable.map((row) => row.node.id), reached);
       for (const row of readable) {
         // No reachable path (in a trash, behind a directory the caller cannot pass) drops the row.
         for (const resolved of open.get(row.node.id) ?? []) {
-          entries.push({ id: row.node.id, absPath: resolved.path, node: row.node, sortValue: row.sortValue });
+          entries.push({ id: row.node.id, absPath: resolved.path, node: shownTo(access, row.node), sortValue: row.sortValue });
         }
       }
 
@@ -1939,7 +1994,7 @@ export class LocalNodeVFS implements NodeVFS {
             absPath: entry.path,
             parentId: entry.parentId,
             target: link.props.softlink!,
-            node: link,
+            node: shownTo(access, link),
           });
         }
       }
@@ -1957,7 +2012,7 @@ export class LocalNodeVFS implements NodeVFS {
       for (const link of relative) {
         for (const entry of resolved.get(link.id) ?? []) {
           const target = join(dirname(entry.path), link.props.softlink!);
-          if (points(target)) entries.push({ id: link.id, absPath: entry.path, parentId: entry.parentId, target, node: link });
+          if (points(target)) entries.push({ id: link.id, absPath: entry.path, parentId: entry.parentId, target, node: shownTo(access, link) });
         }
       }
     }
@@ -2089,8 +2144,16 @@ export class LocalNodeVFS implements NodeVFS {
   async aggregate(access: Access, query: NodeAggregateQuery): Promise<AggregateBucket[]> {
     validateAggregateExtras(query);
     const excluded = await this.excludedRoots(query.notWithin);
-    if (query.within !== undefined) return await this.aggregateWithin(access, await this.scopeRoot(access, query.within), query, excluded);
-    return await this.aggregateEverywhere(access, query, excluded);
+    const root = query.within === undefined ? undefined : await this.scopeRoot(access, query.within);
+    const refs = [...query.group.flatMap((group) => isColumnGroup(group) ? [] : [group.ref]), ...[query.sum, query.notWithinBy].filter((ref) => ref !== undefined)];
+    const asked = withoutKept(access, query, namesIn([...query.where ?? [], ...Object.values(query.counts ?? {}).flat()], refs));
+    const answer = (part: { access: Access; query: NodeAggregateQuery }) =>
+      root ? this.aggregateWithin(part.access, root, part.query, excluded) : this.aggregateEverywhere(part.access, part.query, excluded);
+    if (asked.length === 1) return await answer(asked[0]);
+
+    // Whether a bucket counts enough rows is known once its parts are added.
+    const answers = await Promise.all(asked.map((part) => answer({ ...part, query: { ...part.query, minCount: undefined } })));
+    return mergeBuckets(answers).filter((bucket) => bucket.count >= (query.minCount ?? 1)).sort((a, b) => compareAggregateKeys(a.key, b.key));
   }
 
   private async aggregateWithin(access: Access, root: NodeEntry, query: NodeAggregateQuery, excluded: Map<NodeVFS, NodeId[]>): Promise<AggregateBucket[]> {
@@ -2102,21 +2165,9 @@ export class LocalNodeVFS implements NodeVFS {
 
   private async aggregateEverywhere(access: Access, query: NodeAggregateQuery, excluded: Map<NodeVFS, NodeId[]>): Promise<AggregateBucket[]> {
     const { within: _within, notWithin: _notWithin, minCount, ...rest } = query;
-    const merged = new Map<string, AggregateBucket>();
+    let merged: AggregateBucket[] = [];
     const add = (buckets: AggregateBucket[]) => {
-      for (const bucket of buckets) {
-        const id = JSON.stringify(bucket.key);
-        const running = merged.get(id);
-        if (!running) {
-          merged.set(id, { ...bucket, ...(bucket.counts ? { counts: { ...bucket.counts } } : {}) });
-          continue;
-        }
-        running.count += bucket.count;
-        if (bucket.sum !== undefined) running.sum = (running.sum ?? 0) + bucket.sum;
-        for (const [name, count] of Object.entries(bucket.counts ?? {})) {
-          running.counts = { ...running.counts, [name]: (running.counts?.[name] ?? 0) + count };
-        }
-      }
+      merged = mergeBuckets([merged, buckets]);
     };
     const fromMount = async (mount: Mount, floor?: number) => {
       if (!(await this.mountReachable(access, mount))) return [];
@@ -2131,7 +2182,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     // A bucket reaches `minCount` only if the root's store holds at least `minCount` less the most
     // any bucket gathered elsewhere.
-    const gathered = Math.max(0, ...[...merged.values()].map((bucket) => bucket.count));
+    const gathered = Math.max(0, ...merged.map((bucket) => bucket.count));
     const floor = minCount === undefined ? undefined : Math.max(1, minCount - gathered);
     if (rootMount) add(await fromMount(rootMount, floor));
     else if (this.store.groupCount) {
@@ -2140,7 +2191,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     // `sum` stays absent unless it was asked for — a store that does not
     // implement it must not look like one that summed to zero.
-    return [...merged.values()]
+    return merged
       .filter((bucket) => bucket.count >= (minCount ?? 1))
       .map((bucket) => ({ ...bucket, ...(query.sum !== undefined ? { sum: bucket.sum ?? 0 } : {}) }))
       .sort((a, b) => compareAggregateKeys(a.key, b.key));
@@ -2332,7 +2383,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs === this) {
       const node = await this.store.getNode<T>(entry.id);
       assertAccess(access, node, 'r');
-      return node;
+      return shownTo(access, node);
     }
 
     return await entry.vfs.get<T>(access, entry, opts);
@@ -2389,16 +2440,18 @@ export class LocalNodeVFS implements NodeVFS {
     id: NodeId,
     opts?: Pick<ChildrenOptions, 'page' | 'types' | 'attrs'>,
   ): Promise<NodeChildEntry<T>[]> {
-    const readable = (child: NodeChildEntry<T>) => verifyAccess(access, child.node.props, 'r');
-    const read = { ...(opts?.types ? { types: opts.types } : {}), ...(opts?.attrs ? { attrs: opts.attrs } : {}) };
+    const readable = (listed: NodeChildEntry<T>[]) => readableEntries(access, listed);
+    // What a node keeps from a visitor is told by an attr of its own, so that is read too.
+    const attrs = opts?.attrs && isVisitor(access) ? [...opts.attrs, VISITOR_ATTRS_ATTR] : opts?.attrs;
+    const read = { ...(opts?.types ? { types: opts.types } : {}), ...(attrs ? { attrs } : {}) };
     const page = opts?.page;
-    if (!page) return (await this.store.getChildren<T>(id, read)).filter(readable);
+    if (!page) return readable(await this.store.getChildren<T>(id, read));
 
     const result: NodeChildEntry<T>[] = [];
     let after = page.after;
     while (result.length < page.limit) {
       const listed = await this.store.getChildren<T>(id, { page: { limit: page.limit, ...(after !== undefined ? { after } : {}) }, ...read });
-      result.push(...listed.filter(readable));
+      result.push(...readable(listed));
       if (listed.length < page.limit) break;
       after = listed[listed.length - 1].name;
     }
@@ -2447,7 +2500,7 @@ export class LocalNodeVFS implements NodeVFS {
       const listed = ids.filter((id) => !refused.has(id));
       const stored = await this.childrenOf<T>(listed, refused);
       // Without what the caller may not read, as `children` lists it.
-      const readable = listed.map((id) => (stored.get(id) ?? []).filter((child) => verifyAccess(access, child.node.props, 'r')));
+      const readable = listed.map((id) => readableEntries(access, stored.get(id) ?? []));
       const counted = await this.withReadableCounts(access, readable, opts);
       const listings = new Map(listed.map((id, i) => [id, counted[i]]));
 
@@ -2600,7 +2653,7 @@ export class LocalNodeVFS implements NodeVFS {
       const readable: Node<T>[] = [];
       for (const [id, node] of await this.store.getNodes<T>([...pending])) {
         pending.delete(id);
-        if (verifyAccess(access, node.props, 'r')) readable.push(node);
+        if (verifyAccess(access, node.props, 'r')) readable.push(shownTo(access, node));
       }
       const reachable = await this.reachableIds(access, readable.map((node) => node.id));
       for (const node of readable) if (reachable.has(node.id)) result.set(node.id, node);
@@ -3038,7 +3091,9 @@ export class LocalNodeVFS implements NodeVFS {
     assertAccess(access, parent, 'w');
     assertAccess(access, parent, 'x');
 
-    const planned = specs.map((spec) => {
+    const planned = specs.map((given) => {
+      const list = given.props?.softlink ? undefined : listFor(parent, given.type);
+      const spec = list === undefined ? given : { ...given, attrs: { [VISITOR_ATTRS_ATTR]: list, ...given.attrs } as unknown as T };
       const path = join(parentEntry.vfsAbsPath, spec.name);
 
       // Owned by its creator — or, under a file, by that file's owner: the thumbnails, metadata and
@@ -3067,6 +3122,8 @@ export class LocalNodeVFS implements NodeVFS {
         ...spec.props,
       });
       if (isHiddenMode(parent.props.mode) && !props.softlink && (fileOwner === undefined || props.uid === fileOwner)) props.mode |= MODE_HIDDEN;
+      // No share link opens the comments on a node that keeps what is said of it.
+      if (props.acl && isKeptComment({ ...parent, name: basename(parentEntry.vfsAbsPath) }, { ...spec, props })) props.acl = withoutLinks(props.acl);
       assertOwnershipAllowed(access, path, { uid: access.uid, gid }, spec.props);
       assertModeAllowed(access, path, { uid: access.uid, mode: props.mode }, spec.props);
       assertIdentityCreatable(access, path, spec.type);
@@ -3145,7 +3202,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (dir.type !== NODE_TYPE_DIRECTORY) throw new NodeInvalidOperationError(`'${entry.absPath || entry.vfsAbsPath}' is not a directory`);
 
     const mounted = this.mountpoints.some((m) => isPathWithin(m.point.vfsAbsPath, entry.vfsAbsPath));
-    if (!this.store.writeTree || !bypassesAccess(access) || mounted || isHiddenMode(dir.props.mode)) {
+    if (!this.store.writeTree || !bypassesAccess(access) || mounted || isHiddenMode(dir.props.mode) || dir.attrs[VISITOR_ATTRS_ATTR] !== undefined) {
       return await this.writeTreeByNode(access, entry.vfsAbsPath, entries, opts?.written);
     }
 
@@ -3865,7 +3922,7 @@ export class LocalNodeVFS implements NodeVFS {
         // A path-addressed store gives the node a new id at its new path
         const movedId = this.store.pathAddressed ? (await this.store.getChildLinks(newParent.id, { name: newName }, mut.tx))[0]?.id ?? childEntry.id : childEntry.id;
         const unmarked = await this.store.getNode<T>(movedId, mut.tx);
-        const movedNode = (await this.hideMoved<T>(mut, access.uid, [{ node: unmarked, oldParent, newParent }])).get(movedId) ?? unmarked;
+        const movedNode = (await this.takeFolders<T>(mut, access.uid, [{ node: unmarked, oldParent, newParent }])).get(movedId) ?? unmarked;
 
         // Build old and new VFS paths
         const oldPath = join(oldParentEntry.vfsAbsPath, oldName);
@@ -3904,24 +3961,30 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
-   * Hide what a move brings into a hidden folder, as what is made in one is: the moved nodes
+   * Give what a move brings into a folder what is given to what is made there: hidden in a hidden
+   * folder, and with the attrs a visitor reads listed in one that lists them. The moved nodes
    * themselves, under the move's locks, whoever owns them. Left as they are: a softlink, which has
    * the access its target calls for, and a node with another hard link, which may be in sight
    * elsewhere. What they hold follows once the move is made (`settleHidden`).
    *
-   * @returns the nodes that were hidden, by id.
+   * @returns the nodes that were changed, by id.
    */
-  private async hideMoved<T extends NodeAttrs>(
+  private async takeFolders<T extends NodeAttrs>(
     mut: Mutation,
     uid: UserId,
     moves: { node: Node<T>; oldParent: Node; newParent: Node }[],
   ): Promise<Map<NodeId, Node<T>>> {
-    const due = moves.filter(({ node, oldParent, newParent }) =>
-      oldParent.id !== newParent.id && isHiddenMode(newParent.props.mode) && !isHiddenMode(node.props.mode) && !node.props.softlink
-    );
+    const due = moves.filter(({ node, oldParent, newParent }) => oldParent.id !== newParent.id && !node.props.softlink).map(({ node, newParent }) => {
+      const list = node.attrs[VISITOR_ATTRS_ATTR] === undefined ? listFor(newParent, node.type) : undefined;
+      return {
+        id: node.id,
+        ...(isHiddenMode(newParent.props.mode) && !isHiddenMode(node.props.mode) ? { props: { mode: node.props.mode | MODE_HIDDEN } } : {}),
+        ...(list !== undefined ? { attrs: { [VISITOR_ATTRS_ATTR]: list } as unknown as NodeAttrsUpdate<T> } : {}),
+      };
+    }).filter((change) => change.props || change.attrs);
     if (due.length === 0) return new Map();
-    const names = await this.linkCountsIn(due.map(({ node }) => node.id), mut.tx);
-    const changes = due.filter(({ node }) => (names.get(node.id) ?? 1) <= 1).map(({ node }) => ({ id: node.id, props: { mode: node.props.mode | MODE_HIDDEN } }));
+    const names = await this.linkCountsIn(due.map(({ id }) => id), mut.tx);
+    const changes = due.filter(({ id }) => (names.get(id) ?? 1) <= 1);
     return await this.writeEach<T>(mut, uid, changes, (_id, error) => {
       throw error;
     });
@@ -4379,9 +4442,9 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * A chunk's moves, under its locks and in its transaction. Every check comes before the first
-   * write — `rename`'s on each move, then the names to be replaced, then the links to re-point — so
-   * a refusal leaves nothing half done even in a store without transactions. A move that fails a
-   * check is put in `refused` and left out; a link that fails one throws, failing the chunk.
+   * write — `rename`'s on each move, then the names to be replaced, then that the lock set holds the
+   * links to re-point — so a refusal leaves nothing half done even in a store without transactions.
+   * A move that fails a check is put in `refused` and left out; a stale lock set throws, failing the chunk.
    *
    * @returns the moves made, by index.
    */
@@ -4489,7 +4552,7 @@ export class LocalNodeVFS implements NodeVFS {
       moved = new Map(accepted.map((move) => [move.index, read.get(ids.get(move.index)!) ?? move.node]));
     }
 
-    const hidden = await this.hideMoved<T>(mut, access.uid, accepted.map((move) => ({ ...move, node: moved.get(move.index)! })));
+    const hidden = await this.takeFolders<T>(mut, access.uid, accepted.map((move) => ({ ...move, node: moved.get(move.index)! })));
 
     const relinked = new Map<number, number>();
     if (relinks.length > 0) {
@@ -4531,9 +4594,10 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * The links a chunk's moves re-point, read again under its transaction: each must be one the
-   * lock set holds, or the set is stale, and one the caller may write, or the chunk fails. The
-   * softlink takes the longest moved source it starts with; a relation link's `peerLink` follows
-   * the same moves, also where the other half it names is what moved.
+   * lock set holds, or the set is stale. A link follows whoever owns it: it still leads to the
+   * same node, so nobody gains or loses anything by it, and the right to make the move is all that
+   * is asked (EIN-2476). The softlink takes the longest moved source it starts with; a relation
+   * link's `peerLink` follows the same moves, also where the other half it names is what moved.
    */
   private async relinksFor<T extends NodeAttrs>(access: Access, mut: Mutation, moves: AcceptedMove<T>[], { linkIds, peerIds }: MovePlan): Promise<Relink[]> {
     if (!this.store.findSoftlinksUnder) return [];
@@ -4549,11 +4613,11 @@ export class LocalNodeVFS implements NodeVFS {
       const relation = (link.attrs as RelationAttrs).relation;
       const peer = relation?.peerLink ? where(relation.peerLink) : undefined;
       if (!target && !peer) continue;
-      assertAccess(access, link, 'w');
 
       relinks.push({
         link,
-        move: target?.move,
+        // A link the caller may not read follows without being counted, which would tell of it.
+        move: verifyAccess(access, link.props, 'r') ? target?.move : undefined,
         change: {
           id: link.id,
           ...(target ? { props: { softlink: target.path } } : {}),
@@ -5539,17 +5603,15 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * The attrs of the volatile file `plan` copies, of which `copied` bytes were read, when its bytes are
-   * not as long as its node says, or as it had them before it was marked lost. Undefined for one written
-   * since the copy was planned, whose new content was read, and for one that is not marked and that
-   * someone may be writing now, whose node is yet to be told its size.
+   * not as long as its node says, or as it had them before it was marked lost. Undefined when they are,
+   * as for one written since the copy was planned, whose new content was read. How lately the bytes
+   * changed does not count: a writer still at it writes the source, never the copy.
    */
   private async cutShort(access: Access, plan: CopyPlan, vfs: NodeVFS, copied: number): Promise<FileAttrs | undefined> {
     if (!this.isVolatile(plan.node)) return undefined;
     const { id, attrs } = await vfs.get<FileAttrs>(access, plan.sourcePath, { follow: false });
     if (id !== plan.node.id || !(attrs.size || attrs.lostAt) || copied === (attrs.size || attrs.lostSize)) return undefined;
-    if (!attrs.size) return attrs;
-    const stat = (await vfs.statMany(access, [id])).get(id);
-    return stat?.status === 'fulfilled' && Date.now() - ((stat.value as FileStat).mtime ?? 0) > FILE_SETTLED_MS ? attrs : undefined;
+    return attrs;
   }
 
   /** Copy file content from source to destination by streaming, and answer how many bytes that was. */

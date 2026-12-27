@@ -4,7 +4,8 @@
  * off. A check that met a file being written is not whole. Originals, versions and
  * the renditions whose bytes are there are left as they are; a dry run marks nothing, a folder
  * that cannot be written marks nothing, and `--if-due` looks again only a week after, or where the
- * folder has no record of a check. Until a lost or cut rendition is marked, a copy of its photo marks its own.
+ * folder has no record of a check. Until a lost or cut rendition is marked, a copy of its photo marks its own,
+ * also one cut just now, which a check leaves as being written.
  */
 
 import { assert, assertEquals, assertMatch, assertRejects } from '@std/assert';
@@ -88,7 +89,7 @@ for (const rootMount of [false, true]) {
         await Deno.remove(await stored('/p/versions/boat.raw'));
       });
 
-      await t.step('a rendition cut short is marked lost in the copy, marked itself or not, and one being written is not', async () => {
+      await t.step('a rendition cut short is marked lost in the copy, marked itself or not, or changed just now', async () => {
         await make('/album/boat.jpg', { mimetype: 'image/jpeg' });
         const { id } = await get('/album/boat.jpg');
         for (const name of ['kept', 'cut', 'empty', 'cut-now']) await make(`/album/boat.jpg/thumbnails/${name}.avif`, { mimetype: 'image/avif', sourceId: id });
@@ -96,17 +97,15 @@ for (const rootMount of [false, true]) {
         await cut('/album/boat.jpg/thumbnails/empty.avif', 1, '');
         await cut('/album/boat.jpg/thumbnails/cut-now.avif', 0);
         await cmd.shouldSucceed('cp -r /album /album2');
-        for (const name of ['cut', 'empty']) {
+        for (const name of ['cut', 'empty', 'cut-now']) {
           const source = (await get(`/album/boat.jpg/thumbnails/${name}.avif`)).attrs;
           const { attrs } = await get(`/album2/boat.jpg/thumbnails/${name}.avif`);
           assertEquals([source.size, source.lostAt], [9, undefined], name);
           assertEquals([attrs.size, attrs.lostSize, attrs.sha256], [0, 9, source.sha256], name);
           assertMatch(attrs.lostAt!, /^\d{4}-/);
         }
-        for (const [name, size] of [['kept', 9], ['cut-now', 3]]) {
-          const { attrs } = await get(`/album2/boat.jpg/thumbnails/${name}.avif`);
-          assertEquals([attrs.size, attrs.lostAt], [size, undefined], `${name}`);
-        }
+        const kept = (await get('/album2/boat.jpg/thumbnails/kept.avif')).attrs;
+        assertEquals([kept.size, kept.lostAt], [9, undefined]);
 
         // Marked, as a check leaves them: one still cut, and one whose bytes are there again.
         for (const name of ['cut', 'kept']) {

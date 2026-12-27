@@ -66,6 +66,7 @@ export const hiddenRepair = async (cmd: Command): CmdReturn => {
         `${answer.failed > 0 ? `, ${answer.failed} failed` : ''}${apply ? '' : ' (dry run; --apply does it)'}`,
     );
   }
+  if (interrupt.signal.aborted) return 130;
   return answer.failed > 0 ? 1 : 0;
 };
 

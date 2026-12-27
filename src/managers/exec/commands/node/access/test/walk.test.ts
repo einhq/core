@@ -96,6 +96,40 @@ Deno.test('recursive access walk', async (t) => {
       assertEquals(await mode('/lent'), 0o744);
     });
 
+    await t.step("someone else's softlink in the caller's file stays open, and a closed one is opened when its target is theirs to read", async () => {
+      const props = { uid: OWNER.uid, gid: OWNER.gid };
+      const linkMode = async (name: string) => (await vfs.get(ADMIN_ACCESS, `/shot.jpg/${name}`, { readlink: true })).props;
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'camera', { props: { mode: 0o755 } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'secret', { props: { mode: 0o700 } });
+      await vfs.create(ADMIN_ACCESS, 'file', '/', 'shot.jpg', { props: { ...props, mode: 0o750 } });
+      const link = (name: string, softlink: string, mode: number, uid = 0) =>
+        vfs.create(ADMIN_ACCESS, 'softlink', '/shot.jpg', name, { props: { uid, gid: 0, mode, softlink } });
+      await link('open', '/camera', 0o777);
+      await link('closed', '/camera', 0o700);
+      await link('secret', '/secret', 0o700);
+      await link('own', '/camera', 0o777, OWNER.uid);
+
+      const alone = await applySubtree(vfs, OWNER, '/shot.jpg', { props: { mode: 0o700 } }, { recursive: true });
+      assertEquals([alone.updated, alone.failed], [4, 1]);
+      assertEquals([(await linkMode('open')).mode, (await linkMode('open')).uid], [0o777, 0]);
+      assertEquals([(await linkMode('closed')).mode, (await linkMode('closed')).uid], [0o777, 0]);
+      assertEquals((await linkMode('secret')).mode, 0o700);
+      assertEquals((await linkMode('own')).mode, 0o700);
+      assertEquals(await mode('/shot.jpg'), 0o700);
+
+      // Shared again, and by an administrator: nothing in the photo is left behind.
+      const shared = await applySubtree(vfs, OWNER, '/shot.jpg', { props: { mode: 0o750, gid: 4000 } }, { recursive: true });
+      assertEquals([shared.updated, shared.failed], [4, 1]);
+      assertEquals([(await linkMode('closed')).mode, (await linkMode('closed')).gid], [0o777, 4000]);
+
+      // Opening a link gives it nothing else: the caller may not give things to others.
+      await vfs.updateEach(ADMIN_ACCESS, [{ ref: '/shot.jpg/closed', readlink: true, props: { mode: 0o700 } }]);
+      await applySubtree(vfs, OWNER, '/shot.jpg', { props: { mode: 0o750, gid: 4000, acl: [{ gid: 4000, mode: 0o7 }] } }, { recursive: true });
+      assertEquals([(await linkMode('closed')).mode, (await linkMode('closed')).acl ?? []], [0o777, []]);
+      await applySubtree(vfs, ADMIN_ACCESS, '/shot.jpg', { props: { mode: 0o700 } }, { recursive: true });
+      assertEquals((await linkMode('open')).mode, 0o777);
+    });
+
     await t.step('many roots are one walk: each counted to its own root, and one that fails fails alone', async () => {
       await vfs.create(ADMIN_ACCESS, 'directory', '/', 'roots', { props: { mode: 0o777 } });
       for (const name of ['a.jpg', 'b.jpg']) {

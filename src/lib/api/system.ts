@@ -158,6 +158,22 @@ export type HealthCheck = {
   service?: string;
 };
 
+/** `repairs list`: what mends data an earlier release stored wrong, and how it went on this installation. */
+export type RepairEntry = {
+  /** `<core or the module>/<id>`. */
+  name: string;
+  description: string;
+  command: string;
+  /** `asks` is the administrator's to decide on; `failed` has been tried as often as it is by itself. */
+  state: 'waiting' | 'running' | 'done' | 'asks' | 'failed' | 'skipped';
+  /** When it came to that state, or was last tried, in epoch ms; absent before the first time. */
+  at?: number;
+  /** How much there is to mend, for one that asks. */
+  count?: number;
+  /** The last line it said. */
+  said?: string;
+};
+
 /**
  * `health`: is the system fine and keeping up, in one word, and the checks that word comes from.
  *

@@ -15,7 +15,8 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import type { CommentEntry } from '../../../../lib/api/comments.ts';
 
-import { COMMENT_MIMETYPE, commentAuthors, COMMENTS_DIR, readComments } from '../../../../lib/comments/mod.ts';
+import { keepsWords, withoutLinks } from '../../../../lib/comments/kept.ts';
+import { COMMENT_MIMETYPE, commentAccess, commentAuthors, COMMENTS_DIR, readComments } from '../../../../lib/comments/mod.ts';
 
 const USAGE = 'Usage: comment <list|add|remove> <path> [--body <text>|-] [<slug>]';
 
@@ -41,14 +42,18 @@ const commentAdd = async (cmd: Command, path: string, body: string): Promise<num
     await cmd.writeError(`comment: ${path}: not found\n`);
     return 1;
   }
+  const on = await cmd.sys.vfs.get(cmd.access, path);
 
   const bytes = new TextEncoder().encode(body);
   const slug = ulid();
   const uid = cmd.access.uid;
 
-  await cmd.sys.vfs.ensure(cmd.access, NODE_TYPE_DIRECTORY, path, COMMENTS_DIR);
+  const folder = await cmd.sys.vfs.ensure(cmd.access, NODE_TYPE_DIRECTORY, path, COMMENTS_DIR);
+  // Such a folder made by core up to 0.3.17 may have a link's entry.
+  const shared = keepsWords(on) ? { ...folder.props, acl: withoutLinks(folder.props.acl ?? []) } : folder.props;
   await cmd.sys.vfs.create(cmd.access, NODE_TYPE_FILE, `${path}/${COMMENTS_DIR}`, slug, {
-    props: { uid, mode: 0o664, tier: 'db' },
+    // A list always, an empty one too: without one the comment would take the folder's, a link's entry with it.
+    props: { uid, acl: [], ...commentAccess(uid, on.props, shared), tier: 'db' },
     attrs: { name: slug, mimetype: COMMENT_MIMETYPE, size: bytes.length },
   });
 

@@ -1,12 +1,15 @@
 import { basename, dirname, join, resolve } from '@std/path';
-import { isAdmin, isPinned } from '../../../../../lib/access/mod.ts';
+import { isAdmin, isPinned, verifyAccess } from '../../../../../lib/access/mod.ts';
 import type { Access } from '../../../../../lib/access/mod.ts';
+import { isKeptComment, keepsWords, withoutLinks } from '../../../../../lib/comments/kept.ts';
+import { COMMENTS_DIR, isComment, withCommentedOwner } from '../../../../../lib/comments/mod.ts';
 import { matchLinkAccess } from '../../../../../lib/access/hidden-links.ts';
 import { isHiddenMode, MODE_HIDDEN, type ModeACL } from '../../../../../lib/mode/mod.ts';
 import { isPathWithin } from '../../../../../vfs/audit.ts';
 import { assertAccess, MODE_OWNER_BITS } from '../../../../../vfs/mod.ts';
+import { NODE_TYPE_DIRECTORY } from '../../../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../../../vfs/types/file.ts';
-import type { Node, NodeAttrsUpdate, NodeEntry, NodeId, NodePath, NodePropsUpdate, NodeResolveOptions, NodeVFS } from '../../../../../vfs/mod.ts';
+import type { Node, NodeAttrsUpdate, NodeChildEntry, NodeEntry, NodeId, NodePath, NodePropsUpdate, NodeResolveOptions, NodeVFS } from '../../../../../vfs/mod.ts';
 
 /** What one node in the subtree could not be given. */
 type SubtreeFailure = {
@@ -77,26 +80,45 @@ const LIST_MIN_ROOTS = 4;
  */
 const LIST_RATIO = 16;
 
+/** The mode of a softlink that holds nothing back: what it sits in says who comes as far as it. */
+const OPEN_LINK_MODE = 0o777;
+
+/** What a node is known to have before it is written. */
+type OwnAccess = { acl?: readonly ModeACL[]; mode?: number; uid?: number; isLink?: boolean; isOthersLink?: boolean; commentedOwner?: number; isKept?: boolean };
+
 /**
  * What one node is written with: the change's props, and its own list and mode edited when the change
  * edits them. The node keeps its own hidden bit whatever mode the change gives, unless the change
  * hides or shows it (`hidden`), which a softlink below the root (`isLink`) never is by the walk: it has
- * the access its target calls for (`matchLinkAccess`). With `keepOwnerBits` the node keeps its owner's bits, sticky bit and
+ * the access its target calls for (`matchLinkAccess`). A link of someone else's than the folder or file
+ * it is in (`isOthersLink`) is open whatever mode the change gives. A comment keeps the entry of the owner
+ * of what it is on (`commentedOwner`) whatever list the change gives, and no share link's entry when it is on a
+ * node that keeps what is said of it from visitors (`isKept`). With `keepOwnerBits` the node keeps its owner's bits, sticky bit and
  * hidden bit whatever the change gives, as those are its owner's to change.
  */
-const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?: number; isLink?: boolean }, keepOwnerBits: boolean): NodePropsUpdate | undefined => {
+const propsFor = (change: SubtreeChange, own: OwnAccess, keepOwnerBits: boolean): NodePropsUpdate | undefined => {
   let props = !change.acl && !change.mode ? change.props : {
     ...change.props,
     ...(change.acl ? { acl: change.acl(own.acl ?? []) } : {}),
     ...(change.mode && own.mode !== undefined ? { mode: change.mode(own.mode) } : {}),
   };
+  if (props?.acl && own.commentedOwner !== undefined && own.uid !== undefined && props.uid === undefined) {
+    props = { ...props, acl: withCommentedOwner(props.acl, own.uid, own.commentedOwner) };
+  }
+  if (props?.acl && own.isKept) props = { ...props, acl: withoutLinks(props.acl) };
   if (own.mode !== undefined && (props?.mode !== undefined || change.hidden !== undefined)) {
     const hidden = change.hidden === undefined || own.isLink ? own.mode & MODE_HIDDEN : change.hidden ? MODE_HIDDEN : 0;
     props = { ...props, mode: ((props?.mode ?? own.mode) & ~MODE_HIDDEN) | hidden };
   }
+  if (own.isOthersLink && props?.mode !== undefined) return { ...props, mode: props.mode | OPEN_LINK_MODE };
   if (!keepOwnerBits || props?.mode === undefined || own.mode === undefined) return props;
   return { ...props, mode: (own.mode & MODE_OWNER_BITS) | (props.mode & ~MODE_OWNER_BITS) };
 };
+
+/** Whether a change of access lists leaves a comment no share link opens as it is, so that nobody is told it failed there. */
+const leavesKept = (change: SubtreeChange, own: OwnAccess): boolean =>
+  own.isKept === true && change.acl !== undefined && !change.props && !change.mode && change.hidden === undefined &&
+  JSON.stringify(propsFor(change, own, false)?.acl) === JSON.stringify(own.acl ?? []);
 
 /**
  * Apply a props change to a node and, with `recursive`, to everything below it.
@@ -115,6 +137,12 @@ const propsFor = (change: SubtreeChange, own: { acl?: readonly ModeACL[]; mode?:
  *   The root is exempt: a pin defends against a change from above, not against
  *   being the subject of one. A softlink hidden with the hidden node it leads
  *   to is passed over the same way.
+ *
+ * A softlink someone else owns than what it is in, as a photo's to its camera, which the pipeline
+ * makes and an administrator's writes have to trust, is left open to all by a change of mode, whoever
+ * makes it: closed, it would be closed to the photo's owner too, and stay so once the photo is
+ * shared again. Who comes as far as the link is what it is in to say. One found closed in the
+ * caller's own folder or file is opened again, when they may read what it leads to.
  *
  * The writes go through `updateMany`, which takes them a batch of locks and one
  * transaction at a time — never one transaction for the subtree.
@@ -200,8 +228,19 @@ export const applySubtrees = async (
     uid?: number;
     count?: number;
     isLink?: boolean;
+    isOthersLink?: boolean;
+    /** Closed to the caller, whose folder or file it is in: written as the administrator. */
+    isClosed?: boolean;
     isFile?: boolean;
     inFile?: boolean;
+    /** Of a comments folder: the owner of what its comments are on. */
+    commentsOf?: number;
+    /** The same, of a comment in one. */
+    commentedOwner?: number;
+    /** One that keeps what is said of it from visitors: its type and attributes. */
+    keeper?: Pick<Node, 'type' | 'attrs'>;
+    /** The comments on such a one, and what is below them: no share link opens them. */
+    isKept?: boolean;
   };
   const targets: Target[] = [];
   // What the hidden links passed over lead to: shown again, a folder may hold links marked with it.
@@ -215,15 +254,25 @@ export const applySubtrees = async (
     // Writing it once is also the correct answer: there is one node, not one
     // per path.
     const seen = new Set<NodeId>(roots.map((root) => root.node.id));
+    const opensLinks = change.props?.uid === undefined && (change.mode !== undefined || change.props?.mode !== undefined);
 
     const counts = await Promise.all(roots.map((root) => vfs.childCount(access, root.entry, { all: true }).catch(() => undefined)));
     // A root with nothing below it is not listed: listing takes execute, which a plain file lacks.
     let level: Target[] = roots
-      .map((root, i) => ({ root: root.index, entry: root.entry, path: rootPaths[root.index], count: counts[i], inFile: root.node.type === NODE_TYPE_FILE }))
+      .map((root, i) => ({
+        root: root.index,
+        entry: root.entry,
+        path: rootPaths[root.index],
+        uid: root.node.props.uid,
+        count: counts[i],
+        inFile: root.node.type === NODE_TYPE_FILE,
+        keeper: keepsWords(root.node) ? root.node : undefined,
+      }))
       .filter((root) => root.count !== 0);
 
     while (level.length > 0 && !signal?.aborted) {
       const listings = await vfs.childrenMany(access, level.map((dir) => dir.entry), { all: true });
+      const closed = opensLinks ? await closedLinks(vfs, access, level.map(({ entry, uid, count }, i) => ({ entry, uid, count, listing: listings[i] }))) : new Map();
       const next: Target[] = [];
 
       for (const [i, listing] of listings.entries()) {
@@ -237,12 +286,13 @@ export const applySubtrees = async (
 
         // A listing leaves out the children the caller may not read. They are left as they are,
         // and counted, so the answer does not read as though the whole subtree changed.
-        const hidden = (dir.count ?? 0) - listing.value.length;
+        const opened: NodeChildEntry[] = closed.get(i) ?? [];
+        const hidden = (dir.count ?? 0) - listing.value.length - opened.length;
         if (hidden > 0) {
           fail(dir.root, dir.path, `${hidden} ${hidden === 1 ? 'child' : 'children'} the caller may not read left unchanged`, hidden);
         }
 
-        for (const child of listing.value) {
+        for (const child of [...listing.value, ...opened]) {
           const absPath = join(dir.entry.absPath, child.name);
 
           if (mounted.has(absPath)) {
@@ -274,8 +324,14 @@ export const applySubtrees = async (
             uid: child.node.props.uid,
             count: child.childCount,
             isLink: child.node.props.softlink !== undefined,
+            isOthersLink: opensLinks && child.node.props.softlink !== undefined && child.node.props.uid !== dir.uid,
+            isClosed: opened.includes(child),
             isFile: child.node.type === NODE_TYPE_FILE && !dir.inFile,
             inFile: dir.inFile || child.node.type === NODE_TYPE_FILE,
+            commentsOf: child.name === COMMENTS_DIR && child.node.type === NODE_TYPE_DIRECTORY ? dir.uid : undefined,
+            commentedOwner: isComment(child.node) ? dir.commentsOf : undefined,
+            keeper: keepsWords(child.node) ? { type: child.node.type, attrs: child.node.attrs } : undefined,
+            isKept: dir.isKept || (dir.keeper !== undefined && isKeptComment({ ...dir.keeper, name: basename(dir.entry.absPath) }, { ...child.node, name: child.name })),
           };
           targets.push(target);
 
@@ -316,7 +372,7 @@ export const applySubtrees = async (
   // by someone who may write the subtree reaches the group's and everyone else's bits of all of it,
   // as **Can edit** sharing an album of everyone's pictures does. A root is written as asked and
   // refused if that changes its owner's bits: it is the node the caller named.
-  const batchesOf = <T>(items: T[], own: (item: T) => { acl?: readonly ModeACL[]; mode?: number; uid?: number; isLink?: boolean }, descendants: boolean) => {
+  const batchesOf = <T>(items: T[], own: (item: T) => OwnAccess, descendants: boolean) => {
     const batches = new Map<string, { props?: NodePropsUpdate; items: T[] }>();
     for (const item of items) {
       const node = own(item);
@@ -343,8 +399,14 @@ export const applySubtrees = async (
     if (change.hidden === false && before !== undefined && isHiddenMode(before) && !isHiddenMode(after)) results[root].unhidden++;
   };
 
-  for (const batch of batchesOf(targets.filter((target) => written.has(target.root)), (target) => target, true)) {
-    const settled = await vfs.updateMany(writer, batch.items.map((target) => target.entry), { props: batch.props, guard, signal });
+  const reached = targets.filter((target) => written.has(target.root) && !leavesKept(change, target));
+  const batches = [
+    ...batchesOf(reached.filter((target) => !target.isClosed), (target) => target, true).map((batch) => ({ ...batch, writer, guard })),
+    // As the administrator, so with nothing but that mode: a group or a list is the caller's to give only where they may write.
+    { props: { mode: OPEN_LINK_MODE }, items: reached.filter((target) => target.isClosed), writer: { ...access, admin: true }, guard: undefined },
+  ];
+  for (const batch of batches) {
+    const settled = await vfs.updateMany(batch.writer, batch.items.map((target) => target.entry), { props: batch.props, guard: batch.guard, signal });
 
     settled.forEach((outcome, i) => {
       const target = batch.items[i];
@@ -388,6 +450,42 @@ export const applySubtrees = async (
 
   for (const index of written) outcomes[index] = { status: 'fulfilled', value: results[index] };
   return outcomes;
+};
+
+/**
+ * The softlinks of someone else's in the caller's own folders and files (`dirs`) that their listings
+ * leave out, by the folder's place in `dirs`. Only those that lead to what the caller may read: a link
+ * that names something they may not see stays as closed as it is, as does a hidden or a pinned one.
+ */
+const closedLinks = async (
+  vfs: NodeVFS,
+  access: Access,
+  dirs: { entry: NodeEntry; uid?: number; count?: number; listing: PromiseSettledResult<NodeChildEntry[]> }[],
+): Promise<Map<number, NodeChildEntry[]>> => {
+  const found = new Map<number, NodeChildEntry[]>();
+  if (isAdmin(access)) return found;
+  const short = dirs.flatMap(({ entry, uid, count, listing }, i) =>
+    uid === access.uid && listing.status === 'fulfilled' && (count ?? 0) > listing.value.length
+      ? [{ i, entry, listed: new Set(listing.value.map((child) => child.node.id)) }]
+      : []
+  );
+  if (short.length === 0) return found;
+
+  const whole = await vfs.childrenMany({ ...access, admin: true }, short.map((dir) => dir.entry), { all: true });
+  for (const [at, { i, entry, listed }] of short.entries()) {
+    const listing = whole[at];
+    if (listing.status === 'rejected') continue;
+    const links = listing.value.filter(({ node }) =>
+      node.props.softlink && node.props.uid !== access.uid && !listed.has(node.id) && !isPinned(node) && !isHiddenMode(node.props.mode)
+    );
+    const readable = await Promise.all(links.map(async ({ node }) => {
+      const target = await vfs.get(access, resolve(entry.absPath, node.props.softlink!)).catch(() => undefined);
+      return target !== undefined && verifyAccess(access, target.props, 'r');
+    }));
+    const kept = links.filter((_, n) => readable[n]);
+    if (kept.length > 0) found.set(i, kept);
+  }
+  return found;
 };
 
 /**

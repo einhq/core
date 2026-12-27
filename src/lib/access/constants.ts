@@ -74,3 +74,11 @@ export const GUEST_ACCESS: Access = {
  * stay private inside an album that is otherwise shared.
  */
 export const ACCESS_PINNED_ATTR = 'accessPinned';
+
+/**
+ * Node attr that names the attributes someone who has not signed in, whoever holds a share link
+ * among them, reads of the node besides what its content is served by; the others are left out for
+ * them. Without it a visitor who reads the node reads them all.
+ * A file or a folder that is made in a folder with it, or moved there without one, takes the folder's.
+ */
+export const VISITOR_ATTRS_ATTR = 'visitorAttrs';

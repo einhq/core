@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.54
+MODULE_API_VERSION 0.16.60
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -781,7 +781,7 @@ src/builtin/ui/src/client/signals/mod.ts PickerOutcome 2d4dd14b085d
 src/builtin/ui/src/client/signals/mod.ts ProgressToast b1aaaa56b54f dismiss=48f9ecc338f5,finish=f20029c25eac,id=1a4af43267b0,update=9d0708e28e20
 src/builtin/ui/src/client/signals/mod.ts ResolvedSection fa18816c6585 id=752fa5797ebe,items=e820f855742f,label=995d88c00ff2
 src/builtin/ui/src/client/signals/mod.ts ResolvedTopbarEntry a3b903347e06
-src/builtin/ui/src/client/signals/mod.ts ShareLinkKind 9bbb3ab52f08
+src/builtin/ui/src/client/signals/mod.ts ShareLinkKind 86569b7c66b9
 src/builtin/ui/src/client/signals/mod.ts ShareLinkOptions b9b2b9f74460 noun=6f39b669639f,page=170703cf6e6a,sockets=9f5bf453969b
 src/builtin/ui/src/client/signals/mod.ts ShellUnreachableError 0969816e8640
 src/builtin/ui/src/client/signals/mod.ts ShowOnTarget e2f86dfa2ee5 keys=ed45f1cd3334,kind=f4f29121bc5f,page=16f862dae880,path=3fd20668ef6e,title=f6007128d157
@@ -1179,12 +1179,14 @@ src/client/mod.ts UNLISTED_ATTR 51f4fee69c37
 src/client/mod.ts UiNav e368c776f058 files=f2db7ebfd4ae,layers=26e98a03f410,panels=7a10cf5ac8e3,sections=9a3a0fc1dafa,styles=08ebef7b6b03,topbar=1b979ecf949b,warnings=9e8d69c3a0d6
 src/client/mod.ts UserAttrs 0e053f0f3061
 src/client/mod.ts UserId 701cc16d35f7
+src/client/mod.ts VISITOR_ATTRS_ATTR 1b9421788d7c
 src/client/mod.ts WithinMatch 8f507a04a664
 src/client/mod.ts accessOfUser a696de759e3a 0|f564a7144c6e=f564a7144c6e,1|175dd1db44d3=175dd1db44d3,2|336e2b46aff6=336e2b46aff6,@signature=e14aa4d341bf
 src/client/mod.ts applyAccessPreference 55dd6d25bd7d 0|01cf56cdc9c9=01cf56cdc9c9,1|336e2b46aff6=336e2b46aff6,@signature=ae2c915f6ac9
 src/client/mod.ts collectUnknownFlags 39b96e07cae3 0|a16bff8fef55=a16bff8fef55,@signature=4e997493c556
 src/client/mod.ts commandCatalogue f792d0142683 0|5499dd5ab1a4=5499dd5ab1a4,@signature=8a313878ffe7
 src/client/mod.ts commandsIn 9638f072126e 0|336e2b46aff6=336e2b46aff6,@signature=bc32739bf753
+src/client/mod.ts commentAccess 62c22c980763 0|1c053acf3b2f=1c053acf3b2f,1|f4c89c8d8886=f4c89c8d8886,2|f4c89c8d8886=f4c89c8d8886,@signature=15acf81b8cbb
 src/client/mod.ts dispatchSubcommand c51f9df5ea3a 0|49a78ab5a231=49a78ab5a231,1|336e2b46aff6=336e2b46aff6,@signature=99cc5696fa49
 src/client/mod.ts eventTypeMatches 8fe67ce03939 0|336e2b46aff6=336e2b46aff6,1|336e2b46aff6=336e2b46aff6,@signature=767b62244720
 src/client/mod.ts familiesOf 7a0c21bacc67 0|e2e9e83e047a=e2e9e83e047a,@signature=cfa4888cff7c
@@ -1291,6 +1293,7 @@ src/lib/api/mod.ts CmdSpec 22e2a35d51f3 admin=e5caa4ef7900,args=e813fe48babe,dae
 src/lib/api/mod.ts CommandFind dbe841d00cf3 hits=6bfc4e8f9388
 src/lib/api/mod.ts CommandHit 11853d3977ae description=644be3c4d4da,effect=71aef9046e29,name=6d0c36381511,score=cdcc05f75100
 src/lib/api/mod.ts CommentEntry a8670a7189f9 author=6cf4daf6b274,authorName=c5abc904a84f,body=4426c9c1e8cd,createdAt=87095eba9b73,personPath=5ad26cc58ba7,slug=4f30a4f3a19e,uid=d8def3ee020e
+src/lib/api/mod.ts CommentsRepair 92af7e69a6ac checked=9493c66be7c9,closed=caa4d7803976,complete=7fa795bc4e60,failed=759801f9d7dc
 src/lib/api/mod.ts ConfigEntry c53adf64a7e7
 src/lib/api/mod.ts ConfigOption 428b16afe092 choices=b130c884fcdf,default=957f9ae9c764,description=c4833b0d92ac,emptyMeans=1a45cd3b42ca,group=fa0113d0351a,key=fdb05a1ff54c,label=af04505f402e,owner=e042e7caef36,restartNote=46e09839c546,restarts=4dcfc7cb7b59,scope=d98e7a17a7da,type=7cb72c80b753
 src/lib/api/mod.ts ConfigScope cf94b6592de4
@@ -1451,6 +1454,7 @@ src/lib/api/mod.ts ReachMismatch 1dccb9967873 byPath=6449a374f07f,byReach=4bcb12
 src/lib/api/mod.ts RelationAttrs e6411206cd02 relation=98f66278c4b9
 src/lib/api/mod.ts RenditionKind 841bbd2055f9
 src/lib/api/mod.ts RenditionTable 4e8a2e97d29f audio=3381d0f28bb4,image=4d210ce30ecc,storyboard=83c36bb52a72,video=ebc1ae0b9464
+src/lib/api/mod.ts RepairEntry 8ace7a5c2f44 at=d1e51bb74eb7,command=bc11a5f7f30a,count=5f7a2d24acdb,description=c4833b0d92ac,name=6d0c36381511,said=e0d3776b7d6b,state=fa7f7caa3fd2
 src/lib/api/mod.ts RestoreCheck 2a210f029949 adopted=3f928be291f2,changed=4c5b32d19bd2,checked=9493c66be7c9,complete=7fa795bc4e60,damaged=80df8f8835a3,failed=759801f9d7dc,folder=35c6af9742fb,missing=dd2ed7888329,unowned=95ca117d60a6
 src/lib/api/mod.ts RunByHand 53952bd0c378 command=bc11a5f7f30a,why=d4122bb90dd6
 src/lib/api/mod.ts ScreenKey 4d049754ca4f icon=eb7e26df3843,key=fdb05a1ff54c,label=af04505f402e
@@ -1599,6 +1603,7 @@ src/lib/paths.ts POOLS_PATH 629098147f14
 src/lib/paths.ts PREVIOUS_LINK_NAME c43bf301b2ef
 src/lib/paths.ts QUEUES_PATH 629098147f14
 src/lib/paths.ts RENDITIONS_PATH 629098147f14
+src/lib/paths.ts REPAIRS_PATH 629098147f14
 src/lib/paths.ts SERVICES_PATH 629098147f14
 src/lib/paths.ts SESSIONS_PATH 629098147f14
 src/lib/paths.ts SYSTEM_LOG_PATH 629098147f14

@@ -4,7 +4,7 @@
  * `renameMany` moves many nodes a chunk at a time — one lock set and one transaction per chunk —
  * and re-points, in that chunk, every softlink whose target is a moved path or lies under one,
  * with a relation link's `peerLink`. A move that cannot be made fails alone, before anything is
- * written; a link the caller may not write fails its chunk. A call made again finds its moves
+ * written; a link follows whoever owns it. A call made again finds its moves
  * made. Between two stores the tree is copied, and the links follow once it is.
  */
 
@@ -17,7 +17,7 @@ import { MemoryFileRegistry } from '../../registries/file/mod.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
 import { createMemoryTestVfs } from '../../testing/memory-vfs.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
-import { LocalNodeVFS, NodeAccessDeniedError, NodeAlreadyExistsError, type NodeEvent, NodeInvalidOperationError, NodeNotFoundError, type NodeVFS } from '../mod.ts';
+import { LocalNodeVFS, NodeAlreadyExistsError, type NodeEvent, NodeInvalidOperationError, NodeNotFoundError, type NodeVFS } from '../mod.ts';
 import { mkdir, mkdirp, mkfile, readFile } from './helpers.ts';
 
 const OWNER: Access = { uid: 5000, gid: 4000, gids: [4000] };
@@ -125,7 +125,7 @@ Deno.test('VFS renameMany', async (t) => {
       assertEquals(transactions, 0);
     });
 
-    await t.step('a link the caller may not write fails its chunk, with nothing in it written', async () => {
+    await t.step('a link the caller may not write follows the move, and one they may not read is not counted', async () => {
       await mkdirp(vfs, ADMIN_ACCESS, '/u');
       await vfs.update(ADMIN_ACCESS, '/u', { props: { uid: OWNER.uid, gid: OWNER.gid } });
       await mkdir(vfs, OWNER, '/u', 'src');
@@ -134,19 +134,20 @@ Deno.test('VFS renameMany', async (t) => {
       await mkfile(vfs, OWNER, '/u/src', 'y.jpg', 'y');
       await mkdirp(vfs, ADMIN_ACCESS, '/pub');
       await vfs.create(ADMIN_ACCESS, 'softlink', '/pub', 'hold', { props: { mode: 0o755, softlink: '/u/src/x.jpg' } });
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/pub', 'secret', { props: { mode: 0o700, softlink: '/u/src/x.jpg' } });
 
       const results = await vfs.renameMany(OWNER, [{ from: '/u/src/x.jpg', to: '/u/dst/x.jpg' }, { from: '/u/src/y.jpg', to: '/u/dst/y.jpg' }]);
 
-      assertInstanceOf(reason(results[0]), NodeAccessDeniedError);
-      assertInstanceOf(reason(results[1]), NodeAccessDeniedError);
-      assertEquals((await vfs.children(ADMIN_ACCESS, '/u/src')).map((entry) => entry.name).sort(), ['x.jpg', 'y.jpg']);
-      assertEquals((await vfs.children(ADMIN_ACCESS, '/u/dst')).length, 0);
-      assertEquals(await targetOf(vfs, '/pub/hold'), '/u/src/x.jpg');
+      assertEquals(results.map((result) => value(result).relinked), [1, 0]);
+      assertEquals((await vfs.children(ADMIN_ACCESS, '/u/src')).length, 0);
+      for (const link of ['/pub/hold', '/pub/secret']) assertEquals(await targetOf(vfs, link), '/u/dst/x.jpg');
+      const held = await vfs.get(ADMIN_ACCESS, '/pub/hold', { follow: false });
+      assertEquals([held.props.uid, held.props.mode & 0o777], [ADMIN_ACCESS.uid, 0o755]);
 
       // Without relinking there is no link to write, and the moves are the caller's to make.
-      const unlinked = await vfs.renameMany(OWNER, [{ from: '/u/src/x.jpg', to: '/u/dst/x.jpg' }], { relink: false });
+      const unlinked = await vfs.renameMany(OWNER, [{ from: '/u/dst/x.jpg', to: '/u/src/x.jpg' }], { relink: false });
       assertEquals(value(unlinked[0]).relinked, 0);
-      assertEquals(await targetOf(vfs, '/pub/hold'), '/u/src/x.jpg');
+      assertEquals(await targetOf(vfs, '/pub/hold'), '/u/dst/x.jpg');
     });
 
     await t.step('a move that cannot be made fails alone, and the others in its chunk are made', async () => {

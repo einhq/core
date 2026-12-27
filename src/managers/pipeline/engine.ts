@@ -1480,23 +1480,31 @@ export class PipelineEngine {
    * Record `rerun` on the subject's live instance. False when there is none to fold into, or
    * when the instance is for the subject at another path: it has moved, the live run cannot
    * reach it, and the trigger's own run replaces that one (`removePriorInstance`).
+   *
+   * A normal trigger is not held up by the bulk lane: it lifts a bulk run, whose end it waits for,
+   * into the normal lane, and a bulk trigger that comes after it leaves the further run there.
    */
   private async foldIntoLiveInstance(pipelineName: string, nodeId: NodeId, triggerPath: string, rerun: PendingRerun): Promise<boolean> {
     const instancePath = join(this.pipelinesPath, 'instances', pipelineName, nodeId);
 
-    const liveNow = async (): Promise<boolean> => {
+    const readLive = async (): Promise<PipelineInstanceAttrs | undefined> => {
       try {
         const { attrs } = await this.vfs.get<PipelineInstanceAttrs>(ADMIN_ACCESS, instancePath);
-        return isLiveInstance(attrs.status) && attrs.triggerPath === triggerPath;
+        return isLiveInstance(attrs.status) && attrs.triggerPath === triggerPath ? attrs : undefined;
       } catch {
-        return false;
+        return undefined;
       }
     };
 
-    if (!(await liveNow())) return false;
+    const live = await readLive();
+    if (!live) return false;
 
+    const bulk = rerun.triggerEvent?.lane !== undefined;
+    const waitedFor = bulk && live.rerun !== undefined && live.rerun.triggerEvent?.lane === undefined;
+    const folded = waitedFor ? { ...rerun, triggerEvent: { ...rerun.triggerEvent!, lane: undefined } } : rerun;
     try {
-      await this.vfs.update<PipelineInstanceAttrs>(ADMIN_ACCESS, instancePath, { attrs: { rerun } });
+      await this.vfs.update<PipelineInstanceAttrs>(ADMIN_ACCESS, instancePath, { attrs: { rerun: folded } });
+      if (!bulk && live.lane !== undefined) await this.liftToNormalLane(instancePath, live.lane);
     } catch {
       // Gone between the read and the write — replaced or removed. Nothing holds
       // the subject any more, so the trigger takes the ordinary path.
@@ -1506,7 +1514,35 @@ export class PipelineEngine {
     // See admitTrigger: the instance may have ended between the read and the
     // mark, in which case its completion never saw the mark and this side owes
     // the announcement.
-    return await liveNow();
+    return await readLive() !== undefined;
+  }
+
+  /** Put a live run of `lane` in the normal lane: the steps it has yet to start, and its jobs still waiting in a pool. */
+  private async liftToNormalLane(instancePath: string, lane: Lane): Promise<void> {
+    const lift = async () => {
+      await this.vfs.update<PipelineInstanceAttrs>(ADMIN_ACCESS, instancePath, { attrs: { lane: undefined } });
+      const stepsPath = join(instancePath, 'steps');
+      for (const { name, node: { attrs } } of await this.vfs.children<PipelineStepAttrs>(ADMIN_ACCESS, stepsPath)) {
+        if (!attrs.pool || attrs.status !== 'waiting') continue;
+        const [job] = await this.vfs.poolJobs(ADMIN_ACCESS, join(this.poolsRoot, attrs.pool), { state: ['ready'], dedupKey: join(stepsPath, name), limit: 1 });
+        if (!job) continue;
+        // The add raises the job there is. Should it have ended meanwhile, the worker drops the new one as stale.
+        await this.addPoolJob(attrs.pool, join(stepsPath, name), {
+          kind: job.kind,
+          priority: job.priority - laneOffset(lane),
+          requires: job.requires,
+          exclusive: job.exclusive,
+          maxAttempts: job.maxAttempts,
+          attempts: job.attempts,
+          params: job.params,
+          // A pause it is waiting out stays.
+          delayMs: Math.max(0, job.availableAt.getTime() - Date.now()),
+        });
+      }
+    };
+    // Not beside an advance, which would add a step's job at the lane it read before.
+    const mutex = this.advanceLocks.get(instancePath);
+    await (mutex ? mutex.withLock(lift) : lift());
   }
 
   /**

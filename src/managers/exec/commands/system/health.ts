@@ -9,7 +9,8 @@
  * (`pipeline heal`) or needs a person; input nothing can process is counted apart, since nothing
  * will ever change it. Running steps that have gone quiet and queue entries dropped after their
  * delivery attempts are listed too, and so is each installed module whose setup failed, which does
- * nothing until a person sees to it, and each enabled service that has failed and stays down. A
+ * nothing until a person sees to it, each repair that failed or asks (`repairs`), and each enabled
+ * service that has failed and stays down. A
  * module adds checks of its own through a service's `checkCommand` (ems: whether EMS answers, what
  * it is degraded in, the card), asked while that service runs.
  *
@@ -26,6 +27,7 @@ import type { PipelineOverview } from '../../../../lib/api/pipeline.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { readPipelineOverview } from '../pipeline/pipeline-overview.ts';
+import { repairChecks } from './repairs.ts';
 import { statAllPools } from '../pool/pool-stat.ts';
 import { askService } from '../service/service-list.ts';
 import { TEMPORARY_PAUSE_MAX_MS } from '../../../pipeline/pool-worker.ts';
@@ -272,14 +274,15 @@ export const assessHealth = ({ pools, work, attention, services, modules }: Heal
 
 /** The health of the system as `health` answers it. */
 const readHealth = async (cmd: Command): Promise<HealthAnswer> => {
-  const [pools, work, attention, services, modules] = await Promise.all([
+  const [pools, work, attention, services, modules, repairs] = await Promise.all([
     statAllPools(cmd),
     readPipelineOverview(cmd),
     readAttention(cmd),
     serviceChecks(cmd),
     moduleChecks(cmd),
+    repairChecks(cmd),
   ]);
-  return assessHealth({ pools, work, attention, services, modules });
+  return assessHealth({ pools, work, attention, services, modules: [...modules, ...repairs] });
 };
 
 const STATE_ORDER = { fail: 0, warn: 1, ok: 2 } as const;

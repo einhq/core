@@ -31,10 +31,13 @@ export type ModuleUi = {
   routes: ModuleRoute[];
   /** Its workers' scripts, by name (`mod.json` `ui.workers`): `{ "solver": "/file/var/cache/ui/<module>/solver-<hash>.js" }`. */
   workers?: Record<string, string>;
-  /** Which of its routes opens a node of a type (`mod.json` `ui.open`): `{ "person": "/people/{name}" }`. */
-  open?: Record<string, string>;
-  /** Which nodes a share link may open, and how (`mod.json` `ui.shareLinks`): `{ "album": { "shows": "node" } }`. */
-  shareLinks?: Record<string, { shows: 'node' | 'account'; noun?: string; types?: string[] }>;
+  /**
+   * Which of its routes opens a node of a type (`mod.json` `ui.open`): `{ "person": "/people/{name}" }`; a folder's may name the
+   * node types it is for, and `false` is a folder left out.
+   */
+  open?: Record<string, string | { route: string; types?: string[] } | false>;
+  /** Which nodes a share link may open, and how (`mod.json` `ui.shareLinks`): `{ "album": { "shows": "node" } }`; `false` for a folder left out. */
+  shareLinks?: Record<string, { shows: 'node' | 'account'; noun?: string; types?: string[] } | false>;
   /** Its node types, by type (`mod.json` `nodeTypes`): what the shell calls one, and the pattern its dialogs are headed in. */
   types?: Record<string, NodeTypeLook>;
   /** Its node types the Search page finds (`mod.json` `nodeTypes` marked `searchable`), in their order. */

@@ -729,8 +729,9 @@ resolves each distinct parent once, reads every source's and destination's edge 
 `findChildLinks`, and the softlinks whose target is a source or lies under one in one
 `findSoftlinksUnder`; those links join the parents, the moved nodes and any node a destination
 name holds in the lock set. Inside, it reads them all again under row locks and checks every move
-as `rename` does, then every link: it must be one the lock set holds — otherwise the chunk is read
-and tried once more — and one the caller may write, or the chunk fails. Only then does it write:
+as `rename` does, then every link: it must be one the lock set holds, otherwise the chunk is read
+and tried once more. A link follows whoever owns it, since it still leads to the same node; one the
+caller may not read is not counted in `relinked`. Only then does it write:
 one `moveChildren` statement for the edges and one `updateNodesEach` for the links. A link takes
 the longest moved source its target starts with (moving `/a/b` to `/x` makes `/a/b/c` `/x/c`, and
 `/a/bc` is not under `/a/b`), and a relation link's `relation.peerLink` follows the same moves, so
@@ -878,7 +879,7 @@ Each registry has a memory implementation (dev) and a PostgreSQL implementation 
 
 **Files and nodes of two moments are compared by `restore-check`.** A database restored onto files that were left as they are (`setup.sh --restore` of a backup `--without-files`) knows nothing of what came, went or was written after its dump. `restore-check` ([restore-check.ts](../src/managers/exec/commands/vfs/restore-check.ts)) reads the disk tier against the nodes, both ways. A stored file that no node has (`vfs.unownedFiles`: every id in the tier's folder, a thousand at a time, but for one whose delete is recorded and yet to be finished) becomes, with `--apply --to <folder>`, a file there under the id its bytes are stored by (`vfs.adoptFile`): nothing is copied, and a stop leaves it without a node or whole. Its name went with the database, so it is the day the id was made and the id. A file whose bytes are gone, or are an empty file, was deleted later and is named and left as it is. One whose bytes are not as long as its node says, or are newer than the node's `modtime` and of another hash, was written later, and gets the size and hash of what is there. A file written in the last ten minutes is left for the next run.
 
-**Volatile bytes that are gone are found and made again.** `volatile-check` ([volatile-check.ts](../src/managers/exec/commands/vfs/volatile-check.ts)) asks the volatile tier for every file with a `sourceId`, in batches (`vfs.statMany`), and where the bytes are gone, or are not as long as the node says and have not changed for ten minutes, it makes the node an empty one marked with when and with the size it had (`size` 0, `lostAt`, `lostSize`). What makes the file, a module's heal, asks for `lostAt` with size 0 (index `lost`) and makes it again; bytes written there, or a `file-sync` that finds some, take the mark off. The next check marks one still gone anew, so that what was not there to hear of it does, and gives one whose bytes are back at that length its size again, as when a disk is mounted that was not. One whose bytes are on the disk tier, as a version's are whose mark core up to 0.3.14 lifted, is reported and left as it is, for `tier-repair`. An original's missing bytes are never marked: they cannot be made again, and reading them fails, while a rendition's answer 404 over HTTP. The service `volatile-check` runs it a minute after EiN starts and then hourly with `--if-due`: a whole check, one that met no file being written, records itself in `.ein-checked` in the tier's root, and the next is due a week later, or at once where the record is not there, which is how a restore without the renditions (`setup.sh --restore`) or an emptied folder is seen at the next start, or where a file was marked after it was written, as when the check before ran without that folder's disk. A folder that cannot be written marks nothing, so a disk that is not mounted does not make every rendition a lost one. A file with `tier: volatile` and no `sourceId`, a cache, is its maker's to find missing: `vfs.rewrite` reads one whose bytes are gone as empty. Until it is marked, a `copy` that takes along the file it was made from leaves the copy of one whose bytes are gone, or not as long as the node says and unchanged for ten minutes, marked in the same way, and the copy of a marked one stays marked unless its bytes are back; a copy without that file, or of an original or a version without its bytes, is refused, since nothing would make those again.
+**Volatile bytes that are gone are found and made again.** `volatile-check` ([volatile-check.ts](../src/managers/exec/commands/vfs/volatile-check.ts)) asks the volatile tier for every file with a `sourceId`, in batches (`vfs.statMany`), and where the bytes are gone, or are not as long as the node says and have not changed for ten minutes, it makes the node an empty one marked with when and with the size it had (`size` 0, `lostAt`, `lostSize`). What makes the file, a module's heal, asks for `lostAt` with size 0 (index `lost`) and makes it again; bytes written there, or a `file-sync` that finds some, take the mark off. The next check marks one still gone anew, so that what was not there to hear of it does, and gives one whose bytes are back at that length its size again, as when a disk is mounted that was not. One whose bytes are on the disk tier, as a version's are whose mark core up to 0.3.14 lifted, is reported and left as it is, for `tier-repair`. An original's missing bytes are never marked: they cannot be made again, and reading them fails, while a rendition's answer 404 over HTTP. The service `volatile-check` runs it a minute after EiN starts and then hourly with `--if-due`: a whole check, one that met no file being written, records itself in `.ein-checked` in the tier's root, and the next is due a week later, or at once where the record is not there, which is how a restore without the renditions (`setup.sh --restore`) or an emptied folder is seen at the next start, or where a file was marked after it was written, as when the check before ran without that folder's disk. A folder that cannot be written marks nothing, so a disk that is not mounted does not make every rendition a lost one. A file with `tier: volatile` and no `sourceId`, a cache, is its maker's to find missing: `vfs.rewrite` reads one whose bytes are gone as empty. Until it is marked, a `copy` that takes along the file it was made from leaves the copy of one whose bytes are gone, or not as long as the node says, marked in the same way (also one changed just now, which someone may be writing: nobody writes the copy), and the copy of a marked one stays marked unless its bytes are back; a copy without that file, or of an original or a version without its bytes, is refused, since nothing would make those again.
 
 ---
 
@@ -988,11 +989,14 @@ ones (the pools have no aging unless an operator sets it).
 
 A subject announced again keeps one trigger job, and the higher priority: a normal announcement
 lifts a bulk trigger job still waiting into the normal lane, and the run is in the lane its
-trigger job is in when it is claimed, not in the first announcement's. `pipeline heal` keeps a
+trigger job is in when it is claimed, not in the first announcement's. A normal trigger folded into a
+live bulk run (`coalesce: rerun`) lifts that run and its waiting pool jobs too, and the further run
+stays in the normal lane whatever is folded in after it. `pipeline heal` keeps a
 run's lane; `pipeline rerun` and `pipeline start`, a person's asks, run in the normal lane.
 
 Core never decides a lane. The archive's bridge does, per fact, from the folders above the fact's
-subject (a folder whose `lane` attr is `bulk`), and `media-scan` stamps its facts the same way
+subject (a folder whose `lane` attr is `bulk`) and from the subject itself when its faces or voices
+were found again (`facesAgain`, `voicesAgain`), and `media-scan` stamps its facts the same way
 ([modules.md](architecture/modules.md#staging)).
 
 ---
@@ -1307,6 +1311,23 @@ is what someone else keeps under a file, a comment, which the file's owner could
 beforehand (`hiddenInside`), for the access dialog. Core up to 0.3.16 gave no bit to what was added:
 `hidden-repair` finds what lies below hidden nodes without it, and with `--apply` hides it.
 
+A comment is its writer's, not the owner's of what it is on, and takes the rest of its access from the
+`comments/` folder: the group, the access list, share links' entries among it, and everyone else's
+reading where they read the folder. The owner of what it is on, who may be outside its group, has an
+entry on it, which a change of access from above keeps (`commentAccess`, `withCommentedOwner`, `src/lib/comments/mod.ts`; EIN-2468). Core up to
+0.3.17 let everyone else read every comment: `comments-repair` finds those whose folder is closed to
+them, and with `--apply` closes them, letting in whoever read them through the folder.
+
+No share link is given the comments on a node that keeps what is said of it from visitors (`visitorAttrs`,
+a document; EIN-2472). `share-link create` and every other change of access through `applySubtree`
+leave a link's entry off the `comments/` folder of such a file and all below it, and so does the VFS as
+it makes one (`createChildren`), whatever makes it: `comment add`, a copy (`isKeptComment`,
+`src/lib/comments/kept.ts`). The `comments/` folder of such a folder may hold documents too, so there
+the comments alone go without. A file that gets the list after it was shared keeps the entries its
+comments have until its access is changed or its link is moved, as filing a document does, or `comments-repair --apply` is run, which takes them off, as
+it does those core up to 0.3.17 gave. Comments on what everyone else reads are read by everyone else,
+a link's visitor too.
+
 Hidden media gives nothing away through what is derived from it (EIN-2042). The VFS refuses to
 unlink a hidden node the caller does not see (`hidesHidden`, `src/vfs/assert-access.ts`), and to
 move a folder holding one to another folder (`hiddenIn`), with `NodeHoldsHiddenError`. A recursive
@@ -1382,7 +1403,12 @@ from every mode it creates or updates with (`storedProps`), a host file's includ
 refuses a mode that names them. The access walk (`applySubtree`) gives a node below the root
 that someone else owns the mode asked for with its own owner's bits and sticky bit, so an editor's
 `chmod -r` or `access-set` reaches the group's and everyone's bits of a subtree of other people's
-nodes; the root, which the caller named, is refused instead.
+nodes; the root, which the caller named, is refused instead. A softlink below the root that someone
+else owns than the folder or file it is in, as the pipeline's link from a member's photo to its
+camera, is left at `0777` by any change of mode: closed, it would be closed to the photo's owner
+too, and it cannot be given to them, since an administrator's write follows only an administrator's
+links. What it is in says who comes as far as the link. One found closed in the caller's own folder
+or file is opened again if they may read its target.
 
 The default
 sharing — what anything created as shared starts with — is an owner, a group and a mode
@@ -1501,6 +1527,8 @@ It reads the **whole tree before writing anything**, and writes the **root last*
 **The access pin.** `attrs.accessPinned` (`ACCESS_PINNED_ATTR`) holds a node's access against a change made further up. A recursive apply always writes the node it was aimed at but skips a pinned node **and its whole subtree**, which is what lets one photo stay private inside an album that is otherwise shared. Set with `access-set <path> --pin` / `--unpin`, and written to the root only — stamping it onto every descendant would make the next change from above a no-op. A share link given to a folder skips it the same way. Core indexes the attr (`access_pinned`), so `access-info` lists the pinned nodes below a folder — its `exceptions` — by query rather than by walking the folder. A `search` hit and a `--layout` row say whether the file is pinned (`pinned`), and an `ls -l` entry carries the attr, so the album page locks the tiles and folder cards of what has its own access for a reader who may change the album.
 
 **Share links.** A link opens a node, and everything below it, to whoever has it, without signing in (`share-link`, `src/managers/exec/commands/node/access/`). Each link is a principal: a uid of its own from `LINK_UID_BASE` up (`newLinkUid`, past every link's and the `lastId` attr `remove` raises on `/var/links`; `user-create` and `group-create` refuse that range), with no account and no home. Its record is a `share-link` node under `/var/links` (mode 0600, the administrator's), named by the link's id — the first 16 hex of the sha256 of its token (22 letters and digits) — and holding the token, so whoever may change the node can copy the link again, its uid, the target node's id, its creator, `expiresAt` (30 days unless given another or none) and how often it was opened. `create` adds `{ uid, mode: 0o5 }` to the node and to every node below it the creator may change, as an access-list edit (see _Recursive access changes_). `open <token> --session` — the Web UI's `/s/<token>` page runs it as the guest — makes the shell and the session node act as the link (`linkAccess`: its uid, no groups, `link: { id, expiresAt }`; `Shell.actAsLink`, the way `login --session` writes the session), in place of any link opened before, so every later connection of that browser, its `GET /file` requests included, reads what this link opens and nothing an earlier one did; the other bits, which are the system's, it gets like anyone (see _The other bits are the system's_). Someone signed in who opens a link stays themselves. A missing, mistyped or expired link gets one answer, so a guesser learns nothing. Signing in from a link becomes the account. `remove` (and `reap`, which the session-reaper service runs over the expired ones) releases the link's uid from every node in every store (`releaseOwner` of kind `uid`), wherever a node went since — so turning a link off reaches a photo moved out of the album — deletes the record, and turns every session node and open shell acting as it back into the guest. `set --expires` changes the expiry in the record, the sessions and the shells alike. `access-info` lists a node's links (tokens for those who may change it) and leaves their entries out of its grants, and `user-whoami` answers a link's principal as the guest, with the link it acts as and what it opens.
+
+**What a visitor reads of a node's attributes.** All of them, unless the node lists the ones a visitor reads in its attr `visitorAttrs` (`VISITOR_ATTRS_ATTR`, exported to modules): then the VFS leaves out every other but those its content is served by (`name`, `mimetype`, `size`, `takenAt` and the like; `src/lib/access/visitor-attrs.ts`) from each node it answers a visitor with — `get`, the listings, `getNodesByIds`, `query`, `findLinks` and events alike. A `query`, `aggregate` or `gridWithin` that reads any other attribute passes such a node over, since its answer would tell what the attribute says. The list is on the node, so it holds for every link, wherever the node is moved or copied to, and an attribute added later is kept back without being named. A display link reads in full what its account reads by itself. A file or folder made in a folder that has the list, or moved into one without a list of its own, takes it (`createChildren`, `takeFolders`), so a module that puts it on its content's root keeps back what anyone says of what lands there; what lies in a folder that is moved in, or has another hard link, is left as it is, so a module also puts the list on a node with what it writes of it, as documents does.
 
 **Links into something live, and their pages.** `create --sockets` lets whoever holds the link also connect to the socket nodes under what it opens, made before the link or since, to take part in something live there, such as a game's servers: the one thing a link's visitor does that writes. The node socket (`file-socket.ts`, `openThroughLink`) connects a session holding such a link to a socket node at a path under one of the paths of the node the link opens, which the visitor reaches, with the link's creator's access as it is then (`linkSocketAccess` in `src/lib/links/`: `accessOfUid`, marked `viaLink`), so it never reaches more than they do and closes once they no longer reach the node; the listener is told the link (`SocketPeer.link`). The sockets of a link's visitor, its readers' of streams too, are held by link id in the process (`holdLinkSocket`): `remove`, and `reap`, close them with 4410, and each closes itself at the link's expiry, read again when it comes. `create --page <route>` keeps the page the link opens (`attrs.page`), in place of the one its node's type or folder has, which `open` and `user-whoami` answer as `route`; the visitor is held to it. `create` also gives the link `{ uid, mode: 0o1 }` on each folder above the node it could not pass through otherwise, such as a group's folder, so a link to something in one opens at all; `remove` takes those with the rest. A link is sent as `CFG_PUBLIC_URL` (`user-whoami` `publicUrl`) followed by `/s/<token>`, else the page's own address.
 
@@ -1918,6 +1946,21 @@ setting that decides what the caller is allowed is read with `readSystemSettings
 `@ein/client` exports it, for a module's setting of that kind.
 
 ---
+
+### Repairs after an update
+
+What an earlier release stored wrong is mended by a **repair**: a command, declared with an id in
+`CORE_REPAIRS` (`src/lib/repairs/mod.ts`) or as `repairs` in a module's `mod.json`, that every
+installation runs once by itself. The service `repairs` runs `repairs run` five minutes after EiN
+starts and hourly from then on: core's first, then each module's after those of the modules it depends on, one
+at a time. What came of each is kept in `/var/lib/repairs.json` (administrators only, `tier: db`, so
+that a restored database knows what it has been through), by `<core or module>/<id>`; one without a record is
+due, which is how those of an update, of a module installed later and of one that was stopped half-way are
+found. One that cannot reach what is in a trash has `everyDays` and runs again that often. A new installation runs them all on nothing. Exit 0 is done; `STEP_EXIT_TEMPORARY`, or a
+command that is not there, is tried again every hour; any other failure after 1, 6 and 24 hours, and is then
+`health`'s to tell. One that cannot tell wrong data from what somebody chose has `asks`, a command that only
+counts: more than none is told in `health`, and `repairs run <name>` or `repairs skip <name>` is the
+administrator's answer. A change to a PostgreSQL table is a migration, not a repair.
 
 ## Servers
 

@@ -30,6 +30,7 @@ const MIME_TO_LANG: Record<string, CodeLanguage> = {
   'text/html': 'html',
   'text/css': 'css',
   'text/markdown': 'markdown',
+  'application/yaml': 'yaml',
   'application/x-yaml': 'yaml',
   'text/yaml': 'yaml',
   'text/x-yaml': 'yaml',

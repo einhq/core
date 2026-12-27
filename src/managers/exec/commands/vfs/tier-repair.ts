@@ -119,6 +119,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
         `${answer.failed > 0 ? `, ${answer.failed} failed` : ''}${apply ? '' : ' (dry run; --apply does it)'}`,
     );
   }
+  if (cmd.interrupted) return 130;
   return answer.failed > 0 ? 1 : 0;
 };
 

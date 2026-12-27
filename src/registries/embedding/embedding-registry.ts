@@ -21,9 +21,14 @@ type EmbeddingRegistryConfig = {
   warm?: { firstDelayMs: number; intervalMs: number };
 };
 
-const MIN_HNSW_EF_SEARCH = 64;
+/**
+ * How many candidates a walk of the HNSW graph keeps, however few rows are asked for. A narrow walk
+ * can end in the wrong part of the graph and return none of a vector's near neighbours (EIN-2467).
+ */
+const MIN_HNSW_EF_SEARCH = 400;
 /** pgvector accepts `hnsw.ef_search` values up to 1000. */
 const MAX_HNSW_EF_SEARCH = 1000;
+const efSearchFor = (limit: number): number => Math.min(MAX_HNSW_EF_SEARCH, Math.max(MIN_HNSW_EF_SEARCH, Math.ceil(limit)));
 /** pgvector's default `hnsw.max_scan_tuples`: how many tuples an iterative scan visits before it gives up. */
 const MIN_HNSW_MAX_SCAN_TUPLES = 20_000;
 
@@ -276,12 +281,11 @@ export class EmbeddingRegistry implements EmbeddingRegistryIf {
       // and the threshold filter below rely on. The walk stops after
       // `max_scan_tuples` visited tuples (default 20 000, about as many rows),
       // so it is raised with the limit.
-      const efSearch = Math.min(MAX_HNSW_EF_SEARCH, Math.max(MIN_HNSW_EF_SEARCH, Math.ceil(limit)));
       const maxScanTuples = Math.max(MIN_HNSW_MAX_SCAN_TUPLES, Math.ceil(limit) * 2);
       await client.query(
         `SELECT set_config('hnsw.ef_search', $1, true), set_config('hnsw.iterative_scan', 'strict_order', true),
                 set_config('hnsw.max_scan_tuples', $2, true)`,
-        [String(efSearch), String(maxScanTuples)],
+        [String(efSearchFor(limit)), String(maxScanTuples)],
       );
 
       // The `ORDER BY embedding <=> $1 LIMIT` shape is what lets pgvector serve
@@ -406,7 +410,7 @@ export class EmbeddingRegistry implements EmbeddingRegistryIf {
 
     try {
       await client.query('BEGIN');
-      await client.query('SET LOCAL hnsw.ef_search = 64');
+      await client.query(`SELECT set_config('hnsw.ef_search', $1, true)`, [String(efSearchFor(limit))]);
 
       // One LATERAL kNN per row, all in the DB. The inner
       // `ORDER BY a.embedding <=> b.embedding LIMIT` is HNSW-served (the query

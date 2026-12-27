@@ -50,7 +50,7 @@ FROM --platform=$BUILDPLATFORM docker.io/denoland/deno:bin-2.9.6 AS build-deno
 # folder names it (empty when it names none), which system-info reports. It is the same on every platform, so it is cut once, on
 # the builder's.
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-20261027-slim AS guide
-ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/bbb6c649448a33b1a077c84d51802371e5c0512c.tar.gz
+ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/82bc3e4a4c6d61c14ca6fab91d7815818d5fe6b6.tar.gz
 ADD ${DOCS_URL} /site.tar.gz
 WORKDIR /site
 RUN tar -xzf /site.tar.gz --strip-components=1 \
@@ -85,7 +85,8 @@ RUN apt-get update \
  && useradd --system --uid 65532 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ein
 
 COPY --from=deno /deno /usr/local/bin/deno
-ADD https://raw.githubusercontent.com/denoland/deno/v2.9.6/LICENSE.md /usr/share/doc/deno/LICENSE.md
+# Deno's LICENSE.md at that version, kept here: its image does not carry it.
+COPY licences/deno.md /usr/share/doc/deno/LICENSE.md
 COPY NOTICE.md /usr/share/doc/ein-core/NOTICE.md
 
 # Deno's cache, where `deno cache` below leaves core's dependencies; DENO_USE_CGROUPS sizes Deno's

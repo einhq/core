@@ -1,0 +1,5 @@
+{
+  "description": "Mends by itself, once after an update, what an earlier release stored wrong (repairs list)",
+  "restartPolicy": "on-failure",
+  "workClass": "background"
+}

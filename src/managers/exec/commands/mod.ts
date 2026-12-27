@@ -76,6 +76,7 @@ import { props } from './node/props.ts';
 import { rm } from './node/rm.ts';
 import { rmdir } from './node/rmdir.ts';
 import { comment } from './node/comment.ts';
+import { commentsRepair } from './node/comments-repair.ts';
 import { label, labels } from './node/label.ts';
 import { logAppend } from './node/log-append.ts';
 import { logRead } from './node/log-read.ts';
@@ -130,6 +131,7 @@ import { accessLogPurge } from './vfs/access-log-purge.ts';
 import { unmount } from './vfs/unmount.ts';
 import { restoreCheck } from './vfs/restore-check.ts';
 import { hiddenRepair } from './vfs/hidden-repair.ts';
+import { repairs } from './system/repairs.ts';
 import { tierRepair } from './vfs/tier-repair.ts';
 import { volatileCheck } from './vfs/volatile-check.ts';
 import { mknode } from './node/mknode.ts';
@@ -355,6 +357,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   restoreCheck,
   hiddenRepair,
   tierRepair,
+  repairs,
   volatileCheck,
   audit,
   accessLog,
@@ -396,6 +399,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   star,
   trash,
   comment,
+  commentsRepair,
 
   // Servers
   httpServer,

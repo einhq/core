@@ -23,6 +23,7 @@ Deno.test('code language: what the editor opens', () => {
   assertEquals(isTextLike('text/plain', 'anything'), true);
   assertEquals(isTextLike('text/x-shellscript'), true);
   assertEquals(isTextLike('application/json'), true);
+  assertEquals(isTextLike('application/yaml', 'letter.yaml'), true);
   assertEquals(isTextLike('application/octet-stream', 'config.yml'), true);
   assertEquals(isTextLike(undefined, 'notes.txt'), true);
   assertEquals(isTextLike('application/octet-stream', 'blob.bin'), false);

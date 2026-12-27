@@ -24,7 +24,7 @@ embeddingConformanceTests('EmbeddingRegistry (pgvector) conformance', async () =
 }, { ignore: !PG_URL, sanitize: false });
 
 Deno.test({
-  name: 'EmbeddingRegistry (pgvector) findSimilar returns more rows than the HNSW search list holds',
+  name: 'EmbeddingRegistry (pgvector) searches return as many rows as asked for from the HNSW index',
   ignore: !PG_URL,
   sanitizeResources: false,
   sanitizeOps: false,
@@ -74,6 +74,10 @@ Deno.test({
       const matches = await registry.findSimilar('deep', new TextEncoder().encode('[1,0,0]'), limit, 0);
       assertEquals(matches.length, limit);
       assertEquals(matches.map((match) => match.id), Array.from({ length: limit }, (_, i) => `deep-${i}`));
+
+      // A lookup of all pairs is a plain scan, which returns at most `ef_search` rows a vector.
+      const pairs = await registry.findAllPairs('deep', 100, 0);
+      assertEquals(pairs.length, count * 100);
     } finally {
       await registry.dispose();
       await ctx.teardown();

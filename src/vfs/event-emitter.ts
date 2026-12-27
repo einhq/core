@@ -6,7 +6,7 @@
  */
 
 import { ulid } from '@std/ulid';
-import { Access, verifyAccess } from '../lib/access/mod.ts';
+import { Access, shownTo, verifyAccess } from '../lib/access/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
 import type { NodeAttrs } from './node.ts';
 import type { EventSubscription, EventSubscriptionFilter, EventSubscriptionHandler, NodeEvent } from './types.ts';
@@ -85,7 +85,9 @@ export class VfsEventEmitter {
       }
 
       try {
-        const result = sub.handler(event);
+        const node = shownTo(access, event.node);
+        const previousNode = event.previousNode && shownTo(access, event.previousNode);
+        const result = sub.handler(node === event.node && previousNode === event.previousNode ? event : { ...event, node, previousNode });
         if (result instanceof Promise) {
           promises.push(
             result.catch((err) => {

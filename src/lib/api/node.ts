@@ -130,6 +130,18 @@ export type HiddenRepair = {
   complete: boolean;
 };
 
+/** `comments-repair`: the comments open to whoever is not signed in where the folder they are in is not, and those on a document open to whoever has its link. */
+export type CommentsRepair = {
+  /** Comments looked at. */
+  checked: number;
+  /** Comments closed now, and the folders of those on documents; without `--apply` those that would be. */
+  closed: number;
+  /** Comments that could not be read or changed: left as they are. */
+  failed: number;
+  /** False when the run was stopped. */
+  complete: boolean;
+};
+
 /**
  * `tier-repair`: the files made from others, versions and renditions, whose bytes nothing makes again
  * and that are not recorded as being on the disk tier.

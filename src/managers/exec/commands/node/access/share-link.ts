@@ -11,7 +11,8 @@
  *   share-link reap                                       turn off every expired link
  *
  * A link is a principal of its own: a uid from `LINK_UID_BASE` up, with no account, granted
- * `u:<uid>:r-x` on the node and on everything below it that its creator may change, `u:<uid>:--x` on
+ * `u:<uid>:r-x` on the node and on everything below it that its creator may change, but for the comments
+ * on a node that keeps what is said of it from visitors (`visitorAttrs`), `u:<uid>:--x` on
  * each folder above it it could not pass through otherwise (a group's folder), and a record
  * under `/var/links` saying who it is, what it opens, until when, and how often it was opened.
  * Someone who has not signed in and opens one acts as its uid — with `--session`, their whole
@@ -114,7 +115,8 @@ const letIn = async (cmd: Command, path: string, uid: number, closed: Awaited<Re
     await cmd.sys.vfs.update(cmd.access, folder.path, { props: { acl: [...(folder.props.acl ?? []), { uid, mode: PASS_MODE }] } });
   }
   // Beside whatever each node lists already; a node that has its own access is left out
-  // with everything below it, and so is one the caller may not change.
+  // with everything below it, and so are one the caller may not change and the comments on a node
+  // that keeps what is said of it from visitors.
   return await applySubtree(cmd.sys.vfs, cmd.access, path, {
     acl: (current) => [...current.filter((entry) => entry.uid !== uid), { uid, mode: LINK_MODE }],
   }, { recursive: true, signal });

@@ -165,10 +165,30 @@ Deno.test('module UI validation', async (t) => {
   });
 
   await t.step('ui.open names a route per folder, ending with /, with {rest} beside the others', () => {
-    const ok = { routes: { '/things/:name': 'ui/pages/thing.tsx' }, open: { '/etc/things/': '/things/{rest}', '/etc/things.d/': '/things/{rest}?from={parent}' } };
+    const ok = {
+      routes: { '/things/:name': 'ui/pages/thing.tsx' },
+      open: { '/etc/things/': '/things/{rest}', '/etc/things.d/': '/things/{rest}?from={parent}', '/etc/things/kinds/': false as const },
+    };
     assertEquals(checkUi(mod('m', { ui: ok })).errors, []);
     const bad = { routes: { '/things/:name': 'ui/pages/thing.tsx' }, open: { '/etc/things': '/things/{rest}', '/': '/things/{path}', thing: '/things/{rest}' } };
     assertEquals(checkUi(mod('m', { ui: bad })).errors.length, 3);
+    assertEquals(checkUi(mod('m', { ui: { ...ok, open: { thing: false } } })).errors.length, 1);
+  });
+
+  await t.step('ui.open may name the node types a folder route is for', () => {
+    const routes = { '/things/:name': 'ui/pages/thing.tsx' };
+    const ok = { routes, open: { '/etc/things/': { route: '/things/{rest}', types: ['file'] } } };
+    assertEquals(checkUi(mod('m', { ui: ok })).errors, []);
+    const bad = {
+      routes,
+      open: {
+        '/etc/things/': { route: '/things/{rest}' },
+        '/etc/others/': { route: '/things/{rest}', types: [] },
+        '/etc/more/': { types: ['file'] },
+        thing: { route: '/things/{name}', types: ['file'] },
+      },
+    };
+    assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 4);
   });
 
   await t.step('ui.workers names each worker with a script inside the module, beside pages that start them', () => {
@@ -181,13 +201,16 @@ Deno.test('module UI validation', async (t) => {
   });
 
   await t.step('ui.shareLinks names a type or a folder, and whether a link shows the node or an account', () => {
-    const ok = { shareLinks: { album: { shows: 'node' }, '/archive/boards/': { shows: 'account', noun: 'board', types: ['file'] } } } as ModuleManifest['ui'];
+    const ok = {
+      shareLinks: { album: { shows: 'node' }, '/archive/boards/': { shows: 'account', noun: 'board', types: ['file'] }, '/archive/boards/drafts/': false },
+    } as ModuleManifest['ui'];
     assertEquals(checkUi(mod('m', { ui: ok })).errors, []);
     const bad = {
       shareLinks: { album: { shows: 'everyone' }, '/archive/boards': { shows: 'node' }, board: { shows: 'node', noun: '' }, file: { shows: 'node', types: 'file' } },
     };
     assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 4);
     assertEquals(checkUi(mod('m', { ui: { shareLinks: ['album'] } } as unknown as Partial<ModuleManifest>)).errors.length, 1);
+    assertEquals(checkUi(mod('m', { ui: { shareLinks: { album: false } } })).errors.length, 1);
   });
 
   await t.step('routes that are not a map of at least one route are rejected', () => {

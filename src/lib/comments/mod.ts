@@ -8,7 +8,9 @@
  */
 
 import { toText } from '@std/streams/to-text';
-import { ADMIN_ACCESS } from '../access/mod.ts';
+import { ADMIN_ACCESS, ADMIN_UID } from '../access/mod.ts';
+import { mergeAcl, type Mode, type ModeACL, type Ownership, type UserId } from '../mode/mod.ts';
+import { COMMENTS_DIR } from './kept.ts';
 import { readFormerUsers } from '../auth/former-users.ts';
 import { NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
@@ -16,8 +18,27 @@ import type { VfsCommand } from '../vfs-command.ts';
 import type { CommentEntry } from '../api/comments.ts';
 export type { CommentEntry } from '../api/comments.ts';
 
-export const COMMENTS_DIR = 'comments';
-export const COMMENT_MIMETYPE = 'text/markdown';
+export { COMMENT_MIMETYPE, COMMENTS_DIR, isComment } from './kept.ts';
+
+/**
+ * `acl`, a comment's access list, with an entry for `owner`, whose node `writer` commented on. They may be
+ * outside its group, and need to write the comment for the links and the access they give what it is on
+ * to reach it.
+ */
+export const withCommentedOwner = (acl: readonly ModeACL[], writer: UserId, owner: UserId): ModeACL[] =>
+  owner === writer || owner === ADMIN_UID ? [...acl] : mergeAcl([...acl, { uid: owner, mode: 0o6 }]);
+
+/**
+ * The access of a comment `writer` makes in `folder`, the comments folder of `on`. The writer and the
+ * folder's group read and write it, and so does whoever the folder's access list lets, a share link's
+ * visitor among them, and the owner of `on`. Everyone else, whoever has opened some other link among
+ * them, reads it only where they read the folder.
+ */
+export const commentAccess = (writer: UserId, on: Ownership, folder: Ownership): { mode: Mode; acl?: ModeACL[] } => {
+  // A store answers a node without a list with null.
+  const acl = withCommentedOwner(folder.acl ?? [], writer, on.uid);
+  return { mode: 0o660 | (folder.mode & 0o004), ...(acl.length > 0 ? { acl } : {}) };
+};
 
 type CommentAuthor = { username: string; name?: string; personPath?: string };
 

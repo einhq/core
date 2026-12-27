@@ -301,8 +301,8 @@ export interface ModuleVFS {
    * which takes its whole lock set and is one transaction. In the same transaction every softlink
    * the store holds whose target is a moved path, or lies under one, is re-pointed at the new
    * path, and a relation link's `relation.peerLink` with it, as is the `peerLink` that names a moved
-   * relation link; the caller must be able to write each such link, or the chunk fails. Links
-   * another store holds, and those to a node moved between stores, are re-pointed once the moves
+   * relation link. Each such link follows whoever owns it, and is counted in `relinked` when the
+   * caller may read it. Links another store holds, and those to a node moved between stores, are re-pointed once the moves
    * are made, as far as the caller can see them. `renameLinks` renames the links named after a
    * moved node with it.
    *
