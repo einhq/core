@@ -131,6 +131,9 @@ const insideModule = (field: string, value: unknown): string | undefined => {
  */
 const ROUTE_PATH = /^(\/(:?[A-Za-z0-9_.~-]+))+$/;
 
+/** Whether `value` is one extension a name may end with, as `ui.open` and `ui.shareLinks` take one. */
+const isExtension = (value: unknown): boolean => typeof value === 'string' && /^\.[^./]+$/.test(value);
+
 /** Whether `value` is a list of node types, as `ui.open` and `ui.shareLinks` take one. */
 const isTypeList = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.every((type) => typeof type === 'string' && type !== '');
 
@@ -182,8 +185,15 @@ export const checkUi = (manifest: ModuleManifest): ValidationResult => {
         if (folder && (!key.endsWith('/') || key === '/')) errors.push(`${manifest.name}: ui.open['${key}'] names a folder, so it ends with /`);
         if (value === false && folder) continue;
         const typed = folder && typeof value === 'object' && value !== null;
-        const { route, types } = (typed ? value : { route: value }) as { route?: unknown; types?: unknown };
-        if (typed && !isTypeList(types)) errors.push(`${manifest.name}: ui.open['${key}'].types must list node types`);
+        const { route, types, depth, extension } = (typed ? value : { route: value }) as { route?: unknown; types?: unknown; depth?: unknown; extension?: unknown };
+        // An object says more than the route alone would: which types, how deep, or which extension.
+        if (typed && (types !== undefined || (depth === undefined && extension === undefined)) && !isTypeList(types)) {
+          errors.push(`${manifest.name}: ui.open['${key}'].types must list node types`);
+        }
+        if (depth !== undefined && !(Number.isInteger(depth) && (depth as number) >= 1)) {
+          errors.push(`${manifest.name}: ui.open['${key}'].depth must be a whole number of levels, 1 or more`);
+        }
+        if (extension !== undefined && !isExtension(extension)) errors.push(`${manifest.name}: ui.open['${key}'].extension must be an extension, such as .yaml`);
         const placeholders = folder ? /\{(?!path\}|name\}|parent\}|rest\})/ : /\{(?!path\}|name\}|parent\})/;
         if (typeof route !== 'string' || !route.startsWith('/') || placeholders.test(route)) {
           errors.push(
@@ -201,12 +211,18 @@ export const checkUi = (manifest: ModuleManifest): ValidationResult => {
       for (const [key, kind] of Object.entries(shareLinks)) {
         if (key.startsWith('/') && (!key.endsWith('/') || key === '/')) errors.push(`${manifest.name}: ui.shareLinks['${key}'] names a folder, so it ends with /`);
         if (kind === false && key.startsWith('/')) continue;
-        const { shows, noun, types } = (typeof kind === 'object' && kind !== null ? kind : {}) as { shows?: unknown; noun?: unknown; types?: unknown };
+        const { shows, noun, types, extension } = (typeof kind === 'object' && kind !== null ? kind : {}) as {
+          shows?: unknown;
+          noun?: unknown;
+          types?: unknown;
+          extension?: unknown;
+        };
         if (shows !== 'node' && shows !== 'account') errors.push(`${manifest.name}: ui.shareLinks['${key}'].shows must be 'node' or 'account'`);
         if (noun !== undefined && (typeof noun !== 'string' || noun === '')) errors.push(`${manifest.name}: ui.shareLinks['${key}'].noun must be a word`);
         if (types !== undefined && !isTypeList(types)) {
           errors.push(`${manifest.name}: ui.shareLinks['${key}'].types must list node types`);
         }
+        if (extension !== undefined && !isExtension(extension)) errors.push(`${manifest.name}: ui.shareLinks['${key}'].extension must be an extension, such as .yaml`);
       }
     }
   }

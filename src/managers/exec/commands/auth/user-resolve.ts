@@ -3,6 +3,7 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 export const userResolve = async (cmd: Command): CmdReturn => {
   // `0` is an id, not a missing argument; an id is told from a name below.
@@ -15,7 +16,7 @@ export const userResolve = async (cmd: Command): CmdReturn => {
   }
 
   try {
-    const users = (await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH)).filter((entry) => isUserNode(entry.node));
+    const users = (await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH)).filter((entry) => isUserNode(entry.node));
 
     const asNumber = Number.parseInt(input, 10);
     const isNumeric = !Number.isNaN(asNumber) && String(asNumber) === input;

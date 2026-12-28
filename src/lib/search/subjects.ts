@@ -42,7 +42,7 @@ const KIND_NAME = /^[a-z][a-z0-9-]*$/;
 const subjectCommandFor = async (cmd: Command, kind: string): Promise<string | undefined> => {
   if (!KIND_NAME.test(kind)) return undefined;
   const name = `subject-${kind}`;
-  return await lookupCommandPath(cmd.sys.vfs, cmd.env.PATH ?? '', name) ? name : undefined;
+  return await lookupCommandPath(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', name) ? name : undefined;
 };
 
 /**

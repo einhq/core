@@ -1811,7 +1811,7 @@ export class Shell implements TtyIf {
       return !await this.refusesGuest() && await this.config.vfs.exists(this.access!, full) ? [full] : [];
     }
 
-    const found = await lookupCommandPath(this.config.vfs, path ?? ctx.getEnv().PATH ?? '', name);
+    const found = await lookupCommandPath(this.config.vfs, this.access!, path ?? ctx.getEnv().PATH ?? '', name);
 
     return found ? [found] : [];
   }
@@ -2193,7 +2193,7 @@ export class Shell implements TtyIf {
           throw new Error('PATH is not set');
         }
 
-        commandPath = await lookupCommandPath(this.config.vfs, ctx.getEnv().PATH, name) ?? '';
+        commandPath = await lookupCommandPath(this.config.vfs, this.access!, ctx.getEnv().PATH, name) ?? '';
       }
 
       if (!name || !commandPath) {

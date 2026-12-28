@@ -22,6 +22,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { passwordReader } from './password-stdin.ts';
 import { endOtherSessionsOf } from './sessions.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -46,7 +47,7 @@ export const userInvite = async (cmd: Command): CmdReturn => {
   if (flags.days !== undefined && !flags.new) return await fail(cmd, 'user-invite', '--days goes with --new');
 
   try {
-    const userPath = join(cmd.env.USERS_PATH, username);
+    const userPath = join(USERS_PATH, username);
     const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath).catch(() => undefined);
     if (!user || !isUserNode(user)) return await fail(cmd, 'user-invite', `no such account: ${username}`);
     if (userRole(username, user.attrs.uid) === 'guest') return await fail(cmd, 'user-invite', 'the guest account cannot have a password');

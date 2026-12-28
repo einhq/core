@@ -10,7 +10,8 @@ import { Access, AccessLevel } from '../lib/access/types.ts';
 import { ADMIN_ACCESS, modeUnder, VISITOR_ATTRS_ATTR } from '../lib/access/constants.ts';
 import { markBelow } from '../lib/access/hidden-below.ts';
 import { matchLinkAccess } from '../lib/access/hidden-links.ts';
-import { isKeptComment, withoutLinks } from '../lib/comments/kept.ts';
+import { keepBelow } from '../lib/access/words-below.ts';
+import { COMMENTS_DIR, isKeptComment, keepsWords, keptAccess, keptChange, unkeptAccess } from '../lib/comments/kept.ts';
 import { DEV_PATH, isTrashPath } from '../lib/paths.ts';
 import type { RelationAttrs } from '../lib/api/relation.ts';
 import { isAdmin, isVisitor, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
@@ -19,7 +20,7 @@ import { IdLockManager } from '../lib/async/mod.ts';
 import { globToRegex } from '../lib/glob/mod.ts';
 import { createSha256, createSha256Stream } from '../lib/hash/mod.ts';
 import { getMimeFromBuffer, getMimeFromExt, isUntypedMimetype, MIME_SAMPLE_BYTES, refineMimeByName } from '../lib/media/mime.ts';
-import { GroupId, isHiddenMode, MODE_HIDDEN, MODE_STICKY, Ownership, UserId } from '../lib/mode/mod.ts';
+import { GroupId, isHiddenMode, MODE_HIDDEN, MODE_STICKY, type ModeACL, Ownership, UserId } from '../lib/mode/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
 import { RouterManagerIf } from '../managers/router/mod.ts';
 import { SimilarityMatch, SimilarPair } from '../registries/embedding/mod.ts';
@@ -44,7 +45,7 @@ import { tierOf } from '../registries/file/tier.ts';
 import { TieredFileRegistry } from '../registries/file/tiered-file-registry.ts';
 import type { FileRegistryIf, FileStat, FileStatX } from '../registries/file/types.ts';
 import { modeFlags, ResourceHandleIf, ResourceMode, ResourceNotFoundError, ResourceStat } from '../registries/types.ts';
-import { VfsEventEmitter } from '../vfs/event-emitter.ts';
+import { VfsEventEmitter, type WalkedPath } from '../vfs/event-emitter.ts';
 import { SizeTrackingHandle } from '../vfs/size-tracking-handle.ts';
 import { type ContentChange, ContentChanges } from './content-changes.ts';
 import { ContentWriteHandle } from './content-write-handle.ts';
@@ -54,6 +55,7 @@ import { NODE_TYPE_POSITION } from './types/position.ts';
 import { NODE_TYPE_CONTROL, NODE_TYPE_DEVICE } from './types/device.ts';
 import { NODE_TYPE_NULL } from './types/null.ts';
 import { NODE_TYPE_SOCKET } from './types/socket.ts';
+import { NODE_TYPE_SOFTLINK } from './types/softlink.ts';
 import { NODE_TYPE_STREAM } from './types/stream.ts';
 import { NODE_TYPE_LOG } from './types/log.ts';
 import { DeviceWriteHandle } from './device-write-handle.ts';
@@ -116,8 +118,10 @@ import {
   attrRefPaths,
   compareAggregateKeys,
   compareText,
+  type FindLinksOptions,
   isColumnGroup,
   type LinkEntry,
+  mergeBuckets,
   mergePositionGrids,
   type NodeAggregateQuery,
   type NodeQuery,
@@ -205,25 +209,6 @@ const withoutKept = <Q extends { where?: AttrCondition[] }>(access: Access, quer
   if (!asksWithheld(access, names)) return [{ access, query }];
   const listing = (op: 'missing' | 'exists'): Q => ({ ...query, where: [...query.where ?? [], { ref: VISITOR_ATTRS_ATTR, op }] });
   return [{ access, query: listing('missing') }, ...(readsAsAccount(access) ? [{ access: withoutLinkGrant(access), query: listing('exists') }] : [])];
-};
-
-/** The buckets of several answers to parts of one aggregate as one's, those of one key added up. */
-const mergeBuckets = (answers: AggregateBucket[][]): AggregateBucket[] => {
-  const merged = new Map<string, AggregateBucket>();
-  for (const bucket of answers.flat()) {
-    const id = JSON.stringify(bucket.key);
-    const running = merged.get(id);
-    if (!running) {
-      merged.set(id, { ...bucket, ...(bucket.counts ? { counts: { ...bucket.counts } } : {}) });
-      continue;
-    }
-    running.count += bucket.count;
-    if (bucket.sum !== undefined) running.sum = (running.sum ?? 0) + bucket.sum;
-    for (const [name, count] of Object.entries(bucket.counts ?? {})) {
-      running.counts = { ...running.counts, [name]: (running.counts?.[name] ?? 0) + count };
-    }
-  }
-  return [...merged.values()];
 };
 
 /** Cycle guard for walking up the hierarchy. */
@@ -442,6 +427,11 @@ type Mutation = {
    * waiting for a second (ein/core#350).
    */
   afterCommit(work: () => Promise<void>): void;
+  /**
+   * Run `work` once the locks are gone and the events delivered or held, before the write returns:
+   * for what writes other nodes, under locks of its own. It must not throw, as the write is made.
+   */
+  afterUnlock(work: () => Promise<void>): void;
 };
 
 /**
@@ -469,6 +459,12 @@ const ACCESS_PROPS = ['mode', 'uid', 'gid', 'acl'] as const;
 export const changedAccessProps = (before: NodeProps, after: NodeProps): string[] =>
   ACCESS_PROPS.filter((name) => JSON.stringify(before[name] ?? null) !== JSON.stringify(after[name] ?? null));
 
+/** What a path walk takes besides the caller's options. */
+type WalkOptions = NodeResolveOptions & {
+  /** Told the path the walk goes on with, each time it follows a softlink. */
+  onFollow?: (path: NodePath) => void;
+};
+
 type LocalNodeVfsOptions = {
   /**
    * Subtrees, in this VFS's own paths, whose writes leave no audit record: machine state such as
@@ -480,7 +476,10 @@ type LocalNodeVfsOptions = {
 
 export class LocalNodeVFS implements NodeVFS {
   private mountpoints: Mount[] = [];
-  private eventEmitter = new VfsEventEmitter((access, path) => this.pathReachable(access, path));
+  private eventEmitter = new VfsEventEmitter(
+    (access, event) => this.eventHeardBy(access, event),
+    (access, path) => this.walkPath(access, path),
+  );
   private mountSubscriptions: Map<NodeVFS, EventSubscription> = new Map();
   private lockManager = new IdLockManager();
   /** Held over each `rewrite` and `replace`, by node id. Not `lockManager`'s: what a rewrite runs may write nodes, this one too. */
@@ -530,7 +529,7 @@ export class LocalNodeVFS implements NodeVFS {
    * Events the operation produces are buffered on the `Mutation` and delivered
    * here — after the commit, after every lock is gone, and only if the
    * operation succeeded. Work queued with `afterCommit` runs between the two:
-   * after the commit, before the locks go.
+   * after the commit, before the locks go. Work queued with `afterUnlock` comes last.
    *
    * A write is refused once `dispose` has begun, and `dispose` waits for those
    * already under way: a commit whose after-commit work finds the registries
@@ -593,12 +592,16 @@ export class LocalNodeVFS implements NodeVFS {
     const afterCommit: Mutation['afterCommit'] = (work) => {
       committed.push(work);
     };
+    const unlocked: (() => Promise<void>)[] = [];
+    const afterUnlock: Mutation['afterUnlock'] = (work) => {
+      unlocked.push(work);
+    };
 
     const result = await this.lockManager.withLocks(nodeIds, async () => {
       const tx = await this.store.beginTransaction();
       let result: T;
       try {
-        result = await operation({ tx, emit, audit, afterCommit });
+        result = await operation({ tx, emit, audit, afterCommit, afterUnlock });
         if (records.length > 0) await this.store.appendAudit!(records, tx);
         await tx.commit();
       } catch (error) {
@@ -623,6 +626,7 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     await this.deliverEvents(events);
+    for (const work of unlocked) await work();
 
     return result;
   }
@@ -1038,7 +1042,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     if (entry.vfs === this) {
       // Check write access to the mount point
-      const node = await this.store.getNode(entry.id);
+      const node = await this.entryNode(entry);
 
       assertAccess(access, node, 'w');
       await vfs.initialize();
@@ -1135,7 +1139,7 @@ export class LocalNodeVFS implements NodeVFS {
 
   /** Remove one of this VFS's mounts, which needs write access to the node it is mounted on. */
   private async detachMount(access: Access, mount: Mount): Promise<void> {
-    const node = await this.store.getNode(mount.point.id);
+    const node = await this.entryNode(mount.point);
     assertAccess(access, node, 'w');
 
     // Unsubscribe from mounted VFS events
@@ -1191,7 +1195,7 @@ export class LocalNodeVFS implements NodeVFS {
       this.assertMountWritable(entry);
     }
 
-    const node = await this.store.getNode(entry.id);
+    const node = await this.entryNode(entry);
     assertAccess(access, node, level);
 
     if (node.type !== NODE_TYPE_POOL || !this.regs.pool) {
@@ -1337,7 +1341,7 @@ export class LocalNodeVFS implements NodeVFS {
       this.assertMountWritable(entry);
     }
 
-    const node = await this.store.getNode(entry.id);
+    const node = await this.entryNode(entry);
     assertAccess(access, node, level);
 
     if (node.type !== NODE_TYPE_QUEUE || !this.regs.queue) {
@@ -1601,6 +1605,32 @@ export class LocalNodeVFS implements NodeVFS {
     try {
       const entry = await this.resolvePath(access, dirname(path));
       return verifyAccess(access, (await entry.vfs.get(ADMIN_ACCESS, entry)).props, 'x');
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * `event` as `access` may hear of it, or undefined when it cannot reach what it is about. A
+   * softlink's asks that the folder it is in may be listed too (see `keepListed`), and does not say
+   * where the link was moved from when that folder may not be.
+   */
+  private async eventHeardBy(access: Access, event: NodeEvent): Promise<NodeEvent | undefined> {
+    if (!(await this.pathReachable(access, event.path))) return undefined;
+    if (event.node.type !== NODE_TYPE_SOFTLINK || bypassesAccess(access)) return event;
+    const folder = dirname(event.path);
+    if (!(await this.mayList(access, folder))) return undefined;
+    if (event.fromPath === undefined || dirname(event.fromPath) === folder || await this.mayList(access, dirname(event.fromPath))) return event;
+    const { fromPath: _, ...rest } = event;
+    return rest;
+  }
+
+  /** Whether `access` may list the folder at `path`; not when it is gone or cannot be reached. */
+  private async mayList(access: Access, path: NodePath): Promise<boolean> {
+    try {
+      const folder = await this.resolvePath(access, path);
+      const { props } = await folder.vfs.get(ADMIN_ACCESS, folder);
+      return verifyAccess(listingAccess(access), props, 'r') && verifyAccess(listingAccess(access), props, 'x');
     } catch {
       return false;
     }
@@ -1923,6 +1953,7 @@ export class LocalNodeVFS implements NodeVFS {
    * asked for what is still wanted; any other is asked for twice that, more while a run of refused
    * rows goes on, so a feed never ends early behind rows its reader cannot see. A node that keeps
    * attrs from a visitor (`VISITOR_ATTRS_ATTR`) is no answer to a query by such attrs, which would tell them.
+   * A softlink is an answer only where the caller may list the folder it is in (`keepListed`).
    */
   private async queryStore(access: Access, query: StoreNodeQuery): Promise<NodeQueryEntry[]> {
     const entries: NodeQueryEntry[] = [];
@@ -1941,6 +1972,7 @@ export class LocalNodeVFS implements NodeVFS {
 
       // One batched resolution for the whole batch rather than a walk per row.
       const { open } = await this.pathsIn(access, readable.map((row) => row.node.id), reached);
+      await this.keepListed(access, readable.map((row) => row.node), open);
       for (const row of readable) {
         // No reachable path (in a trash, behind a directory the caller cannot pass) drops the row.
         for (const resolved of open.get(row.node.id) ?? []) {
@@ -1951,6 +1983,27 @@ export class LocalNodeVFS implements NodeVFS {
       if (entries.length >= query.limit || rows.length < asked) return entries;
       const last = rows[rows.length - 1];
       after = { value: last.sortValue, id: last.node.id };
+    }
+  }
+
+  /**
+   * Takes from `open` the paths of `nodes`' softlinks in a folder `access` may pass through but not
+   * list. A softlink is made readable by all, so its own mode says nothing of who may know its name
+   * and its target: listing its folder does.
+   */
+  private async keepListed(access: Access, nodes: Node[], open: Map<NodeId, ResolvedPath[]>): Promise<void> {
+    const links = bypassesAccess(access) ? [] : nodes.filter((node) => node.type === NODE_TYPE_SOFTLINK && open.has(node.id));
+    if (links.length === 0) return;
+    const folders = await this.ownershipOf([...new Set(links.flatMap((link) => open.get(link.id)!.map((path) => path.parentId)))]);
+    const lister = listingAccess(access);
+    for (const { id } of links) {
+      open.set(
+        id,
+        open.get(id)!.filter(({ parentId }) => {
+          const folder = folders.get(parentId);
+          return folder !== undefined && verifyAccess(lister, folder, 'r');
+        }),
+      );
     }
   }
 
@@ -1965,38 +2018,42 @@ export class LocalNodeVFS implements NodeVFS {
     return mount?.vfs instanceof LocalNodeVFS ? await mount.vfs.countIn(root, cap) : 0;
   }
 
-  async findLinks(access: Access, targets: NodePath | NodePath[], limit = 10000): Promise<LinkEntry[]> {
-    return await this.findLinksIn(access, Array.isArray(targets) ? targets : [targets], limit, false);
+  async findLinks(access: Access, targets: NodePath | NodePath[], limit = 10000, opts: FindLinksOptions = {}): Promise<LinkEntry[]> {
+    return await this.findLinksIn(access, Array.isArray(targets) ? targets : [targets], limit, false, opts);
   }
 
-  async findLinksUnder(access: Access, paths: NodePath[], limit = 10000): Promise<LinkEntry[]> {
-    return await this.findLinksIn(access, paths, limit, true);
+  async findLinksUnder(access: Access, paths: NodePath[], limit = 10000, opts: FindLinksOptions = {}): Promise<LinkEntry[]> {
+    return await this.findLinksIn(access, paths, limit, true, opts);
   }
 
   /** `findLinks`, or with `under` `findLinksUnder`: this store's links and every mount's. */
-  private async findLinksIn(access: Access, wanted: NodePath[], limit: number, under: boolean): Promise<LinkEntry[]> {
+  private async findLinksIn(access: Access, wanted: NodePath[], limit: number, under: boolean, opts: FindLinksOptions): Promise<LinkEntry[]> {
     const entries: LinkEntry[] = [];
     if (wanted.length === 0 || limit <= 0) return entries;
 
     const find = under ? this.store.findSoftlinksUnder?.bind(this.store) : this.store.findSoftlinks?.bind(this.store);
     if (find) {
-      // Over-fetch: access filtering and unresolvable ids both
-      // drop rows, and the store cannot account for either.
-      const links = await find(wanted, limit * 2);
-      const readable = links.filter((link) => verifyAccess(access, link.props, 'r'));
+      // Access filtering and unresolvable ids drop rows the store cannot account for, so it is asked
+      // for more than is wanted, and for more again while too few are left and it may have others.
+      for (let asked = limit * 2;; asked *= 4) {
+        const links = await find(wanted, asked);
+        const readable = links.filter((link) => verifyAccess(access, link.props, 'r'));
 
-      const resolved = await this.resolveIdEntries(access, readable.map((link) => link.id));
+        const resolved = await this.resolveIdEntries(access, readable.map((link) => link.id));
+        if (opts.listed) await this.keepListed(access, readable, resolved);
 
-      for (const link of readable) {
-        for (const entry of resolved.get(link.id) ?? []) {
-          entries.push({
+        const found = readable.flatMap((link) =>
+          (resolved.get(link.id) ?? []).map((entry): LinkEntry => ({
             id: link.id,
             absPath: entry.path,
             parentId: entry.parentId,
             target: link.props.softlink!,
             node: shownTo(access, link),
-          });
-        }
+          }))
+        );
+        if (found.length < limit && links.length >= asked) continue;
+        for (const entry of found) entries.push(entry);
+        break;
       }
     }
 
@@ -2009,6 +2066,7 @@ export class LocalNodeVFS implements NodeVFS {
       const exact = new Set(wanted);
       const points = (target: NodePath) => under ? wanted.some((path) => isPathWithin(target, path)) : exact.has(target);
       const resolved = await this.resolveIdEntries(access, relative.map((link) => link.id));
+      if (opts.listed) await this.keepListed(access, relative, resolved);
       for (const link of relative) {
         for (const entry of resolved.get(link.id) ?? []) {
           const target = join(dirname(entry.path), link.props.softlink!);
@@ -2020,7 +2078,7 @@ export class LocalNodeVFS implements NodeVFS {
     // Targets are passed down unchanged: a softlink stores whatever path was
     // given to it, and mounted stores hold links written in their own terms.
     for (const mount of this.mountpoints) {
-      const found = under ? await mount.vfs.findLinksUnder(access, wanted, limit) : await mount.vfs.findLinks(access, wanted, limit);
+      const found = under ? await mount.vfs.findLinksUnder(access, wanted, limit, opts) : await mount.vfs.findLinks(access, wanted, limit, opts);
       const mounted = await this.throughMount(access, mount, found);
       for (const entry of mounted) {
         entries.push({ ...entry, absPath: join(mount.point.vfsAbsPath, entry.absPath) });
@@ -2212,11 +2270,24 @@ export class LocalNodeVFS implements NodeVFS {
     return this.resolvePathInternal(access, path, 0, opts);
   }
 
+  /** What resolving `path` walks through and leads to, as far as `access` gets. */
+  private async walkPath(access: Access, path: NodePath): Promise<WalkedPath> {
+    const paths = [this.normalizePath(path)];
+    try {
+      const { id } = await this.resolvePathInternal(access, path, 0, { onFollow: (next) => paths.push(next) });
+      return { paths, id };
+    } catch (error) {
+      // It leads nowhere yet, or nowhere `access` may go; the walk so far says where it would.
+      logger.debug('softlinks followed to a path that does not resolve', { path, error });
+      return { paths };
+    }
+  }
+
   private async resolvePathInternal(
     access: Access,
     path: NodePath,
     depth: number,
-    opts?: NodeResolveOptions,
+    opts?: WalkOptions,
   ): Promise<NodeEntry> {
     if (depth > MAX_SOFTLINK_DEPTH) {
       throw new NodeSoftlinkLoopError();
@@ -2258,8 +2329,16 @@ export class LocalNodeVFS implements NodeVFS {
       // levels past it are never used. The chain stops wherever the hierarchy
       // does, and the loop falls back to a single lookup for anything it did
       // not cover.
-      const resolved = await this.store.resolveChain?.(this.rootId, segments);
-      let node: PathNode = resolved?.root ?? await this.store.getNode(this.rootId);
+      let resolved, root: PathNode;
+      try {
+        resolved = await this.store.resolveChain?.(this.rootId, segments);
+        root = resolved?.root ?? await this.store.getNode(this.rootId);
+      } catch (error) {
+        // A root that is gone, its storage away, is known to the store by its id alone.
+        if (error instanceof NodeNotFoundError) throw new NodeNotFoundError(normalizedPath);
+        throw error;
+      }
+      let node: PathNode = root;
       const chain = resolved?.entries ?? [];
 
       for (let i = 0; i < segments.length; i++) {
@@ -2348,7 +2427,7 @@ export class LocalNodeVFS implements NodeVFS {
     mountPath: NodePath,
     resolve: () => Promise<NodeEntry>,
     depth: number,
-    opts?: NodeResolveOptions,
+    opts?: WalkOptions,
   ): Promise<NodeEntry> {
     try {
       return await resolve();
@@ -2364,11 +2443,33 @@ export class LocalNodeVFS implements NodeVFS {
    * walk to be written goes through only a link `assertSoftlinkWritable` allows. `depth` is how many
    * softlinks the walk had followed before this one.
    */
-  private followSoftlink(access: Access, step: SoftlinkStep, depth: number, opts?: NodeResolveOptions): Promise<NodeEntry> {
+  private followSoftlink(access: Access, step: SoftlinkStep, depth: number, opts?: WalkOptions): Promise<NodeEntry> {
     if (this.mounted) throw new SoftlinkRedirect(step);
     if (opts?.write) assertSoftlinkWritable(access, step.owner, join(step.dir, step.name));
     const target = isAbsolute(step.target) ? step.target : join(step.dir, step.target);
-    return this.resolvePathInternal(access, join(target, ...step.rest), depth + 1, opts);
+    const path = join(target, ...step.rest);
+    opts?.onFollow?.(path);
+    return this.resolvePathInternal(access, path, depth + 1, opts);
+  }
+
+  /**
+   * That `entry`, which resolved, has no node, in the caller's words: the store knows only its id.
+   * Resolving a mount's root reads nothing, so a mount whose storage is away is first missed here.
+   */
+  private entryMissing(entry: NodeEntry): NodeNotFoundError {
+    const path = entry.absPath || entry.vfsAbsPath;
+    const away = this.mounted && entry.id === this.rootId;
+    return new NodeNotFoundError(away ? `${path} (what is mounted there is away)` : path);
+  }
+
+  /** The node of a resolved entry of this VFS's own. */
+  private async entryNode<T extends NodeAttrs = NodeAttrs>(entry: NodeEntry, tx?: Transaction): Promise<Node<T>> {
+    try {
+      return await this.store.getNode<T>(entry.id, tx);
+    } catch (error) {
+      if (error instanceof NodeNotFoundError) throw this.entryMissing(entry);
+      throw error;
+    }
   }
 
   // ===== Public Node Operations =====
@@ -2381,7 +2482,7 @@ export class LocalNodeVFS implements NodeVFS {
     const entry = await this.resolveEntry(access, ref, opts);
 
     if (entry.vfs === this) {
-      const node = await this.store.getNode<T>(entry.id);
+      const node = await this.entryNode<T>(entry);
       assertAccess(access, node, 'r');
       return shownTo(access, node);
     }
@@ -2402,7 +2503,7 @@ export class LocalNodeVFS implements NodeVFS {
       }
 
       // Check read and execute access to the parent directory; its children are each judged as `access`.
-      const parent = await this.store.getNode(entry.id);
+      const parent = await this.entryNode(entry);
       assertAccess(listingAccess(access), parent, 'r');
       assertAccess(listingAccess(access), parent, 'x');
 
@@ -2418,7 +2519,9 @@ export class LocalNodeVFS implements NodeVFS {
       result = await this.withMountedRoots(access, result, opts);
 
       if (opts?.childLinks) {
-        const links = await this.readableLinks(access, await this.childLinksFor(result.map((child) => child.node.id)));
+        // What a mount point holds beneath its mount is in no listing.
+        const listed = result.map((child) => child.node.id).filter((id) => !this.mountpoints.some((m) => m.point.id === id));
+        const links = await this.readableLinks(access, await this.childLinksFor(listed));
         result = result.map((child) => ({ ...child, children: links.get(child.node.id) ?? [] }));
       }
 
@@ -2478,7 +2581,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     for (let start = 0; start < entries.length; start += LIST_BATCH) {
       const batch = entries.slice(start, start + LIST_BATCH);
-      const named = new Map(batch.map((entry) => [entry.id, entry.absPath || entry.vfsAbsPath]));
+      const named = new Map(batch.map((entry) => [entry.id, entry]));
       const ids = [...named.keys()];
 
       // Each directory checked as `children` checks it.
@@ -2488,7 +2591,7 @@ export class LocalNodeVFS implements NodeVFS {
         const directory = directories.get(id);
         try {
           if (!directory) {
-            throw new NodeNotFoundError(named.get(id)!);
+            throw this.entryMissing(named.get(id)!);
           }
           assertAccess(listingAccess(access), directory, 'r');
           assertAccess(listingAccess(access), directory, 'x');
@@ -2582,7 +2685,11 @@ export class LocalNodeVFS implements NodeVFS {
     return new Map([...links].map(([id, children]) => [id, children.filter(readable)]));
   }
 
-  /** A listing with each child that has something mounted on it shown as the mounted root. */
+  /**
+   * A listing with each child that has something mounted on it shown as the mounted root, or as the
+   * mount point itself, with no children, where that root cannot be read: its storage is away, say,
+   * or closed to the caller. An entry is never left out, since a short page ends a listing.
+   */
   private async withMountedRoots<T extends NodeAttrs>(
     access: Access,
     listing: NodeChildEntry<T>[],
@@ -2592,8 +2699,12 @@ export class LocalNodeVFS implements NodeVFS {
       const mount = this.mountpoints.find((m) => m.point.id === child.node.id);
       if (!mount) return child;
 
-      const node = await mount.vfs.get<T>(access, '/', opts);
-      return { ...child, node, childCount: await mount.vfs.childCount(access, '/', opts) };
+      try {
+        const node = await mount.vfs.get<T>(access, '/', opts);
+        return { ...child, node, childCount: await mount.vfs.childCount(access, '/', opts).catch(() => 0) };
+      } catch {
+        return { ...child, childCount: 0 };
+      }
     }));
   }
 
@@ -2623,7 +2734,7 @@ export class LocalNodeVFS implements NodeVFS {
     const entry = await this.resolveEntry(access, ref, opts);
 
     if (entry.vfs === this) {
-      const node = await this.store.getNode(entry.id);
+      const node = await this.entryNode(entry);
       assertAccess(access, node, 'r');
 
       if (opts?.all || bypassesAccess(access)) return await this.store.countChildren(entry.id);
@@ -3033,7 +3144,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (specs.length === 0) return [];
 
     return await this.withTransaction([entry.id], async (mut) => {
-      const parent = await this.store.getNode(entry.id, mut.tx);
+      const parent = await this.entryNode(entry, mut.tx);
 
       return await this.createChildren<T>(access, mut, entry, parent, specs, await this.fileOwner(parent, mut.tx), id);
     });
@@ -3122,8 +3233,8 @@ export class LocalNodeVFS implements NodeVFS {
         ...spec.props,
       });
       if (isHiddenMode(parent.props.mode) && !props.softlink && (fileOwner === undefined || props.uid === fileOwner)) props.mode |= MODE_HIDDEN;
-      // No share link opens the comments on a node that keeps what is said of it.
-      if (props.acl && isKeptComment({ ...parent, name: basename(parentEntry.vfsAbsPath) }, { ...spec, props })) props.acl = withoutLinks(props.acl);
+      // No visitor reads the comments on a node that keeps what is said of it.
+      if (!props.softlink && isKeptComment({ ...parent, name: basename(parentEntry.vfsAbsPath) }, { ...spec, props })) Object.assign(props, keptChange(props));
       assertOwnershipAllowed(access, path, { uid: access.uid, gid }, spec.props);
       assertModeAllowed(access, path, { uid: access.uid, mode: props.mode }, spec.props);
       assertIdentityCreatable(access, path, spec.type);
@@ -3198,7 +3309,7 @@ export class LocalNodeVFS implements NodeVFS {
       return await entry.vfs.writeTree(access, entry, entries, opts);
     }
 
-    const dir = await this.store.getNode(entry.id);
+    const dir = await this.entryNode(entry);
     if (dir.type !== NODE_TYPE_DIRECTORY) throw new NodeInvalidOperationError(`'${entry.absPath || entry.vfsAbsPath}' is not a directory`);
 
     const mounted = this.mountpoints.some((m) => isPathWithin(m.point.vfsAbsPath, entry.vfsAbsPath));
@@ -3322,7 +3433,7 @@ export class LocalNodeVFS implements NodeVFS {
 
       // Lock the node being updated
       return await this.withTransaction([entry.id], async (mut) => {
-        const previousNode = await this.store.getNode<T>(entry.id, mut.tx);
+        const previousNode = await this.entryNode<T>(entry, mut.tx);
         const props = opts?.props && storedProps(opts.props);
         this.assertUpdatable(access, previousNode, props, opts?.attrs);
         const written = await this.withTier(mut, previousNode, props, opts?.attrs);
@@ -3554,7 +3665,7 @@ export class LocalNodeVFS implements NodeVFS {
       try {
         const node = previous.get(id);
         if (!node) {
-          throw new NodeNotFoundError(entry.absPath || entry.vfsAbsPath);
+          throw this.entryMissing(entry);
         }
 
         this.assertUpdatable(access, node, props, opts.attrs);
@@ -3575,7 +3686,7 @@ export class LocalNodeVFS implements NodeVFS {
       for (const id of ids) {
         if (!written.has(id) && !refused.has(id)) {
           const entry = entries.get(id)!;
-          refused.set(id, new NodeNotFoundError(entry.absPath || entry.vfsAbsPath));
+          refused.set(id, this.entryMissing(entry));
         }
       }
     }
@@ -3686,9 +3797,7 @@ export class LocalNodeVFS implements NodeVFS {
 
       batch.forEach(({ entry }, i) => {
         const node = written.get(entry.id);
-        results[start + i] = node
-          ? { status: 'fulfilled', value: node }
-          : { status: 'rejected', reason: refused.get(entry.id) ?? new NodeNotFoundError(entry.absPath || entry.vfsAbsPath) };
+        results[start + i] = node ? { status: 'fulfilled', value: node } : { status: 'rejected', reason: refused.get(entry.id) ?? this.entryMissing(entry) };
       });
       start = end;
     }
@@ -3709,7 +3818,7 @@ export class LocalNodeVFS implements NodeVFS {
     for (const { entry, change } of batch) {
       try {
         const node = previous.get(entry.id);
-        if (!node) throw new NodeNotFoundError(entry.absPath || entry.vfsAbsPath);
+        if (!node) throw this.entryMissing(entry);
         const props = change.props && storedProps(change.props);
         this.assertUpdatable(access, node, props, change.attrs);
         const own = await this.withTier(mut, node, props, change.attrs);
@@ -3801,7 +3910,10 @@ export class LocalNodeVFS implements NodeVFS {
     return { ...props, tier: 'disk' };
   }
 
-  /** What follows a node's update: its storage synced once committed, its event and its record. */
+  /**
+   * What follows a node's update: its storage synced once committed, its event and its record, and the
+   * comments on one that from now on keeps what is said of it closed to visitors.
+   */
   private updated(access: Access, mut: Mutation, entry: NodeEntry, previousNode: Node, node: Node, attrs?: NodeAttrsUpdate): void {
     // A registry's options are the node's attrs and its tier, which only an update of the attrs
     // records: an update that leaves the attrs alone has nothing to sync.
@@ -3821,6 +3933,66 @@ export class LocalNodeVFS implements NodeVFS {
 
     mut.emit('updated', entry.vfsAbsPath, node, previousNode, access.uid);
     mut.audit(access, { op: 'update', node, path: entry.vfsAbsPath, previousNode });
+    if (keepsWords(node) && !keepsWords(previousNode)) mut.afterUnlock(() => this.closeComments(access, entry, node));
+  }
+
+  /**
+   * Close to visitors (`keptAccess`) the comments on `node`, at `entry`, which has just been given the
+   * list of the attrs a visitor reads: those none reads on such a node (`isKeptComment`), and
+   * what is below them, whoever wrote them. The comments folder of a folder is given the list itself, as
+   * one made there now would be, which closes the comments in it. The list is written by then, so what
+   * fails here is logged, and left to `comments-repair`.
+   */
+  private async closeComments(access: Access, entry: NodeEntry, node: Node): Promise<void> {
+    const writer: Access = { ...withoutShowAs(access), admin: true, seesHidden: true };
+    type Below = { entry: NodeEntry; name: string; node: Node };
+    const below = (parent: NodeEntry, name: string, child: Node): Below => ({
+      entry: { id: child.id, vfs: this, vfsAbsPath: join(parent.vfsAbsPath, name), absPath: join(parent.absPath || parent.vfsAbsPath, name) },
+      name,
+      node: child,
+    });
+    const failed = (path: NodePath, error: unknown) => {
+      if (!(error instanceof NodeNotFoundError)) logger.warn('a comment on what keeps its words was not closed to visitors', { path, error });
+    };
+    /** What is in the nodes at `parents`, in this store alone, but for the softlinks. */
+    const inside = async (parents: NodeEntry[]): Promise<Below[]> => {
+      if (parents.length === 0) return [];
+      const refused = new Map<NodeId, unknown>();
+      const listed = await this.childrenOf(parents.map(({ id }) => id), refused);
+      return parents.flatMap((parent) => {
+        if (refused.has(parent.id)) failed(parent.vfsAbsPath, refused.get(parent.id));
+        return (listed.get(parent.id) ?? []).filter((child) => !child.node.props.softlink).map((child) => below(parent, child.name, child.node));
+      });
+    };
+
+    try {
+      const isFolder = node.type === NODE_TYPE_DIRECTORY;
+      const on = { ...node, name: basename(entry.vfsAbsPath) };
+      const [link] = await this.store.getChildLinks(node.id, { name: COMMENTS_DIR });
+      const comments = link && below(entry, COMMENTS_DIR, await this.store.getNode(link.id));
+
+      const found = isFolder && on.name === COMMENTS_DIR ? await inside([entry]) : comments ? [comments] : [];
+      const seen = new Set<NodeId>([node.id]);
+      let level = found.filter((child) => !child.node.props.softlink && isKeptComment(on, { ...child.node, name: child.name }));
+      while (level.length > 0) {
+        for (const child of level) seen.add(child.node.id);
+        const open = level.flatMap((child) => {
+          const props = keptChange(child.node.props);
+          return props ? [{ ref: child.entry, props }] : [];
+        });
+        const settled = await this.updateEach(writer, open);
+        for (const [i, outcome] of settled.entries()) {
+          if (outcome.status === 'rejected') failed(open[i].ref.vfsAbsPath, outcome.reason);
+        }
+        level = (await inside(level.map((child) => child.entry))).filter((child) => !seen.has(child.node.id));
+      }
+
+      if (isFolder && comments?.node.type === NODE_TYPE_DIRECTORY && !comments.node.props.softlink && !keepsWords(comments.node)) {
+        await this.update(writer, comments.entry, { attrs: { [VISITOR_ATTRS_ATTR]: node.attrs[VISITOR_ATTRS_ATTR] } });
+      }
+    } catch (error) {
+      failed(entry.vfsAbsPath, error);
+    }
   }
 
   async rename<T extends NodeAttrs = NodeAttrs>(
@@ -3879,7 +4051,7 @@ export class LocalNodeVFS implements NodeVFS {
 
       const moved = await this.withTransaction(nodeIdsToLock, async (mut) => {
         // Re-read nodes with locks held
-        const oldParent = await this.store.getNode(oldParentEntry.id, mut.tx);
+        const oldParent = await this.entryNode(oldParentEntry, mut.tx);
         assertAccess(access, oldParent, 'w');
         assertAccess(access, oldParent, 'x');
 
@@ -3893,7 +4065,7 @@ export class LocalNodeVFS implements NodeVFS {
         assertAccess(access, node, 'w');
         assertStickyAllows(access, oldParent, node, join(oldParentEntry.absPath || oldParentEntry.vfsAbsPath, oldName));
 
-        const newParent = oldParentEntry.id === newParentEntry.id ? oldParent : await this.store.getNode(newParentEntry.id, mut.tx);
+        const newParent = oldParentEntry.id === newParentEntry.id ? oldParent : await this.entryNode(newParentEntry, mut.tx);
         assertAccess(access, newParent, 'w');
         assertAccess(access, newParent, 'x');
 
@@ -3941,7 +4113,7 @@ export class LocalNodeVFS implements NodeVFS {
 
         mut.emit('moved', newEntry.vfsAbsPath, movedNode, movedNode, access.uid, oldPath);
         mut.audit(access, { op: 'move', node: movedNode, path: newPath, fromPath: oldPath });
-        if (movedNode !== unmarked) this.updated(access, mut, newEntry, unmarked, movedNode);
+        if (movedNode !== unmarked) this.tookFrom(access, mut, newEntry, unmarked, movedNode);
 
         // Emit child-attached to new parent (only if different parent)
         if (oldParent.id !== newParent.id) {
@@ -3965,7 +4137,7 @@ export class LocalNodeVFS implements NodeVFS {
    * folder, and with the attrs a visitor reads listed in one that lists them. The moved nodes
    * themselves, under the move's locks, whoever owns them. Left as they are: a softlink, which has
    * the access its target calls for, and a node with another hard link, which may be in sight
-   * elsewhere. What they hold follows once the move is made (`settleHidden`).
+   * elsewhere. What they hold follows once the move is made (`settleHidden`, `settleBelow`).
    *
    * @returns the nodes that were changed, by id.
    */
@@ -3988,6 +4160,29 @@ export class LocalNodeVFS implements NodeVFS {
     return await this.writeEach<T>(mut, uid, changes, (_id, error) => {
       throw error;
     });
+  }
+
+  /** What follows the update of a moved node that took something from its new folder (`takeFolders`): as after any, and what it holds. */
+  private tookFrom(access: Access, mut: Mutation, entry: NodeEntry, previousNode: Node, node: Node): void {
+    this.updated(access, mut, entry, previousNode, node);
+    if (node.type === NODE_TYPE_DIRECTORY && keepsWords(node) && !keepsWords(previousNode)) mut.afterUnlock(() => this.settleBelow(access, entry, node));
+  }
+
+  /**
+   * Give what the moved folder `node`, at `entry`, holds the list of the attrs a visitor reads that it took
+   * from its new folder. The move is made by then, so what fails here is logged, and left to `words-repair`.
+   */
+  private async settleBelow(access: Access, entry: NodeEntry, node: Node): Promise<void> {
+    const path = entry.vfsAbsPath;
+    try {
+      const { failed } = await keepBelow(this, [{ path, list: node.attrs[VISITOR_ATTRS_ATTR] }], {
+        writer: withoutShowAs(access),
+        countNames: (ids) => this.linkCountsIn(ids),
+      });
+      for (const { path, error } of failed) logger.warn('what is said of a node in a moved folder is not kept from visitors', { path, error });
+    } catch (error) {
+      logger.warn('what is said of the nodes in a moved folder is not all kept from visitors', { path, error });
+    }
   }
 
   /**
@@ -4032,7 +4227,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     const dest = await this.store.getNode(destId, mut.tx);
     assertAccess(access, dest, 'w');
-    assertStickyAllows(access, await this.store.getNode(parentEntry.id, mut.tx), dest, destPath);
+    assertStickyAllows(access, await this.entryNode(parentEntry, mut.tx), dest, destPath);
 
     if (!this.store.pathAddressed) {
       await this.detachEdge(access, mut, parentEntry, destId, destPath);
@@ -4581,7 +4776,7 @@ export class LocalNodeVFS implements NodeVFS {
       mut.emit('child-detached', move.fromParent.vfsAbsPath, move.oldParent, undefined, access.uid);
       mut.emit('moved', newPath, node, node, access.uid, oldPath);
       mut.audit(access, { op: 'move', node, path: newPath, fromPath: oldPath });
-      if (node !== unmarked) this.updated(access, mut, { id: node.id, vfs: this, vfsAbsPath: newPath, absPath: move.to }, unmarked, node);
+      if (node !== unmarked) this.tookFrom(access, mut, { id: node.id, vfs: this, vfsAbsPath: newPath, absPath: move.to }, unmarked, node);
       if (move.oldParent.id !== move.newParent.id) {
         mut.emit('child-attached', move.toParent.vfsAbsPath, move.newParent, undefined, access.uid);
       }
@@ -4738,7 +4933,7 @@ export class LocalNodeVFS implements NodeVFS {
       throw new NodeInvalidOperationError('link is not supported on this system backend');
     }
 
-    const parent = await this.store.getNode(parentEntry.id, mut.tx);
+    const parent = await this.entryNode(parentEntry, mut.tx);
     assertAccess(access, parent, 'w');
     assertAccess(access, parent, 'x');
 
@@ -4750,7 +4945,7 @@ export class LocalNodeVFS implements NodeVFS {
       throw new NodeAlreadyExistsError(parent.id, name);
     }
 
-    const node = await this.store.getNode<T>(entry.id, mut.tx);
+    const node = await this.entryNode<T>(entry, mut.tx);
     assertIdentityCreatable(access, join(parentEntry.vfsAbsPath, name), node.type, 'link');
     assertHardLinkable(access, node, join(parentEntry.vfsAbsPath, name));
 
@@ -4807,9 +5002,9 @@ export class LocalNodeVFS implements NodeVFS {
           (mut) => this.detachEdge(access, mut, parentEntry, entry.id, entry.vfsAbsPath),
         );
       if (!opts?.recursive) return await detach();
-      const node = await this.store.getNode(entry.id);
+      const node = await this.entryNode(entry);
       if (node.props.count > 1) return await detach();
-      assertStickyAllows(access, await this.store.getNode(parentEntry.id), node, entry.absPath || entry.vfsAbsPath);
+      assertStickyAllows(access, await this.entryNode(parentEntry), node, entry.absPath || entry.vfsAbsPath);
       if (this.store.deleteTree && node.type === NODE_TYPE_DIRECTORY && bypassesAccess(access)) {
         return await this.withTransaction([parentEntry.id, entry.id], (mut) => this.deleteTree(access, mut, parentEntry, entry));
       }
@@ -5084,8 +5279,8 @@ export class LocalNodeVFS implements NodeVFS {
     return deletedAt;
   }
 
-  /** How many edges point at each node, read inside a transaction; batched when the store can. */
-  private async linkCountsIn(ids: NodeId[], tx: Transaction): Promise<Map<NodeId, number>> {
+  /** How many edges point at each node, read inside a transaction when one is given; batched when the store can. */
+  private async linkCountsIn(ids: NodeId[], tx?: Transaction): Promise<Map<NodeId, number>> {
     const counts = new Map<NodeId, number>();
     if (this.store.getParentLinksMany) {
       for (const [id, links] of await this.store.getParentLinksMany(ids, tx)) counts.set(id, links.length);
@@ -5108,8 +5303,8 @@ export class LocalNodeVFS implements NodeVFS {
    * tens of thousands of files goes in one store call rather than several per name.
    */
   private async deleteTree(access: Access, mut: Mutation, parentEntry: NodeEntry, entry: NodeEntry): Promise<boolean> {
-    const parent = await this.store.getNode(parentEntry.id, mut.tx);
-    const node = await this.store.getNode(entry.id, mut.tx);
+    const parent = await this.entryNode(parentEntry, mut.tx);
+    const node = await this.entryNode(entry, mut.tx);
     if (this.mountpoints.some((m) => m.point.id === node.id)) throw new NodeBusyError(entry.vfsAbsPath);
 
     this.declareWrite(mut, node.type);
@@ -5137,7 +5332,7 @@ export class LocalNodeVFS implements NodeVFS {
     nodeId: NodeId,
     nodePath?: NodePath,
   ): Promise<boolean> {
-    const parent = await this.store.getNode(parentEntry.id, mut.tx);
+    const parent = await this.entryNode(parentEntry, mut.tx);
     assertAccess(access, parent, 'w');
     assertAccess(access, parent, 'x');
 
@@ -5439,17 +5634,25 @@ export class LocalNodeVFS implements NodeVFS {
       // give: group write only where the destination's group could write the parent, as in
       // `modeUnder`, and never others' write. A module's `etc/` file checked out 0664 lands in the
       // 0755 /etc as 0644. One made in a hidden folder stays hidden.
+      // On the comments on what keeps what is said of it, everyone else's bits are the group `users`' instead.
       const destParent = await destVfs.get(access, destParentPath);
+      const top = { ...written[0].copy, name: basename(destPath) };
+      const isTopKept = isKeptComment({ ...destParent, name: basename(destParentPath) }, top);
+      const sourceParent = isTopKept ? await sourceVfs.get(ADMIN_ACCESS, dirname(plan.sourcePath)).catch(() => undefined) : undefined;
+      const from = sourceParent && isKeptComment({ ...sourceParent, name: basename(dirname(plan.sourcePath)) }, { ...plan.node, name: basename(plan.sourcePath) });
+      const reach = this.copiedReach(written, destParent, destParentPath, from ? sourceParent : undefined);
       const dropped = 0o002 | (destParent.props.mode & 0o020 ? 0 : 0o020) | (access.umask ?? 0);
 
       // Modes and frozen state go on last, deepest first, once nothing more is written below them.
       for (const entry of [...written].reverse()) {
-        const mode = (entry.source.props.mode & ~dropped) | (entry.copy.props.mode & MODE_HIDDEN);
+        const kept = reach.get(entry);
+        const given = ((kept?.mode ?? entry.source.props.mode) & ~dropped) | (entry.copy.props.mode & MODE_HIDDEN);
+        const props = kept ? keptAccess({ mode: given, acl: kept.acl }) : { mode: given };
         const { frozen } = entry.source.attrs;
-        if (mode !== entry.copy.props.mode || frozen) {
+        if (kept || props.mode !== entry.copy.props.mode || frozen) {
           entry.copy = await destVfs.update(access, entry.path, {
             follow: false,
-            props: { mode },
+            props,
             ...(frozen ? { attrs: { frozen } } : {}),
           });
         }
@@ -5465,6 +5668,37 @@ export class LocalNodeVFS implements NodeVFS {
       }
       throw error;
     }
+  }
+
+  /**
+   * The mode and the list of each of `written`, a copy made in `parent`, that no visitor reads: a comment on
+   * what keeps what is said of it, or below one (`isKeptComment`). They are what the copy would have if
+   * visitors were let in (`unkeptAccess`): its source's mode, and the list it took where it was made.
+   * `sourceKeptOn` is what the whole source is a comment on, when that keeps what is said of it.
+   */
+  private copiedReach(written: CopyWritten[], parent: Node, parentPath: NodePath, sourceKeptOn?: Node): Map<CopyWritten, { mode: number; acl: ModeACL[] }> {
+    type Side = { node: Node; keptOn?: Node };
+    const under = (side: Side | undefined, name: string, node: Node, childName: string): Side => ({
+      node,
+      keptOn: side?.keptOn ?? (side && isKeptComment({ ...side.node, name }, { ...node, name: childName }) ? side.node : undefined),
+    });
+    const sides = new Map<NodePath, { source?: Side; copy: Side }>([[parentPath, {
+      ...(sourceKeptOn ? { source: { node: sourceKeptOn, keptOn: sourceKeptOn } } : {}),
+      copy: { node: parent },
+    }]]);
+    const reach = new Map<CopyWritten, { mode: number; acl: ModeACL[] }>();
+    // Parents come before their children.
+    for (const entry of written) {
+      const above = sides.get(dirname(entry.path));
+      const [folder, name] = [basename(dirname(entry.path)), basename(entry.path)];
+      const source = under(above?.source, folder, entry.source, name);
+      const copy = under(above?.copy, folder, entry.copy, name);
+      sides.set(entry.path, { source, copy });
+      if (!copy.keptOn || entry.copy.props.softlink) continue;
+      const { mode } = source.keptOn ? unkeptAccess(entry.source.props, source.keptOn.props) : entry.source.props;
+      reach.set(entry, { mode, acl: unkeptAccess(entry.copy.props, copy.keptOn.props).acl });
+    }
+    return reach;
   }
 
   /**
@@ -5669,7 +5903,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     if (entry.vfs === this) {
       // Check access to the file based on the open mode
-      const node = await this.store.getNode(entry.id, opts?.tx);
+      const node = await this.entryNode(entry, opts?.tx);
 
       // Check read access for read modes
       if (mode.includes('r')) {
@@ -5937,7 +6171,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs !== this) return await entry.vfs.rewrite(access, entry, change, opts);
 
     return await this.rewriteLocks.withLocks([entry.id], async () => {
-      const node = await this.store.getNode(entry.id);
+      const node = await this.entryNode(entry);
       assertAccess(access, node, 'r');
       assertAccess(access, node, 'w');
       if (node.attrs.frozen) throw new NodeFrozenError(node.id);
@@ -5968,7 +6202,7 @@ export class LocalNodeVFS implements NodeVFS {
       try {
         await contentChange.note(
           await this.lockManager.withLocks([entry.id], async () => {
-            await this.store.getNode(entry.id);
+            await this.entryNode(entry);
             return await reg.replace(id, bytes, routing);
           }),
         );
@@ -5989,7 +6223,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs !== this) return await entry.vfs.replace(access, entry, content, opts);
 
     await this.rewriteLocks.withLocks([entry.id], async () => {
-      const node = await this.store.getNode(entry.id);
+      const node = await this.entryNode(entry);
       assertAccess(access, node, 'w');
       if (node.attrs.frozen) throw new NodeFrozenError(node.id);
       const reg = this.regs.file;
@@ -6015,7 +6249,7 @@ export class LocalNodeVFS implements NodeVFS {
         isTold = false;
         // Not under the node's lock, which would hold up every write of it while a large file is
         // copied: one deleted meanwhile takes what was put in for it along.
-        await this.store.getNode(entry.id).catch(async (error) => {
+        await this.entryNode(entry).catch(async (error) => {
           if (error instanceof NodeNotFoundError) {
             await reg.delete(id, routing);
             isTold = true;
@@ -6049,7 +6283,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     // Turns with `rewrite` and `replace`, and not under the node's lock while a large file is copied.
     return await this.rewriteLocks.withLocks([entry.id], async () => {
-      const node = await this.store.getNode<FileAttrs>(entry.id);
+      const node = await this.entryNode<FileAttrs>(entry);
       const reg = this.regs.file;
       if (node.type !== NODE_TYPE_FILE || !(reg instanceof TieredFileRegistry) || this.store.pathAddressed || !this.store.updateNode) {
         throw new NodeNotSupportedError(node.type);
@@ -6175,7 +6409,7 @@ export class LocalNodeVFS implements NodeVFS {
     const spec: NodeTreeSpec<FileAttrs> = {
       type: NODE_TYPE_FILE,
       name: fileName,
-      props: { uid: (await this.store.getNode(entry.id)).props.uid, birthtime: { uid: access.uid, timestamp: writtenAt } },
+      props: { uid: (await this.entryNode(entry)).props.uid, birthtime: { uid: access.uid, timestamp: writtenAt } },
       attrs: { name: fileName, mimetype: file.mimetype, size: file.size, sha256: file.sha256, writtenAt: new Date(writtenAt).toISOString() },
     };
     const [node] = await this.createTreeAt<FileAttrs>(access, entry, [spec], id);
@@ -6192,7 +6426,7 @@ export class LocalNodeVFS implements NodeVFS {
     const entry = await this.resolveEntry(access, ref, opts);
 
     if (entry.vfs === this) {
-      const node = await this.store.getNode(entry.id, opts?.tx);
+      const node = await this.entryNode(entry, opts?.tx);
 
       assertAccess(access, node, 'r');
 
@@ -6289,7 +6523,7 @@ export class LocalNodeVFS implements NodeVFS {
     const entry = await this.resolveEntry(access, ref, opts);
 
     if (entry.vfs === this) {
-      const node = await this.store.getNode(entry.id, opts?.tx);
+      const node = await this.entryNode(entry, opts?.tx);
 
       assertAccess(access, node, 'r');
 
@@ -6312,8 +6546,9 @@ export class LocalNodeVFS implements NodeVFS {
     getAccess: () => Promise<Access> | Access,
     handler: EventSubscriptionHandler<T>,
     filter?: EventSubscriptionFilter,
+    onElsewhere?: () => void | Promise<void>,
   ): Promise<EventSubscription> {
-    return this.eventEmitter.subscribe<T>(getAccess, handler, filter);
+    return this.eventEmitter.subscribe<T>(getAccess, handler, filter, onElsewhere);
   }
 
   setMounted(mounted: boolean): void {

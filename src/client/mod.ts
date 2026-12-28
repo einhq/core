@@ -130,6 +130,8 @@ export type { Access, AccessLevel } from '../lib/access/types.ts';
 export { ADMIN_ACCESS } from '../lib/access/constants.ts';
 /** Whether a uid in an access list is a share link's rather than an account's. */
 export { isLinkUid } from '../lib/access/constants.ts';
+/** The group everyone with an account is in, but those kept out of it. */
+export { USERS_GID } from '../lib/access/constants.ts';
 /** The attr naming the attributes of a node that someone who has not signed in reads: the VFS keeps the others from them. */
 export { VISITOR_ATTRS_ATTR } from '../lib/access/constants.ts';
 export { isAdmin, isVisitor, nodeOwnership, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
@@ -178,6 +180,7 @@ export type {
   AttrCondition,
   AttrPathRef,
   AttrRef,
+  FindLinksOptions,
   LinkEntry,
   NodeAggregateQuery,
   NodeQuery,
@@ -248,6 +251,8 @@ export { haversineMeters } from '../lib/geo/distance.ts';
 
 /* Node comments, read by aggregate commands like media-details */
 export { commentAccess, type CommentEntry, readComments } from '../lib/comments/mod.ts';
+/** The access of a comment, or its folder, on a node that keeps what is said of it from visitors. */
+export { keptAccess } from '../lib/comments/kept.ts';
 
 /* What a `moved-<x>` command does: read the moves it is run with, and find the paths they took along */
 export { followMoves, type PathMove, readPathMoves } from '../lib/path-moves/mod.ts';

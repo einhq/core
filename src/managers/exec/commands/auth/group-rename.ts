@@ -7,6 +7,7 @@ import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings, warnings } from './rename.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupRename = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args);
@@ -19,19 +20,19 @@ export const groupRename = async (cmd: Command): CmdReturn => {
   if (!from || !to) return await fail('a group and its new name are needed');
 
   try {
-    const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, join(cmd.env.GROUPS_PATH, from)).catch(() => undefined);
+    const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, join(GROUPS_PATH, from)).catch(() => undefined);
     if (!group || !isGroupNode(group)) return await fail(`group '${from}' not found`);
     const { gid, title } = group.attrs;
     // Boot finds these by their names, and makes one that is not there.
     if (groupRole(from, gid)) return await fail(`'${from}' is a built-in group`);
     // An account and its own group have one name.
-    const account = await cmd.sys.vfs.get<UserAttrs>(cmd.access, join(cmd.env.USERS_PATH, from)).catch(() => undefined);
+    const account = await cmd.sys.vfs.get<UserAttrs>(cmd.access, join(USERS_PATH, from)).catch(() => undefined);
     if (account && isUserNode(account) && account.attrs.uid === gid) return await fail(`'${from}' is the own group of the user '${from}'; rename the user (user-rename)`);
     const problem = await newNameProblem(cmd, to);
     if (problem) return await fail(problem);
 
     const relinked = await makeMoves(cmd, await groupMoves(cmd, from, to));
-    if (title === from) await cmd.sys.vfs.update<GroupAttrs>(cmd.access, join(cmd.env.GROUPS_PATH, to), { attrs: { title: to } });
+    if (title === from) await cmd.sys.vfs.update<GroupAttrs>(cmd.access, join(GROUPS_PATH, to), { attrs: { title: to } });
     const { lines, warn } = warnings(cmd);
     const settings = await renameInSettings(cmd, warn, 'group', from, to);
     const modules = await renameInModuleGroups(cmd, from, to);

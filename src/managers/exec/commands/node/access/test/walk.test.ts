@@ -8,6 +8,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import type { Access } from '../../../../../../lib/access/mod.ts';
 import { ADMIN_ACCESS } from '../../../../../../lib/access/mod.ts';
+import { MODE_HIDDEN } from '../../../../../../lib/mode/mod.ts';
 import { createTestVfs } from '../../../../../../testing/test-vfs.ts';
 import { NodeAccessDeniedError } from '../../../../../../vfs/mod.ts';
 import { applySubtree, applySubtrees } from '../walk.ts';
@@ -128,6 +129,31 @@ Deno.test('recursive access walk', async (t) => {
       assertEquals([(await linkMode('closed')).mode, (await linkMode('closed')).acl ?? []], [0o777, []]);
       await applySubtree(vfs, ADMIN_ACCESS, '/shot.jpg', { props: { mode: 0o700 } }, { recursive: true });
       assertEquals((await linkMode('open')).mode, 0o777);
+    });
+
+    await t.step('a hidden link the caller does not see is not counted, whoever owns the folder and whatever changes', async () => {
+      const editor: Access = { uid: 5001, gid: 4000, gids: [4000] };
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'stacked', { props: { uid: OWNER.uid, gid: OWNER.gid, mode: 0o770 } });
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/stacked', 'veiled', { props: { uid: 5002, gid: 5002, mode: MODE_HIDDEN | 0o700, softlink: '/elsewhere' } });
+      // An administrator who does not have hidden nodes shown is told no more than others.
+      const admin: Access = { uid: 0, gid: 0, gids: [0], admin: true };
+      const veiled = async () => (await vfs.get(ADMIN_ACCESS, '/stacked/veiled', { readlink: true })).props;
+      const before = await veiled();
+
+      for (
+        const [access, change] of [[OWNER, { props: { mode: 0o770 } }], [OWNER, { acl: () => [] }], [editor, { props: { mode: 0o770 } }], [admin, { acl: () => [] }]] as const
+      ) {
+        const result = await applySubtree(vfs, access, '/stacked', change, { recursive: true });
+        assertEquals([result.updated, result.pinned, result.failed, result.failures], [1, 0, 0, []]);
+      }
+
+      // Anything else they may not read is, a hidden folder included.
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/stacked', 'shut', { props: { uid: 5002, gid: 5002, mode: 0o700, softlink: '/elsewhere' } });
+      await vfs.create(ADMIN_ACCESS, 'directory', '/stacked', 'veiled-folder', { props: { uid: 5002, gid: 5002, mode: MODE_HIDDEN | 0o700 } });
+      const result = await applySubtree(vfs, OWNER, '/stacked', { props: { mode: 0o770 } }, { recursive: true });
+      assertEquals([result.updated, result.failed], [1, 2]);
+      assertEquals(result.failures, [{ path: '/stacked', message: '2 children the caller may not read left unchanged' }]);
+      assertEquals(await veiled(), before);
     });
 
     await t.step('many roots are one walk: each counted to its own root, and one that fails fails alone', async () => {

@@ -38,6 +38,8 @@ const pendingRequests = new Map<string, {
 // Push-event subscribers (log.follow streams, vfs.subscribe), keyed by server
 // subscriptionId. Cleared on close — the ids belong to that socket.
 const subscriptionHandlers = new Map<string, (event: unknown) => void>();
+// Of those, who is told that the path of a vfs.subscribe leads elsewhere now.
+const elsewhereHandlers = new Map<string, () => void>();
 
 let reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 let unreachableTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
@@ -114,6 +116,7 @@ export function initShellClient(): void {
     // minted by the server for this connection. Subscribers re-subscribe off
     // shellClientEpoch.
     subscriptionHandlers.clear();
+    elsewhereHandlers.clear();
 
     // The cookie names an ended session. Loading the page again is what gets
     // the browser a new, guest one; a reconnect would carry the old cookie.
@@ -142,6 +145,11 @@ export function initShellClient(): void {
 
       if (msg.type === 'event' && msg.subscriptionId) {
         subscriptionHandlers.get(msg.subscriptionId)?.(msg.event);
+        return;
+      }
+
+      if (msg.type === 'elsewhere') {
+        elsewhereHandlers.get(msg.subscriptionId)?.();
         return;
       }
 
@@ -461,6 +469,9 @@ export type NodeEventMessage = {
  * Subscribe to VFS node events, pushed by the server as they happen: the full NodeEvent,
  * attrs included and access-checked.
  *
+ * `onElsewhere` is called when `pathPrefix` has come to lead to something else, such as when a
+ * softlink above it is pointed at another folder: what was read there before no longer holds.
+ *
  * The returned unsubscribe is safe to call after the socket has dropped. Note a
  * subscription does **not** survive a reconnect: watch `shellClientEpoch` and
  * re-subscribe (useNodeEvents does this).
@@ -468,6 +479,7 @@ export type NodeEventMessage = {
 export async function subscribeNodes(
   filter: NodeEventFilter,
   onEvent: (event: NodeEventMessage) => void,
+  onElsewhere?: () => void,
 ): Promise<() => void> {
   await ensureConnected();
 
@@ -477,9 +489,11 @@ export async function subscribeNodes(
   });
 
   subscriptionHandlers.set(subscriptionId, (event) => onEvent(event as NodeEventMessage));
+  if (onElsewhere) elsewhereHandlers.set(subscriptionId, onElsewhere);
 
   return () => {
     subscriptionHandlers.delete(subscriptionId);
+    elsewhereHandlers.delete(subscriptionId);
     sendRequest({ type: 'vfs.unsubscribe', params: [subscriptionId] }).catch(() => {
       // socket already closed — the server drops subscriptions on disconnect
     });

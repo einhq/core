@@ -131,6 +131,7 @@ import { accessLogPurge } from './vfs/access-log-purge.ts';
 import { unmount } from './vfs/unmount.ts';
 import { restoreCheck } from './vfs/restore-check.ts';
 import { hiddenRepair } from './vfs/hidden-repair.ts';
+import { wordsRepair } from './vfs/words-repair.ts';
 import { repairs } from './system/repairs.ts';
 import { tierRepair } from './vfs/tier-repair.ts';
 import { volatileCheck } from './vfs/volatile-check.ts';
@@ -356,6 +357,7 @@ export const COMMAND_NAMES: CmdFunction[] = [
   reachCheck,
   restoreCheck,
   hiddenRepair,
+  wordsRepair,
   tierRepair,
   repairs,
   volatileCheck,

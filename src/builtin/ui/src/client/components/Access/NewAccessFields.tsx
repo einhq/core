@@ -4,7 +4,7 @@ import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NewAccess } from '../../hooks/useNewAccess.ts';
 import { buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { LINK_EXPIRIES } from '../../lib/share-link.ts';
-import { nounOf, shareLinkOf } from '../../signals/module-ui.ts';
+import { nounOf, shareLinkOfNew } from '../../signals/module-ui.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
 import { AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
 
@@ -26,7 +26,7 @@ export function NewAccessFields({ access }: { access: NewAccess }) {
   if (!info || !opening || !draft) return <PageLoader />;
 
   // Whether a link may open it, and what it is called, is said of its type or of the folder it is made in.
-  const linkKind = shareLinkOf(info.type, `${info.path}/new`);
+  const linkKind = shareLinkOfNew(info.type, info.path);
   const noun = linkKind?.noun ?? nounOf(info.type);
   const same = (preset: ShareDraft) => buildShareCommand('', { ...preset, hide: draft.hide }) === buildShareCommand('', draft);
   const presets = [

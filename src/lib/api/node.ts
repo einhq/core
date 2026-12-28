@@ -130,6 +130,20 @@ export type HiddenRepair = {
   complete: boolean;
 };
 
+/** `words-repair`: what lies in a folder that lists the attributes a visitor reads, without a list. */
+export type WordsRepair = {
+  /** Folders with a list that were looked in. */
+  checked: number;
+  /** Files and folders given the list now; without `--apply` those that would be. */
+  kept: number;
+  /** The files among them. */
+  files: number;
+  /** Nodes that could not be read or changed: left as they are. */
+  failed: number;
+  /** False when the run was stopped. */
+  complete: boolean;
+};
+
 /** `comments-repair`: the comments open to whoever is not signed in where the folder they are in is not, and those on a document open to whoever has its link. */
 export type CommentsRepair = {
   /** Comments looked at. */

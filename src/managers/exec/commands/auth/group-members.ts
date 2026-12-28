@@ -5,6 +5,7 @@ import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import type { GroupMember, GroupMemberPage, MembershipRole } from '../../../../lib/api/mod.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupMembers = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { string: ['limit'] });
@@ -21,7 +22,7 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const groupPath = `${cmd.env.GROUPS_PATH}/${groupname}`;
+  const groupPath = `${GROUPS_PATH}/${groupname}`;
 
   try {
     const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);
@@ -39,7 +40,7 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
     if (cmd.json) {
       const result: GroupMember[] = [];
       for (const member of shown) {
-        const userPath = `${cmd.env.USERS_PATH}/${member}`;
+        const userPath = `${USERS_PATH}/${member}`;
         try {
           const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);
           if (user) {
@@ -62,7 +63,7 @@ export const groupMembers = async (cmd: Command): CmdReturn => {
       await cmd.writeJSON(limit === undefined ? result : { members: result, total: members.length } satisfies GroupMemberPage);
     } else {
       for (const member of shown) {
-        const userPath = `${cmd.env.USERS_PATH}/${member}`;
+        const userPath = `${USERS_PATH}/${member}`;
         try {
           const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);
           if (user) {

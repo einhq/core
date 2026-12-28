@@ -1,7 +1,7 @@
 /** Which route opens a node: core's for a device, a module's for a folder it is under or for its type. */
 
 import { assertEquals } from '@std/assert';
-import { nodeRoutes, openRoute, shareLinkKinds, shareLinkOf } from '../../signals/module-ui.ts';
+import { nodeRoutes, openRoute, shareLinkKinds, shareLinkOf, shareLinkOfNew } from '../../signals/module-ui.ts';
 
 Deno.test('open route: a folder key wins over the type, the longest folder over a shorter, and {rest} is the path below it', () => {
   nodeRoutes.value = {
@@ -38,6 +38,33 @@ Deno.test("open route: a folder's route is for the types it names, and not for w
   assertEquals(openRoute('file', '/etc/things/hall-light.yaml/metadata/text'), null);
   assertEquals(openRoute('directory', '/etc/things/mod'), '/things/mod');
   nodeRoutes.value = {};
+});
+
+Deno.test("open route: a folder's route with a depth is for what is that many levels below it", () => {
+  nodeRoutes.value = {
+    '/etc/things/': { route: '/things/{rest}', types: ['file'], depth: 1 },
+    '/etc/things.d/': { route: '/things/{rest}', types: ['file'], depth: 2 },
+  };
+  assertEquals(openRoute('file', '/etc/things/hall-light.yaml'), '/things/hall-light');
+  assertEquals(openRoute('file', '/etc/things/hall-light.yaml/scripts/check.sh'), null);
+  assertEquals(openRoute('file', '/etc/things.d/mod/x.yaml'), '/things/mod%2Fx');
+  assertEquals(openRoute('file', '/etc/things.d/x.yaml'), null);
+  assertEquals(openRoute('file', '/etc/things.d/mod/x.yaml/scripts/check.sh'), null);
+  nodeRoutes.value = {};
+});
+
+Deno.test("open route and share link: a folder's extension is for the names that end with it", () => {
+  nodeRoutes.value = { '/etc/things/': { route: '/things/{rest}', extension: '.yaml' } };
+  shareLinkKinds.value = { '/etc/things/': { shows: 'account', extension: '.yaml' } };
+  assertEquals(openRoute('file', '/etc/things/hall-light.yaml'), '/things/hall-light');
+  assertEquals(shareLinkOf('file', '/etc/things/hall-light.yaml')?.shows, 'account');
+  assertEquals(shareLinkOfNew('file', '/etc/things')?.shows, 'account');
+  for (const path of ['/etc/things/README.md', '/etc/things/README', '/etc/things/hall-light.yaml.bak', '/etc/things/notyaml']) {
+    assertEquals(openRoute('file', path), null);
+    assertEquals(shareLinkOf('file', path), undefined);
+  }
+  nodeRoutes.value = {};
+  shareLinkKinds.value = {};
 });
 
 Deno.test("share links: a folder's key is for what is under it, of the types it names when it names any", () => {

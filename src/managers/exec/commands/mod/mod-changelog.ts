@@ -6,7 +6,7 @@
  * the commits themselves. A module `mod install` did not fetch has no repository to ask.
  */
 
-import { join } from '@std/path';
+import { basename, join } from '@std/path';
 import type { ChangelogCommit, ModuleChangelog } from '../../../../lib/api/mod.ts';
 import { MOD_PATH } from '../../../../lib/paths.ts';
 import { mayUseModule } from '../../../../modules/audience.ts';
@@ -49,8 +49,10 @@ export const modChangelog = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const path = join(cmd.env.MOD_PATH || MOD_PATH, name);
-  const manifest = await readModJson(cmd.sys.vfs, cmd.access, path);
+  // The install record names the repository the administrator's tokens are used on, so it is read only
+  // from an installed module, never from a folder the caller chose by MOD_PATH or by a path as the name.
+  const path = join(MOD_PATH, name);
+  const manifest = basename(path) === name ? await readModJson(cmd.sys.vfs, cmd.access, path) : undefined;
   if (!manifest || !await mayUseModule(cmd.sys.vfs, cmd.access, name)) {
     await cmd.writeError(`mod changelog: no module ${name} is installed\n`);
     return 1;

@@ -3,7 +3,7 @@ import { ADMIN_UID } from '../../../../lib/access/mod.ts';
 import type { GroupHome } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
-import { GROUP_HOME_MODE, GROUP_HOMES_PATH, groupHomePath } from '../../../../lib/paths.ts';
+import { GROUP_HOME_MODE, GROUP_HOMES_PATH, groupHomePath, GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
@@ -20,7 +20,7 @@ export const groupHomeProblem = async (cmd: Command, groupname: string, gid: num
   const role = groupRole(groupname, gid);
   if (role && role !== 'everyone') return `'${groupname}' is a built-in group`;
   try {
-    const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, join(cmd.env.USERS_PATH, groupname));
+    const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, join(USERS_PATH, groupname));
     if (isUserNode(user) && user.attrs.uid === gid) return `'${groupname}' is the own group of the user '${groupname}'`;
   } catch {
     // no account of that name
@@ -39,7 +39,7 @@ export const groupHome = async (cmd: Command): CmdReturn => {
   if (!groupname) return await fail('missing group name');
 
   try {
-    const groupPath = join(cmd.env.GROUPS_PATH, groupname);
+    const groupPath = join(GROUPS_PATH, groupname);
     const group = await cmd.sys.vfs.exists(cmd.access, groupPath) ? await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath) : undefined;
     if (!group || !isGroupNode(group)) return await fail(`group '${groupname}' does not exist`);
     const gid = group.attrs.gid;

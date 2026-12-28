@@ -142,19 +142,23 @@ export type ModuleManifest = {
      * type: `{ "/etc/automations/": "/automations/{rest}" }`, `{rest}` the path after the folder
      * without its extension. The longest such folder wins, and wins over the node's type. A folder may name
      * the node types its route is for, when not all under it
-     * (`"/archive/documents/": { "route": "/documents?document={path}", "types": ["file"] }`). What a file keeps in
+     * (`"/archive/documents/": { "route": "/documents?document={path}", "types": ["file"] }`), and how many levels
+     * below it those nodes are, when not at any: `depth` 1 for what is right in it, so not what is below a file
+     * there (`"/etc/automations/": { "route": "/automations/{rest}", "types": ["file"], "depth": 1 }`), and the `extension`
+     * their names end with, when not any (`".yaml"`), so not a README beside them. What a file keeps in
      * its own `metadata/` and `thumbnails/` has no folder's route. A folder with
      * `false` is left out: what is under it has no route, not a shorter folder's nor its type's
      * (`"/archive/documents/types/": false`).
      */
-    open?: Record<string, string | { route: string; types: string[] } | false>;
+    open?: Record<string, string | { route: string; types?: string[]; depth?: number; extension?: string } | false>;
     /**
      * Which nodes a share link may open, keyed as `open` is (a type, or a folder starting and ending
      * with `/`): a node whose page shows nothing outside it gets a link that opens just it
      * (`"album": { "shows": "node" }`); one whose page shows what other modules hold gets a link that
      * shows it as an account sees it (`"/archive/dashboards/": { "shows": "account" }`, a display
      * link). `noun` is what the access dialog calls it, and `types` the node types a folder's key is for, when
-     * not all under it (`"/archive/documents/": { "shows": "node", "types": ["file"] }`). A folder with `false` is left out of a
+     * not all under it (`"/archive/documents/": { "shows": "node", "types": ["file"] }`), and `extension` what their
+     * names end with, when not anything. A folder with `false` is left out of a
      * shorter one's links (`"/archive/documents/types/": false`), and so is what a file keeps in its own `metadata/` and
      * `thumbnails/`. A node no module names gets no link.
      */
@@ -170,7 +174,7 @@ export type ModuleManifest = {
 };
 
 /** How a share link opens a node a module names in `ui.shareLinks`. */
-type ShareLinkKind = { shows: 'node' | 'account'; noun?: string; types?: string[] };
+type ShareLinkKind = { shows: 'node' | 'account'; noun?: string; types?: string[]; extension?: string };
 
 export const MOD_JSON_NAME = 'mod.json';
 
@@ -185,7 +189,7 @@ export const MOD_JSON_NAME = 'mod.json';
  * An EiN that runs reads it in this file of a release it does not run yet (`readCoreApi`), so it
  * stays here, a literal on one line.
  */
-export const MODULE_API_VERSION = '0.16.60';
+export const MODULE_API_VERSION = '0.16.72';
 
 /** The settings a module declares. */
 export const manifestConfigOptions = (manifest: ModuleManifest): ConfigOption[] => manifest.config?.options ?? [];

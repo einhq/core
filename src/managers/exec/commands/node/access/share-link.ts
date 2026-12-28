@@ -39,7 +39,7 @@ import { dirname, join, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { type Access, ADMIN_ACCESS, ADMIN_UID, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
-import { readSettings, secondsSetting } from '../../../../../lib/config/mod.ts';
+import { readSystemSettings, secondsSetting } from '../../../../../lib/config/mod.ts';
 import type { ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../lib/api/access.ts';
 import { isToken, newToken, sameToken } from '../../../../../lib/token/mod.ts';
 import { NODE_TYPE_SHARE_LINK, type ShareLinkAttrs } from '../../../../../vfs/types/share-link.ts';
@@ -65,6 +65,7 @@ import {
   userNames,
 } from './links.ts';
 import { applySubtree, type SubtreeResult } from './walk.ts';
+import { LINKS_PATH, USERS_PATH } from '../../../../../lib/paths.ts';
 
 const USAGE =
   'Usage: share-link <create|list|set|move|remove|open|reap> [<path>|<id>|<token>] [--expires <date>|--never] [--as <user>] [--page <route>] [--sockets] [--session]';
@@ -185,7 +186,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
         ...(expiresAt !== undefined ? { expiresAt } : {}),
         opened: 0,
       };
-      await cmd.sys.vfs.create<ShareLinkAttrs>(ADMIN_ACCESS, NODE_TYPE_SHARE_LINK, cmd.env.LINKS_PATH, id, { props: { mode: 0o600 }, attrs });
+      await cmd.sys.vfs.create<ShareLinkAttrs>(ADMIN_ACCESS, NODE_TYPE_SHARE_LINK, LINKS_PATH, id, { props: { mode: 0o600 }, attrs });
 
       const interrupt = new AbortController();
       cmd.onInterrupt(() => interrupt.abort());
@@ -199,7 +200,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
       }
 
       const created: ShareLinkCreated = {
-        link: await describeLink(cmd.sys.vfs, id, attrs, path, true, await userNames(cmd.sys.vfs, cmd.env.USERS_PATH)),
+        link: await describeLink(cmd.sys.vfs, id, attrs, path, true, await userNames(cmd.sys.vfs, USERS_PATH)),
         updated: result.updated,
         pinned: result.pinned,
         failed: result.failed,
@@ -213,7 +214,7 @@ export const shareLink = async (cmd: Command): CmdReturn => {
     }
 
     if (sub === 'list') {
-      const names = await userNames(cmd.sys.vfs, cmd.env.USERS_PATH);
+      const names = await userNames(cmd.sys.vfs, USERS_PATH);
       const node = arg ? await cmd.sys.vfs.get(cmd.access, resolve(cmd.cwd, arg)) : undefined;
       const links: ShareLink[] = [];
 
@@ -253,12 +254,12 @@ export const shareLink = async (cmd: Command): CmdReturn => {
 
       const expiry = parseExpiry(flags);
       if (expiry === undefined) return await fail('set needs --expires <date> or --never');
-      const updated = await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, arg), {
+      const updated = await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, arg), {
         attrs: { expiresAt: expiry },
       });
       await updateHeld(cmd, arg, heldLink(arg, updated.attrs));
 
-      const link = await describeLink(cmd.sys.vfs, arg, updated.attrs, await targetPath(cmd, updated.attrs) ?? '', true, await userNames(cmd.sys.vfs, cmd.env.USERS_PATH));
+      const link = await describeLink(cmd.sys.vfs, arg, updated.attrs, await targetPath(cmd, updated.attrs) ?? '', true, await userNames(cmd.sys.vfs, USERS_PATH));
       if (cmd.json) await cmd.writeJSON(link satisfies ShareLink);
       else await cmd.writeLn(`${arg} expires ${link.expiresAt ? new Date(link.expiresAt).toISOString() : 'never'}`);
       return 0;
@@ -303,13 +304,13 @@ export const shareLink = async (cmd: Command): CmdReturn => {
           await close(path);
           return await fail(`${arg}: interrupted; it opens what it did`);
         }
-        await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, arg), { attrs: { target: node.id } });
+        await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, arg), { attrs: { target: node.id } });
         // As the administrator: what the link opened is closed to it whoever owns it now.
         if (left) await close(left);
         endLinkSockets(arg, 'the link was moved');
       }
 
-      const link = await describeLink(cmd.sys.vfs, arg, { ...record.attrs, target: node.id }, path, true, await userNames(cmd.sys.vfs, cmd.env.USERS_PATH));
+      const link = await describeLink(cmd.sys.vfs, arg, { ...record.attrs, target: node.id }, path, true, await userNames(cmd.sys.vfs, USERS_PATH));
       if (cmd.json) await cmd.writeJSON(link satisfies ShareLink);
       else await cmd.writeLn(`${arg} opens ${path}`);
       return 0;
@@ -335,9 +336,9 @@ export const shareLink = async (cmd: Command): CmdReturn => {
 
       // Someone signed in stays themselves: what they may see is their own account's to say.
       if (isVisitor(cmd.access)) {
-        await cmd.actAsLink(access, flags.session, secondsSetting(await readSettings(cmd, ADMIN_ACCESS, { user: false }), 'CFG_LINK_SESSION_EXPIRES_SEC'));
+        await cmd.actAsLink(access, flags.session, secondsSetting(await readSystemSettings(cmd.sys.vfs), 'CFG_LINK_SESSION_EXPIRES_SEC'));
       }
-      await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, id), {
+      await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, id), {
         attrs: { opened: record.attrs.opened + 1, lastOpenedAt: Date.now() },
       });
       await cmd.recordAccess({ event: 'link-open', linkId: id, path });

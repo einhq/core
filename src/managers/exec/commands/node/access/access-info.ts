@@ -18,6 +18,7 @@ import { hiddenFilesIn } from './hidden-files.ts';
 import { allLinks, describeLink, titleOf, userNames } from './links.ts';
 import { pinnedBelow } from './pinned.ts';
 import { type AccessException, type AccessGrant, type AccessInfo, EXCEPTIONS_SHOWN, type ShareLink } from '../../../../../lib/api/access.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../../lib/paths.ts';
 
 /**
  * The nodes below `path` that have their own access and the caller can read: the first
@@ -99,7 +100,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     if (isNew && !flags.new) throw new Error('--new takes the type of what is to be made');
     if (flags.inherit && !isNew) throw new Error('--inherit goes with --new');
     const node = isNew ? { type: String(flags.new), props: await newProps(cmd, String(flags.new), found.props, flags.inherit) } : found;
-    const { groups, users } = await readDirectory(cmd.sys.vfs, cmd.access, cmd.env.GROUPS_PATH, cmd.env.USERS_PATH);
+    const { groups, users } = await readDirectory(cmd.sys.vfs, cmd.access, GROUPS_PATH, USERS_PATH);
     const canInspectGroupMembers = isAdmin(cmd.access);
 
     // Resolved against the node's owner rather than the caller: "Default" has
@@ -114,7 +115,7 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
     const primary = groups.find((group) => group.gid === node.props.gid);
     const canEdit = verifyAccess(cmd.access, node.type === NODE_TYPE_DEVICE ? node.props : found.props, 'w');
 
-    const names = await userNames(cmd.sys.vfs, cmd.env.USERS_PATH);
+    const names = await userNames(cmd.sys.vfs, USERS_PATH);
     const links: ShareLink[] = isNew ? [] : (await Promise.all(
       (await allLinks(cmd))
         .filter((entry) => entry.node.attrs.target === found.id)

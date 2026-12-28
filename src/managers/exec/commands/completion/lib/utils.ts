@@ -1,4 +1,4 @@
-import { ADMIN_ACCESS, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { verifyAccess } from '../../../../../lib/access/mod.ts';
 import { type Node, type NodeType } from '../../../../../vfs/mod.ts';
 import { NODE_TYPE_COMMAND } from '../../../../../vfs/types/command.ts';
 import { NODE_TYPE_FILE } from '../../../../../vfs/types/file.ts';
@@ -61,14 +61,14 @@ const pathDirs = (cmd: Command): string[] => [...new Set(cmd.env.PATH.split(':')
 /** Whether the user may run `node`. */
 const runnable = (cmd: Command, node: Node): boolean => EXECUTABLE_NODE_TYPES.includes(node.type) && verifyAccess(cmd.access, node.props, 'x');
 
-/** Every command on PATH the user may run, by name. */
+/** Every command on PATH the user may run, by name. A directory is read as the user, who sets PATH. */
 export const listCommands = async (cmd: Command): Promise<PathCommand[]> => {
   const entries = (await Promise.all(
     pathDirs(cmd).map(async (dir) => {
       try {
-        return (await cmd.sys.vfs.children(ADMIN_ACCESS, dir)).map(({ name, node }) => ({ name, node, dir }));
+        return (await cmd.sys.vfs.children(cmd.access, dir)).map(({ name, node }) => ({ name, node, dir }));
       } catch {
-        // A PATH entry that is not there lists nothing, as for the shell.
+        // A PATH entry that is not there, or not the user's to read, lists nothing.
         return [];
       }
     }),
@@ -81,12 +81,12 @@ export const listCommands = async (cmd: Command): Promise<PathCommand[]> => {
   return completions;
 };
 
-/** The command `name` runs, as the shell finds it: the first PATH directory holding one the user may run. */
+/** The command to complete `name` as: the one in the first PATH directory holding one the user may read and run. */
 export const findCommand = async (cmd: Command, name: string): Promise<PathCommand | undefined> => {
   if (!name || name.includes('/') || name === '.' || name === '..') return undefined;
 
   const dirs = pathDirs(cmd);
-  const nodes = await Promise.all(dirs.map((dir) => cmd.sys.vfs.get(ADMIN_ACCESS, `${dir}/${name}`).catch(() => undefined)));
+  const nodes = await Promise.all(dirs.map((dir) => cmd.sys.vfs.get(cmd.access, `${dir}/${name}`).catch(() => undefined)));
   const i = nodes.findIndex((node) => node && runnable(cmd, node));
 
   return i < 0 ? undefined : { name, node: nodes[i]!, dir: dirs[i] };

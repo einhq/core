@@ -5,6 +5,7 @@
 
 import { assertEquals } from '@std/assert';
 import { type Access, ADMIN_ACCESS, GUEST_ACCESS, LINK_UID_BASE, VISITOR_ATTRS_ATTR } from '../../lib/access/mod.ts';
+import { keepBelow } from '../../lib/access/words-below.ts';
 import type { LocalNodeVFS } from '../local-node-vfs.ts';
 import type { NodeEvent } from '../types.ts';
 import { mkdir } from './helpers.ts';
@@ -113,6 +114,57 @@ export const visitorAttrsCases = async (vfs: LocalNodeVFS, step: (name: string, 
     // Its capture time is what it is, by which a shared album lists it.
     await vfs.update(ADMIN_ACCESS, '/papers/inbox/moved', { props: { acl } });
     assertEquals((await vfs.query(LINK, { orderBy: { ref: 'takenAt', dir: 'asc' }, limit: 5 })).map((entry) => entry.absPath), ['/papers/inbox/moved']);
+  });
+
+  await step('what a folder moved into one with the list holds takes it, whichever way it is moved', async () => {
+    const listOf = async (at: string) => (await vfs.get(ADMIN_ACCESS, at, { follow: false })).attrs[VISITOR_ATTRS_ATTR];
+    const make = async (name: string) => {
+      const at = `/papers/${name}`;
+      await vfs.createTree(ADMIN_ACCESS, '/papers', [{
+        type: 'directory',
+        name,
+        props: { mode: 0o755 },
+        children: [
+          { type: 'file', name: 'a', props: { uid: 5000, gid: 5000, mode: 0o700, acl }, attrs: { note: 'ours', title: 'A' } },
+          { type: 'file', name: 'own', attrs: { [VISITOR_ATTRS_ATTR]: ['note'] } },
+          { type: 'file', name: 'twice', attrs: {} },
+          { type: 'file', name: 'link', props: { softlink: `${at}/a` }, attrs: {} },
+          { type: 'directory', name: 'sub', children: [{ type: 'directory', name: 'deep', children: [{ type: 'file', name: 'b', attrs: { note: 'ours' } }] }] },
+          { type: 'directory', name: 'listed', attrs: { [VISITOR_ATTRS_ATTR]: ['note'] } },
+        ],
+      }]);
+      await vfs.create(ADMIN_ACCESS, 'file', `${at}/a`, 'text', { attrs: { kind: 'text' } });
+      await vfs.link(ADMIN_ACCESS, `${at}/twice`, '/papers', `${name}-twice`);
+      // What it was given before it had the list.
+      await vfs.update(ADMIN_ACCESS, `${at}/listed`, { attrs: { [VISITOR_ATTRS_ATTR]: null } });
+      await vfs.create(ADMIN_ACCESS, 'file', `${at}/listed`, 'c', { attrs: { note: 'ours' } });
+      await vfs.update(ADMIN_ACCESS, `${at}/listed`, { attrs: { [VISITOR_ATTRS_ATTR]: ['note'] } });
+      return at;
+    };
+    const check = async (at: string) => {
+      for (const name of ['', '/a', '/sub', '/sub/deep', '/sub/deep/b']) assertEquals(await listOf(at + name), ['title'], at + name);
+      for (const name of ['/own', '/listed', '/listed/c']) assertEquals(await listOf(at + name), ['note'], at + name);
+      for (const name of ['/a/text', '/twice', '/link']) assertEquals(await listOf(at + name), undefined, at + name);
+      assertEquals((await vfs.get(LINK, `${at}/a`)).attrs, { title: 'A' });
+    };
+
+    await make('one');
+    await vfs.rename(ADMIN_ACCESS, '/papers', 'one', '/papers/inbox', 'one');
+    await check('/papers/inbox/one');
+    await make('two');
+    const [moved] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/papers/two', to: '/papers/inbox/two' }]);
+    assertEquals(moved.status, 'fulfilled');
+    await check('/papers/inbox/two');
+
+    // One moved elsewhere brings nothing to give, and a dry run gives nothing.
+    await make('three');
+    await vfs.create(ADMIN_ACCESS, 'directory', '/papers', 'album', { props: { mode: 0o755 } });
+    await vfs.rename(ADMIN_ACCESS, '/papers', 'three', '/papers/album', 'three');
+    const three = '/papers/album/three';
+    assertEquals(await listOf(`${three}/a`), undefined);
+    const found = await keepBelow(vfs, [{ path: three, list: ['title'] }], { dryRun: true });
+    assertEquals([found.kept.map(({ path }) => path.slice(three.length + 1)).sort(), found.failed], [['a', 'listed/c', 'sub', 'sub/deep', 'sub/deep/b'], []]);
+    assertEquals(await listOf(`${three}/a`), undefined);
   });
 
   await step('an event tells a visitor neither what it says nor what it said', async () => {

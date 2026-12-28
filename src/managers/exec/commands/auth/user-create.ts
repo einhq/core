@@ -5,7 +5,7 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { nextAccountId, raiseLastIssuedId } from '../../../../lib/auth/issued-ids.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
 import { defaultUserGroups } from '../../../../lib/config/read-settings.ts';
-import { HOME_MODE } from '../../../../lib/paths.ts';
+import { GROUPS_PATH, HOME_MODE, USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { join } from '@std/path';
 import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
@@ -47,7 +47,7 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   }
 
   // Any node takes the name; only user and group nodes hold a uid or gid.
-  const userChildren = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+  const userChildren = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
   if (userChildren.some((entry) => entry.name === name)) {
     await cmd.writeError(`user create: user '${name}' already exists\n`);
     return 1;
@@ -60,16 +60,16 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   }
 
   if (email?.email) {
-    const holder = await emailHolder(cmd.sys.vfs, cmd.env.USERS_PATH, email.email);
+    const holder = await emailHolder(cmd.sys.vfs, USERS_PATH, email.email);
     if (holder) {
       await cmd.writeError(`user create: '${email.email}' is already the e-mail address of '${holder}'\n`);
       return 1;
     }
   }
 
-  const groupChildren = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+  const groupChildren = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
   if (groupChildren.some((entry) => entry.name === name && !isGroupNode(entry.node))) {
-    await cmd.writeError(`user create: '${cmd.env.GROUPS_PATH}/${name}' exists and is not a group\n`);
+    await cmd.writeError(`user create: '${GROUPS_PATH}/${name}' exists and is not a group\n`);
     return 1;
   }
   const groups = groupChildren.filter((entry) => isGroupNode(entry.node));
@@ -107,7 +107,7 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   // guest's uid and `USERS_GID` are skipped even where nothing holds them yet: the access model
   // treats the one as the guest and the other as every signed-in person's group.
   if (uid === -1) {
-    uid = await nextAccountId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, cmd.env.GROUPS_PATH);
+    uid = await nextAccountId(cmd.sys.vfs, cmd.access, USERS_PATH, GROUPS_PATH);
     while (uid === GUEST_UID || uid === USERS_GID) uid++;
   }
 
@@ -133,12 +133,12 @@ export const userCreate = async (cmd: Command): CmdReturn => {
   try {
     // Before the first write, so settings that cannot be read leave no half-made account
     const requested = flags.groups ?? await defaultUserGroups(cmd.sys.vfs);
-    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, uid);
+    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, USERS_PATH, uid);
     // The account is the administrator's; its primary group is its own, on its uid.
     await cmd.sys.vfs.create<UserAttrs>(
       cmd.access,
       NODE_TYPE_USER,
-      cmd.env.USERS_PATH,
+      USERS_PATH,
       name,
       {
         props: { uid: ADMIN_UID, gid: ADMIN_GID, mode: 0o755 },
@@ -175,7 +175,7 @@ export const userCreate = async (cmd: Command): CmdReturn => {
       }
     }
 
-    const userPath = `${cmd.env.USERS_PATH}/${name}`;
+    const userPath = `${USERS_PATH}/${name}`;
 
     if (cmd.json) {
       await cmd.writeJSON({ username: name, uid, gid: uid, path: userPath, home, groups: linked } satisfies UserCreated);

@@ -7,6 +7,7 @@ import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { GroupAttrs, NODE_TYPE_GROUP } from '../../../../vfs/types/group.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupCreate = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -35,11 +36,11 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+  const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
 
   // Without --gid: past every uid and gid any account or group has had, the deleted ones' too.
   if (gid === -1) {
-    gid = await nextAccountId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, cmd.env.GROUPS_PATH);
+    gid = await nextAccountId(cmd.sys.vfs, cmd.access, USERS_PATH, GROUPS_PATH);
   }
 
   // Kept apart from share links' uids, which an ACL entry names beside gids.
@@ -59,11 +60,11 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
   }
 
   try {
-    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, gid);
+    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, USERS_PATH, gid);
     await cmd.sys.vfs.create<GroupAttrs>(
       cmd.access,
       NODE_TYPE_GROUP,
-      cmd.env.GROUPS_PATH,
+      GROUPS_PATH,
       name,
       {
         props: {
@@ -84,7 +85,7 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
     await cmd.sys.vfs.create(
       cmd.access,
       'directory',
-      `${cmd.env.GROUPS_PATH}/${name}`,
+      `${GROUPS_PATH}/${name}`,
       'users',
       {
         props: {
@@ -96,11 +97,11 @@ export const groupCreate = async (cmd: Command): CmdReturn => {
     );
 
     // Its admins' links, kept like the members'.
-    await cmd.sys.vfs.create(cmd.access, 'directory', `${cmd.env.GROUPS_PATH}/${name}`, ADMINS_DIR, {
+    await cmd.sys.vfs.create(cmd.access, 'directory', `${GROUPS_PATH}/${name}`, ADMINS_DIR, {
       props: { uid: cmd.access.uid, gid, mode: 0o750 },
     });
 
-    const groupPath = `${cmd.env.GROUPS_PATH}/${name}`;
+    const groupPath = `${GROUPS_PATH}/${name}`;
 
     if (flags.home) {
       const home = await cmd.execute(`group-home ${shq(name)}`);

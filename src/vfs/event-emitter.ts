@@ -5,10 +5,12 @@
  * Supports filtering by event type, node ID, path prefix, and node type.
  */
 
+import { dirname } from '@std/path/posix';
 import { ulid } from '@std/ulid';
 import { Access, shownTo, verifyAccess } from '../lib/access/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
-import type { NodeAttrs } from './node.ts';
+import { isPathWithin } from './audit.ts';
+import type { NodeAttrs, NodeId, NodePath } from './node.ts';
 import type { EventSubscription, EventSubscriptionFilter, EventSubscriptionHandler, NodeEvent } from './types.ts';
 
 const logger = createLogger('vfs-event-emitter');
@@ -18,13 +20,29 @@ type Subscription<T extends NodeAttrs = NodeAttrs> = {
   getAccess: () => Promise<Access> | Access;
   handler: EventSubscriptionHandler<T>;
   filter?: EventSubscriptionFilter;
+  onElsewhere?: () => void | Promise<void>;
+  /** For a filter with `followLinks`, what following `pathPrefix` found. */
+  walked?: WalkedPath;
+  /** Counts the walks begun, so that one overtaken by a later one is dropped. */
+  walks: number;
 };
 
 /**
- * Whether `access` can walk to the directory holding `path`, as a path lookup
- * would require: execute on every ancestor.
+ * The event as `access` may hear of it, or undefined when it may not: it has to be able to walk to
+ * the directory holding the event's node, as a path lookup would require, and for a softlink to
+ * list that directory.
  */
-type PathReachable = (access: Access, path: string) => Promise<boolean>;
+type EventHeardBy = (access: Access, event: NodeEvent) => Promise<NodeEvent | undefined>;
+
+/** What following a path found. */
+export type WalkedPath = {
+  /** The path itself, then what each softlink on the way made of it. The last is where it leads, whether or not there is a node there. */
+  paths: NodePath[];
+  /** The node it leads to; absent when there is none, or none the walker may reach. */
+  id?: NodeId;
+};
+
+type WalkPath = (access: Access, path: NodePath) => Promise<WalkedPath>;
 
 /**
  * Event emitter for VFS node events
@@ -33,27 +51,35 @@ export class VfsEventEmitter {
   private subscriptions: Map<string, Subscription> = new Map();
 
   /**
-   * @param reachable Checked after the node's own mode: an event is only as
-   *   visible as its node would be to a path lookup. Omitted, only the node's mode
+   * @param heardBy Asked after the node's own mode: an event is only as
+   *   visible as its node would be to a path lookup, a softlink's as it would be
+   *   to a listing. Omitted, only the node's mode
    *   is checked.
+   * @param walk What a filter's `followLinks` follows softlinks with. Omitted, it follows none.
    */
-  constructor(private readonly reachable?: PathReachable) {}
+  constructor(private readonly heardBy?: EventHeardBy, private readonly walk?: WalkPath) {}
 
   /**
-   * Subscribe to VFS events with optional filtering
+   * Subscribe to VFS events with optional filtering. `onElsewhere` is called when the path of a
+   * filter with `followLinks` has come to lead elsewhere: to another path, another node or none.
    */
-  subscribe<T extends NodeAttrs = NodeAttrs>(
+  async subscribe<T extends NodeAttrs = NodeAttrs>(
     getAccess: () => Promise<Access> | Access,
     handler: EventSubscriptionHandler<T>,
     filter?: EventSubscriptionFilter,
-  ): EventSubscription {
+    onElsewhere?: () => void | Promise<void>,
+  ): Promise<EventSubscription> {
     const id = ulid();
-    this.subscriptions.set(id, {
+    const sub: Subscription = {
       id,
       handler: handler as EventSubscriptionHandler,
       getAccess,
       filter,
-    });
+      onElsewhere,
+      walks: 0,
+    };
+    this.subscriptions.set(id, sub);
+    if (filter?.followLinks) await this.followLinks(sub);
 
     return {
       unsubscribe: async () => {
@@ -70,45 +96,77 @@ export class VfsEventEmitter {
     const promises: Promise<void>[] = [];
 
     for (const sub of this.subscriptions.values()) {
+      // Before the access check: a link leads elsewhere now, whoever may read the link itself.
+      if (this.changesWalk(event, sub) && await this.followLinks(sub)) {
+        promises.push(this.handle(sub, () => sub.onElsewhere?.()));
+      }
+
       const access = await sub.getAccess();
 
       if (!verifyAccess(access, event.node.props, 'r')) {
         continue;
       }
 
-      if (!this.matchesFilter(event, sub.filter)) {
+      if (!this.matchesFilter(event, sub)) {
         continue;
       }
 
-      if (this.reachable && !(await this.reachable(access, event.path).catch(() => false))) {
-        continue;
-      }
+      const heard = this.heardBy ? await this.heardBy(access, event).catch(() => undefined) : event;
+      if (!heard) continue;
 
-      try {
+      promises.push(this.handle(sub, () => {
         const node = shownTo(access, event.node);
         const previousNode = event.previousNode && shownTo(access, event.previousNode);
-        const result = sub.handler(node === event.node && previousNode === event.previousNode ? event : { ...event, node, previousNode });
-        if (result instanceof Promise) {
-          promises.push(
-            result.catch((err) => {
-              logger.error('Event handler error', { error: err, subscriptionId: sub.id });
-            }),
-          );
-        }
-      } catch (err) {
-        logger.error('Event handler sync error', { error: err, subscriptionId: sub.id });
-      }
+        return sub.handler(node === event.node && previousNode === event.previousNode ? heard : { ...heard, node, previousNode });
+      }));
     }
 
     await Promise.all(promises);
   }
 
+  /** Run what a subscriber gave, logging what it throws: the write behind the event has been made. */
+  private async handle(sub: Subscription, run: () => void | Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      logger.error('Event handler error', { error: err, subscriptionId: sub.id });
+    }
+  }
+
   /**
-   * Check if an event matches a subscription filter
+   * Find where the subscription's path leads now, and answer whether that is elsewhere than before.
+   * Only a node the subscriber's own access finds counts, so that it learns of nothing it may not reach.
+   */
+  private async followLinks(sub: Subscription): Promise<boolean> {
+    const prefix = sub.filter?.pathPrefix;
+    if (!prefix || !this.walk) return false;
+    const turn = ++sub.walks;
+    const walked = await this.walk(await sub.getAccess(), prefix);
+    if (turn !== sub.walks) return false;
+    const before = sub.walked;
+    sub.walked = walked;
+    if (before === undefined || !this.subscriptions.has(sub.id)) return false;
+    // A path that led to nothing the subscriber can reach and still does has not changed for it.
+    if (before.id === undefined && walked.id === undefined) return false;
+    return before.id !== walked.id || before.paths.at(-1) !== walked.paths.at(-1);
+  }
+
+  /** Whether the event may make the subscription's path lead elsewhere: a softlink on it changed, or a node on it came, went or was moved. */
+  private changesWalk(event: NodeEvent, { walked, walks }: Subscription): boolean {
+    if (!walked && walks === 0) return false;
+    const inPlace = event.type !== 'created' && event.type !== 'deleted' && event.type !== 'moved';
+    if (inPlace && !event.node.props.softlink && !event.previousNode?.props.softlink) return false;
+    // The first walk is under way and may have passed what changed already.
+    if (!walked) return true;
+    return walked.paths.some((path) => isPathWithin(path, event.path) || (event.fromPath !== undefined && isPathWithin(path, event.fromPath)));
+  }
+
+  /**
+   * Check if an event matches a subscription's filter
    */
   private matchesFilter<T extends NodeAttrs>(
     event: NodeEvent<T>,
-    filter?: EventSubscriptionFilter,
+    { filter, walked }: Subscription,
   ): boolean {
     if (!filter) return true;
 
@@ -120,30 +178,11 @@ export class VfsEventEmitter {
 
     if (filter.pathPrefix) {
       const recursive = filter.recursive !== false; // default true
+      const under = (prefix: NodePath) => isPathWithin(event.path, prefix) && (recursive || event.path === prefix || dirname(event.path) === prefix);
 
-      if (recursive) {
-        // Match if path starts with prefix
-        const prefix = filter.pathPrefix === '/' ? '/' : filter.pathPrefix;
-        if (prefix === '/') {
-          // Root matches everything
-        } else if (!event.path.startsWith(prefix)) {
-          return false;
-        } else {
-          // Must match exactly or be followed by /
-          const rest = event.path.slice(prefix.length);
-          if (rest.length > 0 && !rest.startsWith('/')) {
-            return false;
-          }
-        }
-      } else {
-        // Direct children only - match exact path or one level below
-        const prefix = filter.pathPrefix.endsWith('/') ? filter.pathPrefix : filter.pathPrefix + '/';
-        const isDirectChild = event.path === filter.pathPrefix ||
-          (event.path.startsWith(prefix) && !event.path.slice(prefix.length).includes('/'));
-        if (!isDirectChild && event.path !== filter.pathPrefix) {
-          return false;
-        }
-      }
+      const leadsTo = walked?.paths.at(-1);
+
+      if (!under(filter.pathPrefix.replace(/(?<=.)\/+$/, '')) && (leadsTo === undefined || !under(leadsTo))) return false;
     }
 
     if (filter.nodeTypes && filter.nodeTypes.length > 0) {

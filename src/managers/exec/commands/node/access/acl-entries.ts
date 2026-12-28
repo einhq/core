@@ -5,6 +5,7 @@ import type { Mode, ModeACL } from '../../../../../lib/mode/mod.ts';
 import type { GroupAttrs } from '../../../../../vfs/types/group.ts';
 import type { UserAttrs } from '../../../../../vfs/types/user.ts';
 import type { Command } from '../../../command.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../../lib/paths.ts';
 
 type GranteeKind = 'u' | 'g';
 
@@ -45,11 +46,11 @@ export const resolveGrantee = async (cmd: Command, kind: GranteeKind, name: stri
   if (/^\d+$/.test(name)) return Number.parseInt(name, 10);
 
   if (kind === 'u') {
-    const node = await cmd.sys.vfs.get<UserAttrs>(ADMIN_ACCESS, join(cmd.env.USERS_PATH, name));
+    const node = await cmd.sys.vfs.get<UserAttrs>(ADMIN_ACCESS, join(USERS_PATH, name));
     return node.attrs.uid;
   }
 
-  const node = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(cmd.env.GROUPS_PATH, name));
+  const node = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(GROUPS_PATH, name));
   return node.attrs.gid;
 };
 

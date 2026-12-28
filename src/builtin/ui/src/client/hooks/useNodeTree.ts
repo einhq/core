@@ -2,7 +2,7 @@ import type { TreeNodeData } from '@mantine/core';
 import { useTree } from '@mantine/core';
 import { useSignals } from '@preact/signals-react/runtime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { canList } from '../lib/access.ts';
+import { canList, isAccessDenied, isNotFound } from '../lib/access.ts';
 import type { NodeChildEntry } from '../lib/node-entry.ts';
 import { parentPath } from '../lib/node-path.ts';
 import { entriesToTreeNodes } from '../lib/node-sort.ts';
@@ -64,14 +64,19 @@ export function useNodeTree(root: string, sort: NodeSort, showHidden = true): No
 
   const reload = useCallback(async (dir: string = rootRef.current) => {
     if (dir === rootRef.current) {
+      let failure: Error | null = null;
       try {
         await load(dir);
-        setError(null);
       } catch (err) {
-        setError(err instanceof Error ? err : new Error(String(err)));
-      } finally {
-        setLoading(false);
+        failure = err instanceof Error ? err : new Error(String(err));
       }
+      // The tab moved on meanwhile: what is shown and said now is of another folder.
+      if (dir !== rootRef.current) return;
+      // Its rows are of a folder that is no longer at the path, or no longer open to this account.
+      // After any other failure, such as a lost connection, they stay.
+      if (failure && (isNotFound(failure) || isAccessDenied(failure)) && cache.current.delete(dir)) setVersion((n) => n + 1);
+      setError(failure);
+      setLoading(false);
       return;
     }
     // Only directories the tree shows are worth refetching; anything else is

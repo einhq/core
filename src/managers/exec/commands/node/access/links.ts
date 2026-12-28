@@ -12,6 +12,7 @@ import { isShareLinkNode, type ShareLinkAttrs } from '../../../../../vfs/types/s
 import { isUserNode, type UserAttrs } from '../../../../../vfs/types/user.ts';
 import { updateHeldLinks } from '../../../../shell/shell.ts';
 import type { Command } from '../../../command.ts';
+import { LINKS_PATH, SESSIONS_PATH } from '../../../../../lib/paths.ts';
 
 /** What a link's access-list entry grants: read and pass through; its principal never writes anyway. */
 export const LINK_MODE = 0o5;
@@ -29,19 +30,19 @@ export const linkId = async (token: string): Promise<string> => encodeHex(new Ui
 /** A link's record by its id, read as the administrator; undefined when there is none. */
 export const readLink = async (cmd: Command, id: string): Promise<Node<ShareLinkAttrs> | undefined> => {
   if (!/^[0-9a-f]{16}$/.test(id)) return undefined;
-  const node = await cmd.sys.vfs.get<ShareLinkAttrs>(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, id)).catch(() => undefined);
+  const node = await cmd.sys.vfs.get<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, id)).catch(() => undefined);
   return node && isShareLinkNode(node) ? node : undefined;
 };
 
 /** Every link's record. */
 export const allLinks = async (cmd: Command): Promise<NodeChildEntry<ShareLinkAttrs>[]> =>
-  (await cmd.sys.vfs.children<ShareLinkAttrs>(ADMIN_ACCESS, cmd.env.LINKS_PATH).catch(() => [])).filter((entry) => isShareLinkNode(entry.node));
+  (await cmd.sys.vfs.children<ShareLinkAttrs>(ADMIN_ACCESS, LINKS_PATH).catch(() => [])).filter((entry) => isShareLinkNode(entry.node));
 
 /** A uid for a new link, from `LINK_UID_BASE` up: past every link's, and every removed one's (`LAST_ID_ATTR`). */
 export const newLinkUid = async (cmd: Command): Promise<number> =>
   Math.max(
     LINK_UID_BASE - 1,
-    (await lastIssuedId(cmd.sys.vfs, ADMIN_ACCESS, cmd.env.LINKS_PATH)) ?? 0,
+    (await lastIssuedId(cmd.sys.vfs, ADMIN_ACCESS, LINKS_PATH)) ?? 0,
     ...(await allLinks(cmd)).map((entry) => entry.node.attrs.uid),
   ) + 1;
 
@@ -149,14 +150,14 @@ const shownAs = async (vfs: NodeVFS, uid: number, names: Map<number, string>): P
  * which keeps the access it opened with.
  */
 export const updateHeld = async (cmd: Command, id: string, replacement?: HeldLink): Promise<void> => {
-  const sessions = await cmd.sys.vfs.children<SessionAttrs>(ADMIN_ACCESS, cmd.env.SESSIONS_PATH).catch(() => []);
+  const sessions = await cmd.sys.vfs.children<SessionAttrs>(ADMIN_ACCESS, SESSIONS_PATH).catch(() => []);
 
   for (const entry of sessions) {
     if (entry.node.type !== NODE_TYPE_SESSION) continue;
     const access = entry.node.attrs.access;
     if (access?.link?.id !== id) continue;
 
-    await cmd.sys.vfs.update<SessionAttrs>(ADMIN_ACCESS, join(cmd.env.SESSIONS_PATH, entry.name), {
+    await cmd.sys.vfs.update<SessionAttrs>(ADMIN_ACCESS, join(SESSIONS_PATH, entry.name), {
       attrs: { access: replacement ? { ...access, link: replacement } : guestAccess() },
     }).catch(() => undefined);
   }
@@ -170,9 +171,9 @@ export const updateHeld = async (cmd: Command, id: string, replacement?: HeldLin
  * Answers how many access-list entries it took away.
  */
 export const removeLink = async (cmd: Command, id: string, uid: number): Promise<number> => {
-  await raiseLastIssuedId(cmd.sys.vfs, ADMIN_ACCESS, cmd.env.LINKS_PATH, uid);
+  await raiseLastIssuedId(cmd.sys.vfs, ADMIN_ACCESS, LINKS_PATH, uid);
   const released = await cmd.sys.vfs.releaseOwner(ADMIN_ACCESS, { kind: 'uid', id: uid, to: ADMIN_UID });
-  await cmd.sys.vfs.unlink(ADMIN_ACCESS, join(cmd.env.LINKS_PATH, id), cmd.env.LINKS_PATH);
+  await cmd.sys.vfs.unlink(ADMIN_ACCESS, join(LINKS_PATH, id), LINKS_PATH);
   await updateHeld(cmd, id);
   endLinkSockets(id);
   return released.acl;

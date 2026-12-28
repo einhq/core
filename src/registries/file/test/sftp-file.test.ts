@@ -1,8 +1,9 @@
-import { assertEquals, assertRejects } from '@std/assert';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import { Client } from 'ssh2';
 import { SftpConnection } from '../../../lib/ssh/mod.ts';
 import { startSshTestServer } from '../../../testing/ssh-test-server.ts';
 import { binaryConformanceTests } from '../../test/binary-conformance.ts';
+import { ResourceSeekMode } from '../../types.ts';
 import { SftpFileRegistry } from '../sftp-file-registry.ts';
 
 async function setup(posixRename: boolean) {
@@ -22,6 +23,7 @@ async function setup(posixRename: boolean) {
 
   return {
     root,
+    reads: server.reads,
     registry,
     teardown: async () => {
       await registry.dispose();
@@ -108,6 +110,63 @@ Deno.test({ name: 'SftpFileRegistry: replace', sanitizeResources: false, sanitiz
       assertEquals(names, [recent, 'mine.tmp', 'notes']);
     });
   } finally {
+    await teardown();
+  }
+});
+
+Deno.test({ name: 'SftpFileRegistry: reading here and there in a file', sanitizeResources: false, sanitizeOps: false }, async (t) => {
+  const KB = 1024;
+  const { root, reads, registry, teardown } = await setup(true);
+  const content = new Uint8Array(8 * KB * KB).map((_, i) => (i * 31 + (i >> 12)) & 0xff);
+  await Deno.writeFile(`${root}/film`, content);
+  const file = await registry.open('/film', {}, 'r');
+  const readAt = async (offset: number, size: number) => {
+    await file.seek(offset, ResourceSeekMode.Start);
+    return await file.read(size);
+  };
+  const asked = () => reads.splice(0).reduce((sum, { length }) => sum + length, 0) / KB;
+
+  try {
+    await t.step('asks the server for little more than each place needs', async () => {
+      for (const at of [0, 7000 * KB, 3000 * KB, 5000 * KB]) assertEquals(await readAt(at, 4 * KB), content.slice(at, at + 4 * KB));
+      const kb = asked();
+      assert(kb <= 4 * 128, `${kb} KB asked for`);
+    });
+
+    await t.step('asks once for what is read slightly out of order', async () => {
+      const got = new Uint8Array(2048 * KB);
+      // As a mount's kernel reads ahead: neighbours may change places.
+      for (let n = 0; n < 32; n++) {
+        const at = (n ^ 1) * 64 * KB;
+        for (let done = 0; done < 64 * KB;) {
+          const data = await readAt(1024 * KB + at + done, 64 * KB - done);
+          got.set(data, at + done);
+          done += data.length;
+        }
+      }
+      assertEquals(got, content.slice(1024 * KB, 3072 * KB));
+      const kb = asked();
+      assert(kb <= 2048 + 1024 + 128, `${kb} KB asked for`);
+    });
+
+    await t.step('reads further ahead the longer it reads on, to the end', async () => {
+      await file.seek(0, ResourceSeekMode.Start);
+      const chunks: Uint8Array[] = [];
+      for (let data = await file.read(256 * KB); data.length; data = await file.read(256 * KB)) chunks.push(data);
+      assertEquals(chunks.reduce((sum, chunk) => sum + chunk.length, 0), content.length);
+      assertEquals(chunks.every((chunk, n) => chunk[0] === content[chunks.slice(0, n).reduce((sum, c) => sum + c.length, 0)]), true);
+      assertEquals(await readAt(content.length - 10, 100), content.slice(-10));
+      assertEquals((await file.read(100)).length, 0);
+    });
+
+    await t.step('gives what the file has come to hold when it is read again', async () => {
+      await Deno.writeFile(`${root}/film`, new Uint8Array(100).fill(7));
+      assertEquals(await readAt(0, 100), new Uint8Array(100).fill(7));
+      await Deno.writeFile(`${root}/film`, new Uint8Array(100).fill(8));
+      assertEquals(await readAt(0, 200), new Uint8Array(100).fill(8));
+    });
+  } finally {
+    await file.close();
     await teardown();
   }
 });

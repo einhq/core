@@ -5,6 +5,7 @@ import { signOutShellsOf } from '../../../shell/shell.ts';
 import { endSshConnectionsOf } from '../../../../servers/ssh/ssh-server.ts';
 import { NODE_TYPE_SESSION, type SessionAttrs } from '../../../../vfs/types/session.ts';
 import type { Command } from '../../command.ts';
+import { homePath, SESSIONS_PATH } from '../../../../lib/paths.ts';
 
 /**
  * Sign the account `uid` out everywhere: each session node it holds becomes an
@@ -37,8 +38,7 @@ export async function endOtherSessionsOf(cmd: Command, uid: number): Promise<num
  * `sid`; `everything` also reaches the shells and commands outside any sign-in.
  */
 async function endSessions(cmd: Command, uid: number, spared: (sid: string | undefined) => boolean, everything = false): Promise<number> {
-  const sessionsPath = cmd.env.SESSIONS_PATH;
-  const sessions = await cmd.sys.vfs.children<SessionAttrs>(ADMIN_ACCESS, sessionsPath);
+  const sessions = await cmd.sys.vfs.children<SessionAttrs>(ADMIN_ACCESS, SESSIONS_PATH);
   // What the ended sign-ins' commands are named by: a session's node name, or the `sid` its access
   // was given (an SSH connection's).
   const ended = new Set<string>();
@@ -53,26 +53,26 @@ async function endSessions(cmd: Command, uid: number, spared: (sid: string | und
       continue;
     }
 
-    await cmd.sys.vfs.update<SessionAttrs>(ADMIN_ACCESS, join(sessionsPath, entry.name), {
+    await cmd.sys.vfs.update<SessionAttrs>(ADMIN_ACCESS, join(SESSIONS_PATH, entry.name), {
       attrs: {
         expired: true,
         access: { uid: GUEST_UID, gid: GUEST_GID, gids: [GUEST_GID] },
         env: {
           ...(entry.node.attrs.env || {}),
           USER: GUEST_USERNAME,
-          HOME: join(cmd.env.HOMES_PATH, GUEST_USERNAME),
+          HOME: homePath(GUEST_USERNAME),
           UID: String(GUEST_UID),
           GID: String(GUEST_GID),
           SID: '',
         },
       },
     });
-    endHiddenHolds(join(sessionsPath, entry.name));
+    endHiddenHolds(join(SESSIONS_PATH, entry.name));
     for (const sid of sids) ended.add(sid);
     count++;
   }
 
-  const signedIn = (sessionPath: string) => sessionPath.startsWith(`${sessionsPath}/`);
+  const signedIn = (sessionPath: string) => sessionPath.startsWith(`${SESSIONS_PATH}/`);
   await signOutShellsOf(uid, (access, sessionPath) => {
     if (spared(access.sid) || (!everything && !signedIn(sessionPath))) return false;
     if (access.sid) ended.add(access.sid);

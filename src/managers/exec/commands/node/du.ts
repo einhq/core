@@ -42,6 +42,19 @@ export const du = async (cmd: Command): CmdReturn => {
     running = false;
   });
 
+  const mounted = new Set(cmd.sys.vfs.mounts(cmd.access).map((mount) => mount.point.absPath));
+
+  /** What is in the mount at `path`; one that cannot be read is told of, and the rest measured. */
+  const inMount = async (path: string, displayPath: string) => {
+    try {
+      return await cmd.sys.vfs.children(cmd.access, path, { readlink: true });
+    } catch (error) {
+      await cmd.writeError(`du: cannot read '${displayPath}': ${error instanceof Error ? error.message : String(error)}\n`);
+      exitCode = 1;
+      return [];
+    }
+  };
+
   const measure = async (
     path: string,
     displayPath: string,
@@ -62,8 +75,10 @@ export const du = async (cmd: Command): CmdReturn => {
     let size = ownSize(node);
     const childRows: DuEntry[] = [];
 
-    if (childCount > 0) {
-      const children = await cmd.sys.vfs.children(cmd.access, path, { readlink: true });
+    // A mount that cannot be read is listed with no children, so each is asked itself.
+    const isMount = !topLevel && mounted.has(path);
+    if (childCount > 0 || isMount) {
+      const children = isMount ? await inMount(path, displayPath) : await cmd.sys.vfs.children(cmd.access, path, { readlink: true });
       for (const child of children) {
         if (!running) break;
 

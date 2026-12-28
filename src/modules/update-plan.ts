@@ -10,7 +10,7 @@ export type Manifested = { version?: string | null; dependencies: Readonly<Recor
 type Together = {
   /** The other modules updated with it, by name. */
   with: string[];
-  /** Each range the update leaves unmet, said as it is. */
+  /** Each range the update leaves unmet, said as it is where every module in it may be named. */
   held: string[];
 };
 
@@ -22,6 +22,9 @@ const accepts = (version: string | null | undefined, range: string): boolean => 
 
 const named = (name: string, module: Manifested | undefined): string => module?.version ? `${name} ${module.version}` : name;
 
+/** What holds an update when a module in the range may not be named to the caller. */
+const UNNAMED = 'a module kept to groups you are not in holds it';
+
 /**
  * What updating `name` to its newer version takes along: each module whose installed range does
  * not accept a module updated, and each dependency an updated module asks a newer version of, is
@@ -31,8 +34,15 @@ const named = (name: string, module: Manifested | undefined): string => module?.
  *
  * @param installed every installed module, by name
  * @param newer the modules with a newer version to update to, by name, at that version
+ * @param mayName whether the caller may be told of a module; one it may not counts all the same, but is
+ *   left out of `with`, and a range it is on either side of is said in `held` without names or versions
  */
-export const updatesTogether = (name: string, installed: ReadonlyMap<string, Manifested>, newer: ReadonlyMap<string, Manifested>): Together => {
+export const updatesTogether = (
+  name: string,
+  installed: ReadonlyMap<string, Manifested>,
+  newer: ReadonlyMap<string, Manifested>,
+  mayName: (name: string) => boolean = () => true,
+): Together => {
   const updating = new Set([name]);
   const after = (each: string) => updating.has(each) ? newer.get(each) : installed.get(each);
   let held: string[] = [];
@@ -51,6 +61,10 @@ export const updatesTogether = (name: string, installed: ReadonlyMap<string, Man
           added = true;
           continue;
         }
+        if (!mayName(each) || !mayName(dependency)) {
+          if (!held.includes(UNNAMED)) held.push(UNNAMED);
+          continue;
+        }
         const why = fix === dependency
           ? `${named(dependency, provider)} is installed, with nothing newer to update it to`
           : fix === each
@@ -60,5 +74,5 @@ export const updatesTogether = (name: string, installed: ReadonlyMap<string, Man
       }
     }
   }
-  return { with: [...updating].filter((each) => each !== name).sort(), held };
+  return { with: [...updating].filter((each) => each !== name && mayName(each)).sort(), held };
 };

@@ -14,6 +14,7 @@ import type { CmdReturn } from '../../types.ts';
 import { stillNamed } from './home.ts';
 import { endSessionsOf } from './sessions.ts';
 import { removeLinksShownAs } from '../node/access/links.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const userDelete = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -29,7 +30,7 @@ export const userDelete = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const userPath = `${cmd.env.USERS_PATH}/${username}`;
+  const userPath = `${USERS_PATH}/${username}`;
 
   try {
     const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);
@@ -68,7 +69,7 @@ export const userDelete = async (cmd: Command): CmdReturn => {
 
     // Left out, the heir is the administrator, which is valid whether or not a user node carries that uid.
     const heirName = flags.to === undefined ? ADMIN_USERNAME : String(flags.to);
-    const heirNode = await cmd.sys.vfs.get<UserAttrs>(cmd.access, `${cmd.env.USERS_PATH}/${heirName}`).catch(() => undefined);
+    const heirNode = await cmd.sys.vfs.get<UserAttrs>(cmd.access, `${USERS_PATH}/${heirName}`).catch(() => undefined);
     const heir = heirNode ? { uid: heirNode.attrs.uid, gid: heirNode.attrs.gid } : heirName === ADMIN_USERNAME ? { uid: ADMIN_UID, gid: ADMIN_GID } : undefined;
     if (!heir) {
       await cmd.writeError(`user delete: user '${heirName}' does not exist\n`);
@@ -88,15 +89,15 @@ export const userDelete = async (cmd: Command): CmdReturn => {
       const personPath = await cmd.sys.vfs.get(cmd.access, `${userPath}/person`, { follow: false }).then((link) => link.props.softlink, () => undefined);
       await recordFormerUser(cmd.sys.vfs, { uid: userUid, username, ...(title ? { title } : {}), ...(personPath ? { personPath } : {}) });
     }
-    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, userUid);
+    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, USERS_PATH, userUid);
     const released = await cmd.sys.vfs.releaseOwner(cmd.access, { kind: 'uid', id: userUid, to: heir.uid });
 
     // Out of every group first, an admin of none.
-    const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+    const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
 
     for (const groupEntry of groups) {
       for (const dir of [ADMINS_DIR, MEMBERS_DIR]) {
-        const membershipPath = `${cmd.env.GROUPS_PATH}/${groupEntry.name}/${dir}/${username}`;
+        const membershipPath = `${GROUPS_PATH}/${groupEntry.name}/${dir}/${username}`;
         try {
           await cmd.sys.vfs.unlink(cmd.access, membershipPath, dirname(membershipPath), { readlink: true });
         } catch {
@@ -150,12 +151,12 @@ const deleteOwnGroup = async (
   uid: number,
   heirGid: number,
 ): Promise<UserDeleted['group']> => {
-  const groupPath = `${cmd.env.GROUPS_PATH}/${username}`;
+  const groupPath = `${GROUPS_PATH}/${username}`;
   const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath).catch(() => undefined);
   if (!group || group.attrs.gid !== uid) return undefined;
 
   const members = memberNames(`${groupPath}/users`, await cmd.sys.vfs.children(cmd.access, `${groupPath}/users`));
-  const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+  const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
   const others = [
     ...new Set([...members, ...users.filter((user) => user.node.attrs.gid === uid).map((user) => user.name)]),
   ];

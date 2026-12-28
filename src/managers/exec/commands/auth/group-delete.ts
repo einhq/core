@@ -3,7 +3,7 @@ import type { GroupDeleted } from '../../../../lib/api/users.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { raiseLastIssuedId } from '../../../../lib/auth/issued-ids.ts';
 import { groupRole } from '../../../../lib/auth/roles.ts';
-import { groupHomePath } from '../../../../lib/paths.ts';
+import { groupHomePath, GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
@@ -24,7 +24,7 @@ export const groupDelete = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const groupPath = `${cmd.env.GROUPS_PATH}/${groupname}`;
+  const groupPath = `${GROUPS_PATH}/${groupname}`;
 
   try {
     const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);
@@ -50,7 +50,7 @@ export const groupDelete = async (cmd: Command): CmdReturn => {
 
     // The heir, by name or gid: `user-delete` names it by the gid it finds on the heir's account.
     // Left out, it is the administrators' gid, which is valid whether or not a group node carries it.
-    const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+    const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
     const to = flags.to === undefined ? String(ADMIN_GID) : String(flags.to);
     const found = /^\d+$/.test(to) ? groups.find((entry) => entry.node.attrs.gid === Number(to)) : groups.find((entry) => entry.name === to);
     const heir = found
@@ -71,7 +71,7 @@ export const groupDelete = async (cmd: Command): CmdReturn => {
     // over nodes would make each of them a member of a group nobody put them in, so they go back
     // to their own group (gid = uid) instead, and one without such a group keeps the delete from
     // happening.
-    const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+    const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
     const usersWithPrimaryGroup = users.filter((user) => isUserNode(user.node) && user.node.attrs.gid === groupGid);
 
     if (usersWithPrimaryGroup.length > 0) {
@@ -95,7 +95,7 @@ export const groupDelete = async (cmd: Command): CmdReturn => {
       }
 
       for (const user of usersWithPrimaryGroup) {
-        await cmd.sys.vfs.update<UserAttrs>(cmd.access, `${cmd.env.USERS_PATH}/${user.name}`, { attrs: { gid: user.node.attrs.uid } });
+        await cmd.sys.vfs.update<UserAttrs>(cmd.access, `${USERS_PATH}/${user.name}`, { attrs: { gid: user.node.attrs.uid } });
       }
     }
 
@@ -109,11 +109,11 @@ export const groupDelete = async (cmd: Command): CmdReturn => {
 
     // Before the group goes, its gid is marked as given out (sessions of its members still carry it),
     // and a gid nothing names any more is the heir's.
-    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, cmd.env.USERS_PATH, groupGid);
+    await raiseLastIssuedId(cmd.sys.vfs, cmd.access, USERS_PATH, groupGid);
     const released = await cmd.sys.vfs.releaseOwner(cmd.access, { kind: 'gid', id: groupGid, to: heir.gid });
 
     // Recursive: the users directory goes with it.
-    await cmd.sys.vfs.unlink(cmd.access, groupPath, cmd.env.GROUPS_PATH, { recursive: true, readlink: true });
+    await cmd.sys.vfs.unlink(cmd.access, groupPath, GROUPS_PATH, { recursive: true, readlink: true });
 
     if (cmd.json) {
       await cmd.writeJSON({ deleted: groupname, gid: groupGid, to: heir.name, ...released } satisfies GroupDeleted);

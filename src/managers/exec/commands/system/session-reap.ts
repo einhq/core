@@ -31,6 +31,7 @@ import { NODE_TYPE_TTY, type TtyAttrs } from '../../../../vfs/types/tty.ts';
 import { parseDuration } from '../pool/lib.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { SESSIONS_PATH } from '../../../../lib/paths.ts';
 
 /**
  * How old a session carrying neither stamp nor expiry has to be before it is
@@ -62,12 +63,7 @@ export const sessionReap = async (cmd: Command): CmdReturn => {
     boolean: ['dry-run'],
   });
 
-  const sessionsPath = flags.path || cmd.env.SESSIONS_PATH;
-
-  if (!sessionsPath) {
-    await cmd.writeError('session-reap: no sessions path (set SESSIONS_PATH or pass --path)\n');
-    return 1;
-  }
+  const sessionsPath = flags.path || SESSIONS_PATH;
 
   const max = flags.max === undefined ? DEFAULT_MAX : Number(flags.max);
 
@@ -234,7 +230,7 @@ sessionReap.spec = {
   effect: 'write' as const,
   description: 'Remove session and tty nodes left behind by dead shells',
   flags: [
-    { name: 'path', type: 'string' as const, description: 'Sessions directory (default $SESSIONS_PATH)' },
+    { name: 'path', type: 'string' as const, description: `Sessions directory (default ${SESSIONS_PATH})` },
     { name: 'max', type: 'string' as const, description: `Stop after removing this many nodes (default ${DEFAULT_MAX})` },
     { name: 'stale', type: 'string' as const, description: 'Age at which an unstamped session is collectable (default 24h)' },
     { name: 'dry-run', dryRun: true, type: 'bool' as const, description: 'Report what would be removed without removing it' },

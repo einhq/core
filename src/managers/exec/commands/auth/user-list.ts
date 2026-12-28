@@ -7,6 +7,7 @@ import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import type { FormerUser, UserEntry } from '../../../../lib/api/mod.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 export const userList = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -16,7 +17,7 @@ export const userList = async (cmd: Command): CmdReturn => {
   const showActive = flags.active;
 
   try {
-    const children = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+    const children = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
     // Only a user node is an account, whatever else the directory holds.
     const users = children.filter((entry) => isUserNode(entry.node));
 
@@ -38,7 +39,7 @@ export const userList = async (cmd: Command): CmdReturn => {
     if (cmd.json) {
       const admin = isAdmin(cmd.access);
       const result = await Promise.all(filteredUsers.map(async (u) => {
-        const account = `${cmd.env.USERS_PATH}/${u.name}`;
+        const account = `${USERS_PATH}/${u.name}`;
         const [hasPassword, personPath] = await Promise.all([
           // Whether one is set, never what it is; answered to an administrator only.
           admin ? hasAccountPassword(cmd.sys.vfs, account) : undefined,

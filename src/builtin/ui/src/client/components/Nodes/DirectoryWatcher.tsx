@@ -4,7 +4,8 @@ import { useNodeEvents } from '../../hooks/useNodeEvents.ts';
 const SETTLE_MS = 800;
 
 /**
- * Reloads a directory when anything directly under it changes.
+ * Reloads a directory when anything directly under it changes, or when its path has come to lead to
+ * another one.
  *
  * Renders nothing; it exists so a tree can hold one subscription per open
  * directory by rendering one of these per open directory, and drop them as
@@ -16,13 +17,14 @@ export function DirectoryWatcher({ path, onChange }: { path: string; onChange: (
   const latest = useRef(onChange);
   latest.current = onChange;
 
-  useNodeEvents({ pathPrefix: path, recursive: false }, () => {
+  const changed = () => {
     if (timer.current !== null) return;
     timer.current = globalThis.setTimeout(() => {
       timer.current = null;
       latest.current(path);
     }, SETTLE_MS);
-  });
+  };
+  useNodeEvents({ pathPrefix: path, recursive: false }, changed, changed);
 
   useEffect(() => () => {
     if (timer.current !== null) globalThis.clearTimeout(timer.current);

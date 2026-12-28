@@ -6,7 +6,7 @@ import { ADMINS_DIR, memberNames, MEMBERS_DIR } from '../../../../lib/auth/membe
 import { groupRole } from '../../../../lib/auth/roles.ts';
 import { moduleFeatureGroups } from '../../../../modules/audience.ts';
 import { isFeatureGroup } from '../../../../lib/auth/roles.ts';
-import { groupHomePath } from '../../../../lib/paths.ts';
+import { groupHomePath, GROUPS_PATH } from '../../../../lib/paths.ts';
 import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { groupManager } from './group-admins.ts';
 import type { Command } from '../../command.ts';
@@ -19,15 +19,15 @@ export const groupList = async (cmd: Command): CmdReturn => {
   });
 
   try {
-    const children = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+    const children = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
     // `/etc/groups` may hold other nodes beside the groups; only a group node is one.
     const groups = children.filter((entry) => isGroupNode(entry.node));
 
     // Each group's membership and admin links, listed as the caller: a `users` directory the caller
     // may not list leaves that group's members out, and a group nobody was made an admin of has no
     // `admins` directory.
-    const membersPaths = groups.map((g) => join(cmd.env.GROUPS_PATH, g.name, MEMBERS_DIR));
-    const adminsPaths = groups.map((g) => join(cmd.env.GROUPS_PATH, g.name, ADMINS_DIR));
+    const membersPaths = groups.map((g) => join(GROUPS_PATH, g.name, MEMBERS_DIR));
+    const adminsPaths = groups.map((g) => join(GROUPS_PATH, g.name, ADMINS_DIR));
     const [listings, adminListings] = flags.members
       ? await Promise.all([cmd.sys.vfs.childrenMany(cmd.access, membersPaths), cmd.sys.vfs.childrenMany(cmd.access, adminsPaths)])
       : [[], []];
@@ -46,7 +46,7 @@ export const groupList = async (cmd: Command): CmdReturn => {
       if (administrator) return true;
       if (caller === undefined || !admins.includes(caller)) return false;
       const group = groups[index];
-      return !('refused' in await groupManager(cmd.sys.vfs, cmd.access, group.name, join(cmd.env.GROUPS_PATH, group.name), group.node.attrs.gid));
+      return !('refused' in await groupManager(cmd.sys.vfs, cmd.access, group.name, join(GROUPS_PATH, group.name), group.node.attrs.gid));
     };
 
     if (cmd.json) {

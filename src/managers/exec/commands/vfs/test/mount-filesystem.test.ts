@@ -30,6 +30,19 @@ Deno.test({ name: 'mount filesystem', sanitizeResources: false, sanitizeOps: fal
         assertEquals((await Array.fromAsync(Deno.readDir(store))).map((entry) => entry.name), ['.ein-replacing']);
       });
     }
+
+    await t.step('find and du tell of a mount whose folder is gone, and go on with what is beside it', async () => {
+      const gone = await Deno.makeTempDir({ prefix: 'ein-mount-fs-gone-' });
+      await admin.execString(`mkdir -p /srv/holder/gone /srv/holder/later && echo boat > /srv/holder/later/f && mount /srv/holder/gone filesystem filesPath=${gone}`);
+      await Deno.remove(gone);
+      for (const [command, last] of [['find /srv/holder', '/srv/holder/later/f'], ['find /srv/holder -empty', ''], ['du /srv/holder', '/srv/holder/later']]) {
+        const said = String((await admin.exec(`${command} 2>/tmp/said; echo "code=$?"; echo "said=$(cat /tmp/said)"`, { json: false })).data);
+        const [answer, told] = said.split('said=');
+        assertEquals([answer.includes('code=1'), answer.includes(last), told.includes("'/srv/holder/gone'")], [true, true, true], `${command}: ${said}`);
+        if (command.endsWith('-empty')) assertEquals(answer.includes('/srv/holder'), false, said);
+      }
+      await admin.execString('unmount /srv/holder/gone');
+    });
   } finally {
     await harness.stop();
     await Deno.remove(folder, { recursive: true });

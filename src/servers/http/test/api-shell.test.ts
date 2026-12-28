@@ -195,6 +195,25 @@ Deno.test({
       assertEquals((await ws.request({ type: 'exec.cancel', params: ['req-gone'] })).data, { cancelled: false });
     });
 
+    await t.step('a subscription to a folder opened through a softlink hears of what is written there', async () => {
+      await shell.exec('mkdir -p /tmp/live/real /tmp/live/list && ln -s /tmp/live/real /tmp/live/list/link');
+      const heard: string[] = [];
+      const unsubscribe = await shell.subscribeNodes({ pathPrefix: '/tmp/live/list/link', recursive: false, eventTypes: ['created'] }, (event) => heard.push(event.path));
+      // The write is answered after its events were pushed on the same socket.
+      await shell.exec('mkfile /tmp/live/real/two.txt');
+      assertEquals(heard, ['/tmp/live/real/two.txt']);
+      await unsubscribe();
+    });
+
+    await t.step('a subscription is told when a softlink above its folder is pointed elsewhere', async () => {
+      await shell.exec('mkdir -p /tmp/turn/a/inner /tmp/turn/b/inner && ln -s /tmp/turn/a /tmp/turn/l');
+      let told = 0;
+      const unsubscribe = await shell.subscribeNodes({ pathPrefix: '/tmp/turn/l/inner', recursive: false }, () => {}, () => told++);
+      await shell.exec('rm /tmp/turn/l && ln -s /tmp/turn/b /tmp/turn/l');
+      assertEquals(told, 2);
+      await unsubscribe();
+    });
+
     await t.step('survives rapid API and interactive socket teardown', async () => {
       const wsBase = instance.baseUrl.replace('http', 'ws');
 

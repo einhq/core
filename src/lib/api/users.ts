@@ -544,10 +544,14 @@ export type OutdatedModule = {
   unreleased?: ModuleBuild;
   /**
    * For one behind: the other installed modules that have to be updated with it, by name, for every
-   * range between them to hold, which `mod install` is given beside it (their `target`s).
+   * range between them to hold, which `mod install` is given beside it (their `target`s). One kept to
+   * groups the caller is not in is left out.
    */
   together?: string[];
-  /** For one behind: each range updating it leaves unmet even so, which only `--force` installs past. */
+  /**
+   * For one behind: each range updating it leaves unmet even so, which only `--force` installs past.
+   * One that involves a module kept to groups the caller is not in is said without names or versions.
+   */
   held?: string[];
 };
 

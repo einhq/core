@@ -32,7 +32,7 @@ export const pathMoved = async (cmd: Command): CmdReturn => {
   }
 
   const again = (command: string) => moves.length === 1 ? `; run it again with: ${command} ${shq(moves[0].from)} ${shq(moves[0].to)}` : '';
-  for (const command of moves.length > 0 ? await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', MOVED_PREFIX) : []) {
+  for (const command of moves.length > 0 ? await commandsNamed(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', MOVED_PREFIX) : []) {
     const run = await cmd.execute(`${command} -`, { stdin: pathMoveLines(moves), timeoutMs: TIMEOUT_MS });
     const said = run.stderr.split('\n').map((line) => line.trim()).filter(Boolean);
     if (run.code === 0) {

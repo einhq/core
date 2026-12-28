@@ -9,6 +9,7 @@ import { colorer, columns, Table } from '../../../shell/terminal/mod.ts';
 import type { NodeChildEntry } from '../../../../vfs/types.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 /**
  * One page of `path`'s children: `limit` of them in the store's name order after `after`, the
@@ -231,14 +232,14 @@ export const ls = async (cmd: Command): CmdReturn => {
 
   if (flags.l && listings.some(({ entries }) => entries.length > 0)) {
     try {
-      const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+      const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
       for (const user of users) {
         ucache[user.node.attrs.uid] = user.name;
       }
     } catch { /* users not accessible */ }
 
     try {
-      const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+      const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
       for (const group of groups) {
         gcache[group.node.attrs.gid] = group.name;
       }

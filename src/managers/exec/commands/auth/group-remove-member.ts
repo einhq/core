@@ -8,6 +8,7 @@ import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { groupManager, lastAdminRefusal, membershipWriter, membersPath, unlinkAdmin } from './group-admins.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupRemoveMember = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {});
@@ -24,8 +25,8 @@ export const groupRemoveMember = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const groupPath = `${cmd.env.GROUPS_PATH}/${groupname}`;
-  const userPath = `${cmd.env.USERS_PATH}/${username}`;
+  const groupPath = `${GROUPS_PATH}/${groupname}`;
+  const userPath = `${USERS_PATH}/${username}`;
 
   try {
     // Read as the administrator: a group's admin may remove someone whose account it cannot read.

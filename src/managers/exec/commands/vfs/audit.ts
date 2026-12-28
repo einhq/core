@@ -7,6 +7,7 @@ import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 const OPS: readonly AuditOp[] = ['create', 'update', 'move', 'link', 'unlink', 'delete'];
 
@@ -43,7 +44,7 @@ export const audit = async (cmd: Command): CmdReturn => {
   };
 
   // Names both ways: `--user` in, and every record's uid out. Accounts are few; one listing serves both.
-  const users = await cmd.sys.vfs.children<UserAttrs>(ADMIN_ACCESS, cmd.env.USERS_PATH).catch(() => []);
+  const users = await cmd.sys.vfs.children<UserAttrs>(ADMIN_ACCESS, USERS_PATH).catch(() => []);
   const former = [...(await readFormerUsers(cmd.sys.vfs)).values()];
   const usernames = new Map([...former.map((u) => [u.uid, u.username] as const), ...users.map((u) => [u.node.attrs.uid, u.name] as const)]);
 

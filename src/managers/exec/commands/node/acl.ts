@@ -8,6 +8,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { editAcl, resolveAclEdit } from './access/acl-entries.ts';
 import { applySubtree } from './access/walk.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const acl = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -66,12 +67,12 @@ export const acl = async (cmd: Command): CmdReturn => {
     const gcache: Record<number, string> = {};
 
     try {
-      const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH);
+      const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH);
       for (const user of users) ucache[user.node.attrs.uid] = user.name;
     } catch { /* users not accessible */ }
 
     try {
-      const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH);
+      const groups = await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH);
       for (const group of groups) gcache[group.node.attrs.gid] = group.name;
     } catch { /* groups not accessible */ }
 

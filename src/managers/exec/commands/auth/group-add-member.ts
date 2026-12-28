@@ -10,6 +10,7 @@ import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupAddMember = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { boolean: ['admin'] });
@@ -25,8 +26,8 @@ export const groupAddMember = async (cmd: Command): CmdReturn => {
       throw new Error('missing username');
     }
 
-    const groupPath = join(cmd.env.GROUPS_PATH, groupname);
-    const userPath = join(cmd.env.USERS_PATH, username);
+    const groupPath = join(GROUPS_PATH, groupname);
+    const userPath = join(USERS_PATH, username);
 
     // Read as the administrator: a group's admin may add someone whose account it cannot read.
     const group = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, groupPath).catch(() => undefined);

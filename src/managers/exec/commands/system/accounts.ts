@@ -6,12 +6,13 @@
 import { GUEST_UID, GUEST_USERNAME } from '../../../../lib/access/mod.ts';
 import type { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 /** A uid's account name, as the caller may read the users directory; the uid itself otherwise. */
 export const accountNames = async (cmd: Command): Promise<(uid: number) => string> => {
   const names = new Map<number, string>([[GUEST_UID, GUEST_USERNAME]]);
   try {
-    for (const entry of await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH)) {
+    for (const entry of await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH)) {
       names.set(entry.node.attrs.uid, entry.name);
     }
   } catch {

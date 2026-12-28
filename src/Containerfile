@@ -50,7 +50,7 @@ FROM --platform=$BUILDPLATFORM docker.io/denoland/deno:bin-2.9.6 AS build-deno
 # folder names it (empty when it names none), which system-info reports. It is the same on every platform, so it is cut once, on
 # the builder's.
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-20261027-slim AS guide
-ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/82bc3e4a4c6d61c14ca6fab91d7815818d5fe6b6.tar.gz
+ARG DOCS_URL=https://github.com/einhq/einhq.github.io/archive/f7cee0b516f25e7ddc56a0e4d73be1964a612a64.tar.gz
 ADD ${DOCS_URL} /site.tar.gz
 WORKDIR /site
 RUN tar -xzf /site.tar.gz --strip-components=1 \

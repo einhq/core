@@ -97,6 +97,23 @@ Deno.test({
       assert(!text(await admin!.exec('cat /etc/fstab', { json: false })).includes('/mnt/nas'));
     });
 
+    await t.step('a server with only SHA-1 algorithms takes the legacy option', async () => {
+      const old = await startSshTestServer({ root, legacy: true });
+      try {
+        const oldOpts = `host=127.0.0.1,port=${old.port},path=share,hostkey=${await fingerprint(old.hostKey)}`;
+        const refused = await admin!.exec(`mount /mnt/old sftp "${oldOpts}" 2>&1; echo "code=$?"`, { json: false });
+        assertStringIncludes(text(refused), 'No matching key exchange algorithm');
+        assertStringIncludes(text(refused), 'code=1');
+
+        const taken = await admin!.exec(`mount /mnt/old sftp "${oldOpts},legacy" 2>&1; echo "code=$?"`, { json: false });
+        assertStringIncludes(text(taken), 'code=0');
+        assertStringIncludes(text(await admin!.exec('cat /mnt/old/album/a.txt', { json: false })), 'a lighthouse');
+        await admin!.exec('unmount /mnt/old');
+      } finally {
+        await old.close();
+      }
+    });
+
     await t.step('mount -a does not wait for a server that does not answer', async () => {
       // Nothing listens on a port that was just freed
       const listener = Deno.listen({ hostname: '127.0.0.1', port: 0 });
@@ -111,6 +128,8 @@ Deno.test({
 
       const listing = await admin!.exec('ls /mnt/down 2>&1; echo "code=$?"', { json: false });
       assertStringIncludes(text(listing), 'refused');
+      const beside = await admin!.exec('ls /mnt 2>&1; echo "code=$?"', { json: false });
+      for (const each of ['down', 'nas', 'code=0']) assertStringIncludes(text(beside), each);
       await admin!.exec('unmount /mnt/down');
     });
   } finally {

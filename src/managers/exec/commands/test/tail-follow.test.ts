@@ -126,6 +126,24 @@ Deno.test({ name: 'tail -f follow', sanitizeResources: false, sanitizeOps: false
       assertEquals(await p, 130);
     });
 
+    await t.step('file: follows one reached through a softlink', async () => {
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/', 'link.txt', { props: { mode: 0o777, softlink: '/f.txt' } });
+      const m = makeCmd(vfs, ['-n', '0', '-f', '/link.txt']);
+      const p = tail(m.cmd);
+
+      // Give the subscription time to start, so that the append is told by an event
+      await new Promise((r) => setTimeout(r, 50));
+      {
+        const h = await vfs.open(ADMIN_ACCESS, '/f.txt', { mode: 'a' });
+        await h.write(enc.encode('linked\n'));
+        await h.close();
+      }
+      await waitFor(() => m.output() === 'linked\n');
+
+      m.interrupt();
+      assertEquals(await p, 130);
+    });
+
     await t.step('log: -n 0 -f prints only new entries', async () => {
       const m = makeCmd(vfs, ['-n', '0', '-f', '/mylog']);
       const p = tail(m.cmd);

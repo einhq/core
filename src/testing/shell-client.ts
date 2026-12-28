@@ -5,6 +5,7 @@
  * Provides programmatic command execution for testing.
  */
 
+import type { EventSubscriptionFilter, NodeEvent } from '../vfs/mod.ts';
 import { PATIENCE_MS } from './patience.ts';
 
 export type CommandResult = {
@@ -43,6 +44,7 @@ export class ShellClient {
     }
   >();
   private eventHandlers = new Map<string, (event: unknown) => void>();
+  private elsewhereHandlers = new Map<string, () => void>();
   /** Resolves with the close code once the connection closes, from either end. */
   readonly closed: Promise<number>;
 
@@ -150,6 +152,30 @@ export class ShellClient {
   }
 
   /**
+   * Hear of node events (vfs.subscribe) that match `filter`, and of its path having come to lead
+   * elsewhere, until the function it returns is called.
+   */
+  async subscribeNodes(
+    filter: EventSubscriptionFilter,
+    onEvent: (event: NodeEvent) => void,
+    onElsewhere?: () => void,
+    options?: ExecOptions,
+  ): Promise<() => Promise<void>> {
+    const result = await this.vfs('subscribe', [filter], options);
+    if (!result.success) throw new Error(result.error || 'vfs.subscribe failed');
+
+    const { subscriptionId } = result.data as { subscriptionId: string };
+    this.eventHandlers.set(subscriptionId, (event) => onEvent(event as NodeEvent));
+    if (onElsewhere) this.elsewhereHandlers.set(subscriptionId, onElsewhere);
+
+    return async () => {
+      this.eventHandlers.delete(subscriptionId);
+      this.elsewhereHandlers.delete(subscriptionId);
+      await this.vfs('unsubscribe', [subscriptionId]);
+    };
+  }
+
+  /**
    * Execute command and return parsed JSON data
    */
   async execJson<T = unknown>(command: string, options?: ExecOptions): Promise<T> {
@@ -185,6 +211,11 @@ export class ShellClient {
 
         if (msg.type === 'event' && msg.subscriptionId) {
           this.eventHandlers.get(msg.subscriptionId)?.(msg.event);
+          return;
+        }
+
+        if (msg.type === 'elsewhere') {
+          this.elsewhereHandlers.get(msg.subscriptionId)?.();
           return;
         }
 

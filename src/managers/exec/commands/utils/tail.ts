@@ -203,7 +203,7 @@ const tailFileBlob = async (
   const sub = await subscribe(
     () => cmd.access,
     () => pump(),
-    { pathPrefix: path, recursive: false, eventTypes: ['updated'], nodeTypes: [nodeType] },
+    { pathPrefix: path, followLinks: true, recursive: false, eventTypes: ['updated'], nodeTypes: [nodeType] },
   );
 
   try {

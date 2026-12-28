@@ -8,7 +8,7 @@ import { type NodeEventFilter, type NodeEventMessage, shellClientEpoch, subscrib
 
 /** Handlers sharing one server subscription, keyed by the filter's identity. */
 type Pool = {
-  handlers: Set<(event: NodeEventMessage) => void>;
+  handlers: Set<{ event: (event: NodeEventMessage) => void; elsewhere: () => void }>;
   dispose?: () => void;
   /** Epoch the live subscription belongs to; a reconnect invalidates it. */
   epoch: number;
@@ -22,18 +22,23 @@ const pools = new Map<string, Pool>();
  * N mounted components sharing a filter cost one server subscription: the
  * dashboard, its pipeline table and its activity list all watch the same
  * subtree, and there is no reason for three.
+ *
+ * `onElsewhere` is called when the filter's path has come to lead to something else, through a
+ * softlink or a folder above it: what the caller read there has to be read again.
  */
-export function useNodeEvents(filter: NodeEventFilter, onEvent: (event: NodeEventMessage) => void): void {
+export function useNodeEvents(filter: NodeEventFilter, onEvent: (event: NodeEventMessage) => void, onElsewhere?: () => void): void {
   const key = JSON.stringify(filter);
   // Kept in a ref so a caller passing an inline arrow doesn't tear down and
   // rebuild the server subscription on every render.
   const handler = useRef(onEvent);
   handler.current = onEvent;
+  const elsewhere = useRef(onElsewhere);
+  elsewhere.current = onElsewhere;
 
   const epoch = shellClientEpoch.value;
 
   useEffect(() => {
-    const dispatch = (event: NodeEventMessage) => handler.current(event);
+    const dispatch = { event: (event: NodeEventMessage) => handler.current(event), elsewhere: () => elsewhere.current?.() };
 
     let pool = pools.get(key);
     if (!pool || pool.epoch !== epoch) {
@@ -45,7 +50,9 @@ export function useNodeEvents(filter: NodeEventFilter, onEvent: (event: NodeEven
 
       const owned = pool;
       subscribeNodes(filter, (event) => {
-        for (const fn of owned.handlers) fn(event);
+        for (const each of owned.handlers) each.event(event);
+      }, () => {
+        for (const each of owned.handlers) each.elsewhere();
       }).then((dispose) => {
         // Unsubscribed (or reconnected) before the subscribe resolved.
         if (pools.get(key) !== owned) dispose();

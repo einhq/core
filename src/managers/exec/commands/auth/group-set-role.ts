@@ -7,6 +7,7 @@ import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { adminRoleRefusal, groupManager, lastAdminRefusal, linkAdmin, membershipWriter, unlinkAdmin } from './group-admins.ts';
+import { GROUPS_PATH } from '../../../../lib/paths.ts';
 
 const ROLES: readonly MembershipRole[] = ['member', 'admin'];
 
@@ -22,7 +23,7 @@ export const groupSetRole = async (cmd: Command): CmdReturn => {
   if (!username) return await fail('missing username');
   if (!ROLES.includes(role as MembershipRole)) return await fail(`the role is member or admin, got '${role ?? ''}'`);
 
-  const groupPath = join(cmd.env.GROUPS_PATH, groupname);
+  const groupPath = join(GROUPS_PATH, groupname);
   try {
     const group = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, groupPath).catch(() => undefined);
     if (!group || !isGroupNode(group)) return await fail(`group '${groupname}' not found`);

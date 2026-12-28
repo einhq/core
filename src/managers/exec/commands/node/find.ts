@@ -7,6 +7,7 @@ import type { GroupAttrs } from '../../../../vfs/types/group.ts';
 import type { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 /**
  * find, after GNU find: starting points, then an expression of tests, operators and actions.
@@ -141,10 +142,10 @@ type Owners = { users: Map<number, string>; groups: Map<number, string> };
 const loadOwners = async (cmd: Command): Promise<Owners> => {
   const owners: Owners = { users: new Map(), groups: new Map() };
   try {
-    for (const user of await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH)) owners.users.set(user.node.attrs.uid, user.name);
+    for (const user of await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH)) owners.users.set(user.node.attrs.uid, user.name);
   } catch { /* users not accessible */ }
   try {
-    for (const group of await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH)) owners.groups.set(group.node.attrs.gid, group.name);
+    for (const group of await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH)) owners.groups.set(group.node.attrs.gid, group.name);
   } catch { /* groups not accessible */ }
   return owners;
 };
@@ -601,6 +602,23 @@ export const find = async (cmd: Command): CmdReturn => {
   };
   collectBatches(expr);
 
+  const mounted = new Set(cmd.sys.vfs.mounts(cmd.access).map((mount) => mount.point.absPath));
+
+  /**
+   * How many children a listed entry has. A mount that cannot be read is listed with none, so one
+   * is asked itself; where it fails the answer is -1, which is neither empty nor descended into.
+   */
+  const childrenIn = async (path: string, vfsPath: string, listed: number): Promise<number> => {
+    if (listed > 0 || !mounted.has(vfsPath)) return listed;
+    try {
+      return await cmd.sys.vfs.childCount(cmd.access, vfsPath);
+    } catch (err) {
+      await cmd.writeError(`find: '${path}': ${err instanceof Error ? err.message : String(err)}\n`);
+      status = 1;
+      return -1;
+    }
+  };
+
   const visit = async (c: Candidate): Promise<void> => {
     if (quit) return;
     const control: Control = { prune: false, quit: false };
@@ -620,13 +638,14 @@ export const find = async (cmd: Command): CmdReturn => {
         const entries = await cmd.sys.vfs.children(cmd.access, c.vfsPath, types ? { types } : undefined);
         for (const entry of entries) {
           if (quit) return;
+          const [path, vfsPath] = [childPath(c.path, entry.name), childPath(c.vfsPath, entry.name)];
           await visit({
-            path: childPath(c.path, entry.name),
+            path,
             start: c.start,
-            vfsPath: childPath(c.vfsPath, entry.name),
+            vfsPath,
             name: entry.name,
             node: entry.node,
-            childCount: entry.childCount,
+            childCount: await childrenIn(path, vfsPath, entry.childCount),
             depth: c.depth + 1,
           });
         }

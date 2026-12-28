@@ -9,7 +9,8 @@
  * have to be updated with it for the ranges between them to hold, and what holds it when one has
  * nothing newer that does (`updatesTogether`). Every repository is asked at once, and one that does
  * not answer is named rather than failing the others. Names narrow the list to those modules; the
- * others are asked all the same, for what goes with them.
+ * others are asked all the same, for what goes with them. So is a module kept to groups the caller is
+ * not in, which is never named: what it holds is said without saying which module does.
  *
  * What this core cannot run is said too: an installed module that asks for a module API it does not
  * provide, a newest release passed over for that, and a newer build that is only a prerelease where
@@ -190,25 +191,25 @@ const line = (module: OutdatedModule): string => {
 export const modOutdated = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { string: ['core'] });
   const names = flags._.map(String);
-  const modulesPath = cmd.env.MOD_PATH || MOD_PATH;
   const forges = await moduleSources(cmd);
   const { insecure, tokens, prereleases } = forges;
 
-  const manifests = await readManifests(cmd.sys.vfs, cmd.access, modulesPath);
-  const usable: ModuleManifest[] = [];
+  // An install record names the repository the administrator's tokens are used on, so it is read only
+  // where the administrator alone puts one: never where the caller's environment has its modules.
+  const manifests = await readManifests(cmd.sys.vfs, cmd.access, MOD_PATH);
+  const usable = new Map<string, ModuleManifest>();
   const candidates: { name: string; version: string | null; record: ModuleInstall }[] = [];
   for (const [name, manifest] of manifests) {
-    if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
-    usable.push(manifest);
-    const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(modulesPath, name));
+    if (await mayUseModule(cmd.sys.vfs, cmd.access, name)) usable.set(name, manifest);
+    const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(MOD_PATH, name));
     if (!record || record.ref === record.commit) continue;
     candidates.push({ name, version: manifest.version ?? null, record });
   }
   candidates.sort((a, b) => a.name.localeCompare(b.name));
 
-  const listed = (name: string) => names.length === 0 || names.includes(name);
+  const listed = (name: string) => usable.has(name) && (names.length === 0 || names.includes(name));
   const failed: ModuleOutdated['failed'] = [];
-  const asking = readCoreOutdated(cmd, usable, forges, flags.core || undefined);
+  const asking = readCoreOutdated(cmd, [...usable.values()], forges, flags.core || undefined);
   const checked = await Promise.all(candidates.map(async ({ name, version, record }) => {
     try {
       return await checkInstalled(cmd, name, version, record, { insecure, tokens }, prereleases);
@@ -228,7 +229,7 @@ export const modOutdated = async (cmd: Command): CmdReturn => {
     const fit = coreFit(coreApi);
     const module = fit && fit !== 'fits' ? { ...found, unmet: { coreApi: coreApi!, core: fit } } : found;
     if (!module.behind) return module;
-    const { with: together, held } = updatesTogether(module.name, installed, newer);
+    const { with: together, held } = updatesTogether(module.name, installed, newer, (each) => usable.has(each));
     return { ...module, together, held };
   });
 
@@ -258,7 +259,8 @@ modOutdated.spec = {
     {
       name: 'core',
       type: 'string' as const,
-      description: "The release, tag, branch or commit of EiN to check the installed modules against; EiN's newest release when it is newer than this one, without it",
+      description:
+        "The release of EiN to check the installed modules against, or for an administrator a tag, branch or commit too; EiN's newest release when it is newer than this one, without it",
     },
   ],
   args: [

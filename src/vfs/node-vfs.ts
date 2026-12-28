@@ -19,7 +19,18 @@ import type { TrackSummary } from '../registries/track/types.ts';
 import type { FileStatX } from '../registries/file/types.ts';
 import { ResourceHandleIf, ResourceMode, ResourceStat } from '../registries/types.ts';
 import { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
-import type { AggregateBucket, LinkEntry, NodeAggregateQuery, NodeQuery, NodeQueryEntry, ParentLink, PositionCell, PositionGridQuery, ResolvedPath } from './query.ts';
+import type {
+  AggregateBucket,
+  FindLinksOptions,
+  LinkEntry,
+  NodeAggregateQuery,
+  NodeQuery,
+  NodeQueryEntry,
+  ParentLink,
+  PositionCell,
+  PositionGridQuery,
+  ResolvedPath,
+} from './query.ts';
 import {
   ChildCountOptions,
   ChildrenOptions,
@@ -574,7 +585,9 @@ export interface ModuleVFS {
    * Find nodes by their attrs across this VFS and all mounted sub-VFS
    * instances, without walking the tree. Results are access-filtered and
    * resolved to absolute paths. Fewer than `limit` entries means there are no
-   * more: a page is never cut short by rows the caller may not see.
+   * more: a page is never cut short by rows the caller may not see. A softlink is
+   * found only in a folder the caller may list, as its name and target are the
+   * folder's to tell.
    *
    * `within` limits it to a subtree, answered by the store holding the root;
    * `notWithin` leaves subtrees out (see `NodeQuery`).
@@ -597,11 +610,16 @@ export interface ModuleVFS {
    * the directory the link sits in — usually the node the caller actually
    * wants. A relative link (`../photo.jpg`) is found by the path it resolves
    * to from its directory.
+   *
+   * Links in a folder the caller may pass through but not list are found too,
+   * for a caller that has to know every link it can reach before it writes. One
+   * that shows somebody what it finds, or answers from it, asks for `listed`.
    */
   findLinks(
     access: Access,
     targets: NodePath | NodePath[],
     limit?: number,
+    opts?: FindLinksOptions,
   ): Promise<LinkEntry[]>;
 
   /**
@@ -612,6 +630,7 @@ export interface ModuleVFS {
     access: Access,
     paths: NodePath[],
     limit?: number,
+    opts?: FindLinksOptions,
   ): Promise<LinkEntry[]>;
 
   /**
@@ -645,11 +664,17 @@ export interface ModuleVFS {
    * Handlers run after the mutation that produced the event has committed and
    * released its locks, so one may read or write the VFS freely. They are still
    * awaited, so the mutation does not return until they are done.
+   *
+   * @param onElsewhere With `followLinks`, called when `pathPrefix` has come to lead elsewhere: a
+   *   softlink on the way was pointed at another node, or a node on it came, went or was moved. A
+   *   further hard link to a node, made or removed on the way, is not told.
+   *   What the subscriber read there before no longer holds.
    */
   subscribe?<T extends NodeAttrs = NodeAttrs>(
     getAccess: () => Promise<Access> | Access,
     handler: EventSubscriptionHandler<T>,
     filter?: EventSubscriptionFilter,
+    onElsewhere?: () => void | Promise<void>,
   ): Promise<EventSubscription>;
 }
 

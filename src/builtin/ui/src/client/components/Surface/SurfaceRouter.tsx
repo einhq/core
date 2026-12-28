@@ -1,4 +1,4 @@
-import { Box, Modal } from '@mantine/core';
+import { Box, Center, Modal } from '@mantine/core';
 import { useWindowEvent } from '@mantine/hooks';
 import { useSignals } from '@preact/signals-react/runtime';
 import {
@@ -182,9 +182,16 @@ const PlaceholderContext = createContext<PanelPlaceholders>({});
 
 function SurfaceLoading() {
   const { loading } = useContext(PlaceholderContext);
+  const { kind } = useContext(SurfaceContext)!;
   return (
     <SurfaceFrame>
-      {loading === undefined ? <PageLoader /> : loading}
+      {loading !== undefined ? loading : kind === 'fullscreen'
+        ? (
+          <Center h='100%'>
+            <PageLoader />
+          </Center>
+        )
+        : <PageLoader />}
     </SurfaceFrame>
   );
 }

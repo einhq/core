@@ -7,7 +7,7 @@
  */
 import { dirname, join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
-import { HOME_MODE } from '../../../../lib/paths.ts';
+import { GROUPS_PATH, HOME_MODE, LINKS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 import { isPathWithin } from '../../../../vfs/audit.ts';
 import type { NodeId } from '../../../../vfs/node.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
@@ -79,8 +79,8 @@ export const stillNamed = async (cmd: Command, username: string, uid: number): P
   const { vfs } = cmd.sys;
   const reasons: string[] = [];
   const home = join(cmd.env.HOMES_PATH, username);
-  const userPath = join(cmd.env.USERS_PATH, username);
-  const groupPath = join(cmd.env.GROUPS_PATH, username);
+  const userPath = join(USERS_PATH, username);
+  const groupPath = join(GROUPS_PATH, username);
   const ownGroup = (await vfs.get<GroupAttrs>(ADMIN_ACCESS, groupPath).catch(() => undefined))?.attrs.gid === uid;
   const paths = [userPath, home, ...(ownGroup ? [groupPath] : [])];
 
@@ -107,7 +107,7 @@ export const stillNamed = async (cmd: Command, username: string, uid: number): P
   else if (writes.length > 0) reasons.push(`${countOf(writes.length, 'write', 'writes')} of its in the audit trail`);
   const logged = await vfs.accessLog(ADMIN_ACCESS, { uid, limit: RECORDS });
   if (logged.length > 0) reasons.push(`${countOf(logged.length, 'record', 'records')} of its in the access log`);
-  const links = (await vfs.children(ADMIN_ACCESS, cmd.env.LINKS_PATH).catch(() => [])).filter((entry) => entry.node.attrs.as === uid);
+  const links = (await vfs.children(ADMIN_ACCESS, LINKS_PATH).catch(() => [])).filter((entry) => entry.node.attrs.as === uid);
   if (links.length > 0) reasons.push(`${countOf(links.length, 'share link shows', 'share links show')} things as it`);
   return reasons;
 };

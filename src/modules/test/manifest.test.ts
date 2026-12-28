@@ -191,6 +191,38 @@ Deno.test('module UI validation', async (t) => {
     assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 4);
   });
 
+  await t.step("a folder's ui.open and ui.shareLinks may name the extension their names end with", () => {
+    const routes = { '/things/:name': 'ui/pages/thing.tsx' };
+    const ok = {
+      routes,
+      open: { '/etc/things/': { route: '/things/{rest}', extension: '.yaml' } },
+      shareLinks: { '/etc/things/': { shows: 'account', extension: '.yaml' } },
+    };
+    assertEquals(checkUi(mod('m', { ui: ok } as unknown as Partial<ModuleManifest>)).errors, []);
+    const bad = {
+      routes,
+      open: { '/etc/things/': { route: '/things/{rest}', extension: 'yaml' }, '/etc/others/': { route: '/things/{rest}', extension: '.tar.gz' } },
+      shareLinks: { '/etc/things/': { shows: 'account', extension: ['.yaml'] } },
+    };
+    assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 3);
+  });
+
+  await t.step('ui.open may name how deep below a folder its route is for, with types or without', () => {
+    const routes = { '/things/:name': 'ui/pages/thing.tsx' };
+    const ok = { routes, open: { '/etc/things/': { route: '/things/{rest}', depth: 1 }, '/etc/things.d/': { route: '/things/{rest}', types: ['file'], depth: 2 } } };
+    assertEquals(checkUi(mod('m', { ui: ok })).errors, []);
+    const bad = {
+      routes,
+      open: {
+        '/etc/things/': { route: '/things/{rest}', depth: 0 },
+        '/etc/others/': { route: '/things/{rest}', depth: 1.5 },
+        '/etc/more/': { route: '/things/{rest}', types: ['file'], depth: '1' },
+        thing: { route: '/things/{name}', depth: 1 },
+      },
+    };
+    assertEquals(checkUi(mod('m', { ui: bad } as unknown as Partial<ModuleManifest>)).errors.length, 4);
+  });
+
   await t.step('ui.workers names each worker with a script inside the module, beside pages that start them', () => {
     const routes = { '/things': 'ui/pages/things.tsx' };
     assertEquals(checkUi(mod('m', { ui: { routes, workers: { solver: 'ui/solver/worker.ts', 'glue_2': 'lib/glue.js' } } })).errors, []);

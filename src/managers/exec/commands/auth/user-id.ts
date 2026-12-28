@@ -4,6 +4,7 @@ import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const userId = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -13,8 +14,8 @@ export const userId = async (cmd: Command): CmdReturn => {
   const targetUid = flags.uid ? Number.parseInt(flags.uid, 10) : cmd.access.uid;
 
   try {
-    const users = (await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH)).filter((entry) => isUserNode(entry.node));
-    const groups = (await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH)).filter((entry) => isGroupNode(entry.node));
+    const users = (await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH)).filter((entry) => isUserNode(entry.node));
+    const groups = (await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH)).filter((entry) => isGroupNode(entry.node));
 
     const userEntry = users.find((entry) => entry.node.attrs.uid === targetUid);
     if (!userEntry) {
@@ -34,7 +35,7 @@ export const userId = async (cmd: Command): CmdReturn => {
 
     for (const groupEntry of groups) {
       try {
-        const membershipPath = `${cmd.env.GROUPS_PATH}/${groupEntry.name}/users`;
+        const membershipPath = `${GROUPS_PATH}/${groupEntry.name}/users`;
         const isMember = memberNames(membershipPath, await cmd.sys.vfs.children(cmd.access, membershipPath)).includes(username);
 
         if (isMember) {

@@ -104,7 +104,7 @@ const directoryMedia = async (cmd: Command, path: string): Promise<{ candidates:
  */
 const membersCommandFor = async (cmd: Command, type: string): Promise<string | undefined> => {
   const name = `members-${type}`;
-  return await lookupCommandPath(cmd.sys.vfs, cmd.env.PATH ?? '', name) ? name : undefined;
+  return await lookupCommandPath(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', name) ? name : undefined;
 };
 
 /** Ask the module's command who a container's members are. */

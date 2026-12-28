@@ -8,7 +8,7 @@ import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { ConfigEntry } from '../../../../lib/config/mod.ts';
 import { accountNameProblem } from '../../../../lib/api/users.ts';
-import { BASHRC_GROUPS_PATH, groupHomePath, MODULE_GROUPS_PATH } from '../../../../lib/paths.ts';
+import { BASHRC_GROUPS_PATH, groupHomePath, GROUPS_PATH, MODULE_GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { readModuleGroups, writeModuleGroups } from '../../../../modules/audience.ts';
 import { commandsNamed } from '../../../shell/command-lookup.ts';
@@ -39,8 +39,8 @@ export const warnings = (cmd: Command): { lines: string[]; warn: Warn } => {
 export const newNameProblem = async (cmd: Command, name: string): Promise<string | undefined> => {
   const problem = accountNameProblem(name);
   if (problem) return problem;
-  if (await exists(cmd, join(cmd.env.USERS_PATH, name))) return `user '${name}' already exists`;
-  if (await exists(cmd, join(cmd.env.GROUPS_PATH, name))) return `group '${name}' already exists`;
+  if (await exists(cmd, join(USERS_PATH, name))) return `user '${name}' already exists`;
+  if (await exists(cmd, join(GROUPS_PATH, name))) return `group '${name}' already exists`;
   for (const path of [join(cmd.env.HOMES_PATH, name), groupHomePath(name)]) {
     if (await exists(cmd, path)) return `'${path}' already exists`;
   }
@@ -50,7 +50,7 @@ export const newNameProblem = async (cmd: Command, name: string): Promise<string
 /** The group's node with its memberships, its home and its shell setup, those there are, as moves from its name to the new one. */
 export const groupMoves = async (cmd: Command, from: string, to: string): Promise<Move[]> => {
   const moves = [
-    { from: join(cmd.env.GROUPS_PATH, from), to: join(cmd.env.GROUPS_PATH, to) },
+    { from: join(GROUPS_PATH, from), to: join(GROUPS_PATH, to) },
     { from: groupHomePath(from), to: groupHomePath(to) },
     { from: join(BASHRC_GROUPS_PATH, from), to: join(BASHRC_GROUPS_PATH, to) },
   ];
@@ -129,7 +129,7 @@ const RENAMED_PREFIX = 'renamed-';
  */
 export const renameInModules = async (cmd: Command, warn: Warn, kind: 'user' | 'group', from: string, to: string): Promise<string[]> => {
   const renamed: string[] = [];
-  for (const command of await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', RENAMED_PREFIX)) {
+  for (const command of await commandsNamed(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', RENAMED_PREFIX)) {
     const line = `${command} ${kind} ${shq(from)} ${shq(to)}`;
     const run = await cmd.execute(line);
     if (run.code === 0) {

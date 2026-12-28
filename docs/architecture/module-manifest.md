@@ -367,6 +367,17 @@ under it has no route, not its type's either, so the explorer opens a text file 
 A folder's route given as an object is for the node types in `types` alone: a subfolder there has no
 route. What a file keeps in its own `metadata/` and `thumbnails/` has no folder's route either.
 
+`depth` says how many levels below the folder the route's nodes are, when not any: 1 is what is
+right in it. It keeps a route from what is below a file, such as an automation's own scripts, and
+from a subfolder's files:
+
+```json
+"open": { "/etc/automations/": { "route": "/automations/{rest}", "types": ["file"], "depth": 1 } }
+```
+
+`extension` says what the names of the route's nodes end with, when not anything (`".yaml"`), so a
+README beside a module's files is not taken for one of them.
+
 ### `ui.shareLinks`
 
 Which nodes the access dialog offers a share link for, keyed as `ui.open` is — a node type, or a
@@ -380,7 +391,8 @@ folder starting and ending with `/`, the longest winning — and how the link op
 elsewhere (an album). `account` is a display link (`share-link create --as`): the page shows what
 other modules hold, so the link shows it as an account the person sharing picks sees it, and the
 dialog asks which. `noun` is what the dialog calls the node, and `types` the node types under the
-folder a link is offered for, when not all are (the files, not the folders they are in). A folder with `false` is left out of the
+folder a link is offered for, when not all are (the files, not the folders they are in), and
+`extension` what their names end with, as in `ui.open`. A folder with `false` is left out of the
 links of a shorter one, for files that are not what its page shows, and what a file keeps in its own
 `metadata/` and `thumbnails/` never gets a folder's link. A node no module names gets no link
 in the dialog; `share-link` itself makes one for any node its caller may change.
@@ -425,7 +437,10 @@ tags, a location's links and a camera's `devicePath` find their media and are co
 search's matches, though core's `search` names none of them.
 
 Nor does a search provider. Every `search-*` command on `PATH` is a candidate (archive's
-`search-people`, `search-media`, …). `search` asks each once `<command> --kinds`; one answering
+`search-people`, `search-media`, …). `search` asks each `<command> --kinds`. Core's and
+a module's `#!ts` commands are asked without the caller's variables, functions or `PATH`, and once:
+the answer holds for everyone until EiN restarts. A module's script in bash, a command in any other
+directory and one that failed are asked again at the next search. One answering
 `{ "kinds": [...], "within": true?, "notWithin": true?, "unlisted": true?, "like": true? }` — what it
 can return (`person`, `photo`, `album`, …), whether it can rank inside a given set of files, whether
 it can leave out what lies under a directory, whether its kinds are found wherever they are,
@@ -438,7 +453,7 @@ a `SearchProviderResponse` (`@ein/api`): one row per hit and channel — what th
 `name`, `picture`, `transcript` and so on — with a score on that channel's own scale and at most
 `<limit>` rows per channel. `search` ranks each channel across the providers and fuses the ranks.
 The prefix is therefore reserved: a command named
-`search-*` that is not a provider should answer `--kinds` with an error.
+`search-*` that is not a provider should answer `--kinds` with `{ "kinds": [] }`.
 
 Nor does what follows a rename. `user-rename` and `group-rename` run every `renamed-*` command on
 `PATH` as the administrator, one after the other, once the account or group, its home and the

@@ -50,7 +50,7 @@ export const gather = async <T>(
   sources?: string[],
 ): Promise<Gathered<T>> => {
   const prefix = `${feed}-`;
-  const onPath = await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', prefix);
+  const onPath = await commandsNamed(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', prefix);
   const providers = sources === undefined ? onPath : onPath.filter((provider) => sources.includes(provider.slice(prefix.length)));
   for (const source of sources ?? []) {
     if (!onPath.includes(`${prefix}${source}`)) await cmd.writeError(`${feed}: no provider ${prefix}${source}\n`);

@@ -1,5 +1,19 @@
 import { computed, effect, signal } from '@preact/signals-react';
-import type { ConfigEntry, ControlAnswer, DeviceSummary, GroupEntry, ScreenKey, ScreenMessage, ScreenState, StreamedFile, StreamedPage, UserEntry } from '@ein/api';
+import type {
+  ConfigEntry,
+  ControlAnswer,
+  DeviceSummary,
+  GroupEntry,
+  ScreenKey,
+  ScreenMessage,
+  ScreenState,
+  StreamedChoice,
+  StreamedFile,
+  StreamedNext,
+  StreamedOption,
+  StreamedPage,
+  UserEntry,
+} from '@ein/api';
 import { describeCastFailure } from '../lib/cast-failure.ts';
 import { fileUrl } from '../lib/file-url.ts';
 import { shq } from '../lib/shquote.ts';
@@ -11,14 +25,17 @@ import {
   type CastItem,
   castLoad,
   castLoaded,
+  castNext,
   castPause,
   castPlay,
   castSeek,
   type CastState,
   castStop,
+  castTrack,
   lastGiven,
   loadCast,
   onCast,
+  onCastRefused,
   requestCast,
 } from './cast-sender.ts';
 import { execCommand, execFrameCommand } from './shell-client.ts';
@@ -31,9 +48,13 @@ import { currentUser } from './user.ts';
  * browser is given instead where the browser hands such a screen only a video (Remote Playback;
  * Cast shows a picture itself). A page that takes keys says which (`keys`): a screen near the
  * browser showing it has a button for each, which presses the key in the page the screen shows.
- * `kind` says what it is, before its title where it is named ("Album", "Video").
+ * `kind` says what it is, over its title where it is controlled ("Slideshow", "Video"), `subtitle` is a
+ * line under the title, and `picture` the URL of a picture that stands for it; a file has its own. `made` is a command
+ * that makes it for a screen near the browser and answers a `StreamedFile`, in place of `stream-file`:
+ * for a module that plays files in a way of its own. It is run as the user, whatever group things
+ * are shown as, so it is for something the person picked by itself, never for a search or an album.
  */
-export type ShowOnTarget = { path: string; title: string; page?: string; keys?: ScreenKey[]; kind?: string };
+export type ShowOnTarget = { path: string; title: string; page?: string; keys?: ScreenKey[]; kind?: string; subtitle?: string; picture?: string; made?: string };
 
 /**
  * What the "Show on" dialog, of the screens and speakers EiN reaches, is open for, or `null`. Held
@@ -192,10 +213,11 @@ export const isPage = async (target: ShowOnTarget): Promise<boolean> => {
 };
 
 /** What `target` goes to a screen near the browser as: a page, by its route, or a file. */
-type NearbyForm = { page: string } | { file: string };
+type NearbyForm = { page: string } | { file: string } | { made: string };
 
 /** `target` as it goes to a screen near the browser: a picture as itself where the screen takes `pictures` (Cast), else as its page. */
 const nearbyForm = async (target: ShowOnTarget, pictures = false): Promise<NearbyForm | undefined> => {
+  if (target.made) return mayCast() || airPlays() ? { made: target.made } : undefined;
   if (await isPage(target)) return showOnNearby.value ? { page: target.path } : undefined;
   const node = await execCommand<{ attrs?: { mimetype?: unknown } }>(`stat ${shq(target.path)}`).catch(() => undefined);
   const mimetype = typeof node?.attrs?.mimetype === 'string' ? node.attrs.mimetype : '';
@@ -206,6 +228,9 @@ const nearbyForm = async (target: ShowOnTarget, pictures = false): Promise<Nearb
 
 /** Whether this browser may cast with Google's script (Chrome, over HTTPS), and so show a picture as itself. */
 const mayCast = (): boolean => globalThis.isSecureContext && 'chrome' in globalThis;
+
+/** Whether this browser hands a screen HLS by its own Remote Playback: Safari, by AirPlay. */
+const airPlays = (): boolean => 'WebKitPlaybackTargetAvailabilityEvent' in globalThis;
 
 /** Whether `target` can go to a screen near the browser: a page, a recording or video, a picture where Cast shows it, or a file that names its page. */
 export const offersNearby = async (target: ShowOnTarget): Promise<boolean> => (await nearbyForm(target, mayCast())) !== undefined;
@@ -249,9 +274,11 @@ let nearbyVideo: HTMLVideoElement | undefined;
 /**
  * What a screen near the browser plays, whether it is a page, which goes as live video, so has no
  * time to move in, where in EiN it was sent from (`link`), to go back to it, and a page's stream,
- * which its keys are pressed in by (`StreamedPage.id`).
+ * which its keys are pressed in by (`StreamedPage.id`), whether `more` plays after
+ * it, the command that answers what may be chosen for it (`choices`), and whether it is `captioned`:
+ * has captions the screen shows or hides (`nearbyCaptions`).
  */
-export type NearbyShown = { target: ShowOnTarget; page: boolean; link: string; stream?: string };
+export type NearbyShown = { target: ShowOnTarget; page: boolean; link: string; stream?: string; more?: boolean; choices?: string; captioned?: boolean };
 
 /** What the screen near the browser plays, once a screen has taken it; `null` while it plays nothing of ours. */
 export const nearbyScreen = signal<NearbyShown | null>(null);
@@ -261,6 +288,9 @@ export const nearbyScreen = signal<NearbyShown | null>(null);
  * the picker (`castInstead`), also while it plays nothing.
  */
 export const nearbyCast = signal(false);
+
+/** The name of the screen held by Cast, such as "Living room TV"; `undefined` while none is held, or it does not say. */
+export const nearbyCastName = signal<string | undefined>(undefined);
 
 /**
  * Whether what the screen near the browser plays is paused, where it is and how long it lasts, in
@@ -287,6 +317,38 @@ const nearbyTime = (): number => {
   return paused || waiting ? time : time + (performance.now() - heardAt) / 1000;
 };
 
+/** What may be chosen of what the screen near the browser plays (`NearbyShown.choices`), once read. */
+export const nearbyChoices = signal<StreamedChoice[]>([]);
+
+/**
+ * Read what may be chosen of what the screen plays, and which of it is. A screen shows a text track only when
+ * told to, so it is told to show the one chosen.
+ */
+export const readNearbyChoices = async (): Promise<void> => {
+  const command = nearbyScreen.peek()?.choices;
+  if (!command) return;
+  const found = await execCommand<StreamedChoice[]>(command);
+  if (nearbyScreen.peek()?.choices !== command) return;
+  nearbyChoices.value = found;
+  if (!castConnected()) return;
+  for (const { value, options } of found) {
+    const track = options.find((option) => option.value === value)?.track;
+    if (track !== undefined) castTrack(command, track);
+  }
+};
+
+/** The `choices` of what the screen plays, as last seen. */
+let followedChoices: string | undefined;
+
+/** Read for each thing the screen comes to play. */
+effect(() => {
+  const command = nearbyScreen.value?.choices;
+  if (command === followedChoices) return;
+  followedChoices = command;
+  nearbyChoices.value = [];
+  readNearbyChoices().catch(() => {});
+});
+
 /** Whether the screen near the browser shows a recording's or video's captions, as its player here does. */
 export const nearbyCaptions = signal(true);
 
@@ -294,7 +356,7 @@ export const nearbyCaptions = signal(true);
 export const setNearbyCaptions = (on: boolean): void => {
   if (nearbyCaptions.peek() === on) return;
   nearbyCaptions.value = on;
-  if (castConnected()) castCaptions(on);
+  if (castConnected() && nearbyScreen.peek()?.captioned) castCaptions(on);
 };
 
 /** What the hidden video was last given, which the screen plays once one takes it. */
@@ -418,7 +480,7 @@ const screenFound = (): Promise<void> =>
  * counts as long as it has read, so it gets the MP4 whose header says it lasts a day. With Google's
  * Cast script the receiver is given the endless MP4 as live instead (`castShow`).
  */
-const pageSource = (page: StreamedPage): string => 'WebKitPlaybackTargetAvailabilityEvent' in globalThis ? page.hls : page.remote;
+const pageSource = (page: StreamedPage): string => airPlays() ? page.hls : page.remote;
 
 /** How often what EiN keeps for the screen near the browser is renewed: it is let go of five minutes after the last time. */
 const RENEW_MS = 60_000;
@@ -485,10 +547,15 @@ export const streamNearby = async (target: ShowOnTarget, keepScreen = false): Pr
   let source: string;
   let held: string | undefined;
   let stream: string | undefined;
+  let start = 0;
   if ('page' in form) {
     const page = await execCommand<StreamedPage>(shownAs(`stream-page ${shq(form.page)}`));
     source = pageSource(page);
     stream = page.id;
+  } else if ('made' in form) {
+    const file = await execCommand<StreamedFile>(form.made);
+    source = file.url;
+    start = file.start ?? 0;
   } else {
     const file = await execCommand<StreamedFile>(shownAs(`stream-file ${shq(form.file)}`));
     source = file.url;
@@ -513,6 +580,7 @@ export const streamNearby = async (target: ShowOnTarget, keepScreen = false): Pr
     stopNearby();
     throw error;
   }
+  if (start) video.currentTime = start;
   offerAgain(video);
 };
 
@@ -619,15 +687,19 @@ const showDialog = (target: ShowOnTarget): void => {
 };
 
 /**
- * From the cast icon: the dialog for what a screen plays, or `target`'s stream being made or
- * waiting for its screen. Otherwise `target`'s stream is started and the browser's picker opened
+ * From the cast icon: the dialog, when a screen plays `target` or its stream is being made or waits
+ * for its screen. A screen held by something else, or by nothing, is given `target` instead, the
+ * dialog opening only when that fails. Otherwise `target`'s stream is started and the browser's picker opened
  * as soon as it can be, without the dialog, which opens only when the picker has not come within
  * the tap (`PICKER_MS`), or something went wrong.
  */
 export function openNearby(target: ShowOnTarget) {
   clearTimeout(forgetTimer);
   const stream = nearbyStream.value;
-  if (nearbyScreen.value || nearbyCast.value || (stream?.target.path === target.path && stream.step !== 'failed')) return showDialog(target);
+  const making = stream?.target.path === target.path && stream.step !== 'failed';
+  if (making || nearbyScreen.value?.target.path === target.path) return showDialog(target);
+  if (castConnected() || (nearbyScreen.value && nearbyVideo)) return void castInstead(target);
+  if (nearbyScreen.value || nearbyCast.value) return showDialog(target);
   if (mayCast()) return void castOpen(target);
   openRemote(target);
 }
@@ -764,6 +836,7 @@ export const castInstead = async (target: ShowOnTarget): Promise<void> => {
   nearbyStream.value = { target, step: 'ready' };
   const outcome = navigator.userActivation?.isActive ? await chooseScreen(true) : 'lapsed';
   if (outcome === 'lapsed' || outcome === 'problem') showDialog(target);
+  else if (outcome === 'dismissed' && !nearbyDialog.value) forgetTimer = setTimeout(forgetNearby, KEEP_MS);
 };
 
 /** Play what the screen near the browser plays, after a pause. */
@@ -771,6 +844,30 @@ export const playNearby = (): void => castConnected() ? castPlay() : void nearby
 
 /** Pause what the screen near the browser plays. */
 export const pauseNearby = (): void => castConnected() ? castPause() : nearbyVideo?.pause();
+
+/**
+ * Make the screen play as `option` of a `StreamedChoice` says: a text track of what it plays is shown as it
+ * plays on, and anything else made anew and given to it in place of what it plays, from where that is.
+ */
+export const chooseNearbyOption = async ({ made, track, kept }: StreamedOption): Promise<void> => {
+  const screen = nearbyScreen.peek();
+  if (!screen) return;
+  if (track !== undefined && screen.choices && castConnected() && castTrack(screen.choices, track)) {
+    // The screen shows it, whether or not it is remembered.
+    if (kept) await execCommand(kept).catch(() => {});
+    await readNearbyChoices().catch(() => {});
+    return;
+  }
+  const target = { ...screen.target, made: `${made} --at ${Math.max(0, nearbyTime()).toFixed(1)}` };
+  // The dialog's too: the screen may have gone on to another since it was opened.
+  if (nearbyDialog.peek()) nearbyDialog.value = target;
+  await castInstead(target);
+};
+
+/** Go on with what follows what the screen near the browser plays (`NearbyShown.more`). */
+export const nextNearby = (): void => {
+  if (castConnected()) castNext();
+};
 
 /** Move what the screen near the browser plays to `seconds`, within its length. */
 export const seekNearbyTo = (seconds: number): void => {
@@ -836,10 +933,20 @@ export const joinNearby = (): void => {
 const castReady = async (): Promise<boolean> => {
   if (!(await loadCast())) return false;
   hearCast ??= onCast(heardCast);
+  hearRefused ??= onCastRefused(() => {
+    const target = nearbyScreen.peek()?.target ?? castShown;
+    if (!target || nearbyStream.peek()) return;
+    nearbyStream.value = { target, step: 'failed', problem: castProblem('load_failed') };
+    showDialog(target);
+  });
   return true;
 };
 
 let hearCast: (() => void) | undefined;
+let hearRefused: (() => void) | undefined;
+
+/** What the screen was last given here: what it cannot play it says no name of. */
+let castShown: ShowOnTarget | undefined;
 
 /** While `castShow` gives the screen something, which it may report having nothing for a moment. */
 let castLoading = 0;
@@ -847,12 +954,25 @@ let castLoading = 0;
 /** When what the screen was last given here was given (`CastCustom.at`): what it reports from before is what it still played. */
 let castGivenAt = 0;
 
+/** When what the screen did not say in time that it plays was given (`CastCustom.at`): it may still come to play it. */
+let castLateAt = 0;
+
+/** What the Casting dialog says of a target, which is kept with what the screen plays. */
+const saidOf = ({ kind, subtitle, picture }: Pick<ShowOnTarget, 'kind' | 'subtitle' | 'picture'>): Pick<ShowOnTarget, 'kind' | 'subtitle' | 'picture'> => ({
+  ...(kind ? { kind } : {}),
+  ...(subtitle ? { subtitle } : {}),
+  ...(picture ? { picture } : {}),
+});
+
 /** What the screen shows, as what this browser gave it says. */
 const shownOf = (custom: CastCustom): NearbyShown => ({
-  target: { path: custom.path, title: custom.title, ...(custom.keys ? { keys: custom.keys } : {}), ...(custom.kind ? { kind: custom.kind } : {}) },
+  target: { path: custom.path, title: custom.title, ...(custom.keys ? { keys: custom.keys } : {}), ...saidOf(custom) },
   page: custom.page,
   link: custom.link,
   ...(custom.stream ? { stream: custom.stream } : {}),
+  ...(custom.more ? { more: true } : {}),
+  ...(custom.choices ? { choices: custom.choices } : {}),
+  ...(custom.captioned ? { captioned: true } : {}),
 });
 
 /**
@@ -877,6 +997,7 @@ const recallPage = (): boolean => {
 /** What the Cast session reports, into the signals the cast icon, its dialog and the players read. */
 const heardCast = (state: CastState): void => {
   nearbyCast.value = state.connected;
+  nearbyCastName.value = state.name;
   if (!state.connected) {
     castGivenAt = 0;
     keptPage = undefined;
@@ -893,10 +1014,16 @@ const heardCast = (state: CastState): void => {
     return;
   }
   if (custom.at < castGivenAt) return;
+  if (custom.at === castLateAt) {
+    castLateAt = 0;
+    if (nearbyStream.peek()?.step === 'failed') nearbyStream.value = null;
+  }
   // Given from another page of this browser, or before this one was opened again: kept from here on.
   castGivenAt = custom.at;
   const shown = nearbyScreen.peek();
-  if (shown?.target.path !== custom.path || shown.link !== custom.link || shown.stream !== custom.stream) nearbyScreen.value = shownOf(custom);
+  if (shown?.target.path !== custom.path || shown.link !== custom.link || shown.stream !== custom.stream || shown.choices !== custom.choices) {
+    nearbyScreen.value = shownOf(custom);
+  }
   if (custom.id && heldFile?.id !== custom.id) holdFile(custom.id);
 };
 
@@ -905,6 +1032,7 @@ const castProblem = (word: string): string =>
   ({
     receiver_unavailable: 'This browser finds no screen near you to show it on.',
     timeout: 'The screen did not answer in time.',
+    disconnected: 'The connection to the screen was lost, so it has to be chosen again.',
     session_error: 'The screen could not be reached.',
     load_failed: 'The screen could not play it.',
   } as Record<string, string>)[word] ?? `The screen near you said: ${word}.`;
@@ -926,7 +1054,7 @@ const castOpen = async (target: ShowOnTarget): Promise<void> => {
   }
   if (castConnected()) {
     nearbyStream.value = null;
-    return showDialog(target);
+    return openNearby(target);
   }
   if (navigator.userActivation && !navigator.userActivation.isActive) {
     nearbyStream.value = { target, step: 'ready' };
@@ -960,13 +1088,15 @@ const castPick = async (target: ShowOnTarget, asked: number): Promise<PickerOutc
  * `stream-file` makes it, with its transcript as captions, kept while this renews it; a picture as
  * itself; a page as its endless MP4, played as live with no length: it plays within seconds and a
  * few seconds behind the page, where the receiver stalls on a new page's live HLS, a segment or two
- * long, until it has several (ein/core#1445). Each as the group chosen sees it (`showAsGroupname`).
+ * long, until it has several (ein/core#1445). Each as the group chosen sees it (`showAsGroupname`),
+ * but for what the target's own command makes (`made`), which may say what follows it too.
  * What the screen played before is let go of once it has the new.
  */
 const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
   clearTimeout(forgetTimer);
   nearbyStream.value = { target, step: 'starting' };
   castLoading++;
+  castLateAt = 0;
   let held: string | undefined;
   try {
     const form = await nearbyForm(target, true);
@@ -975,10 +1105,10 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
     const at = Date.now();
     const address = (path: string) => new URL(path, location.origin).href;
     let item: CastItem;
-    let stream: string | undefined;
+    let start = 0;
+    let next: CastItem[] = [];
     if ('page' in form) {
       const page = await execCommand<StreamedPage>(shownAs(`stream-page ${shq(form.page)}`));
-      stream = page.id;
       item = {
         // The screen is not signed in, so never the stream nodes at `path`; a streamer with no endless
         // MP4 gives the one that says it lasts a day.
@@ -994,10 +1124,35 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
           page: true,
           stream: page.id,
           ...(target.keys ? { keys: target.keys } : {}),
-          ...(target.kind ? { kind: target.kind } : {}),
+          ...saidOf(target),
           at,
         },
       };
+    } else if ('made' in form) {
+      const file = await execCommand<StreamedFile>(form.made);
+      const follows = file.next ?? [];
+      const itemOf = ({ path, url, type, title, captions, subtitle, picture, choices }: StreamedNext, more: boolean): CastItem => ({
+        url: address(url),
+        type,
+        title,
+        ...(captions ? { captions: address(captions) } : {}),
+        captionsOn: nearbyCaptions.peek(),
+        custom: {
+          path,
+          title,
+          link,
+          page: false,
+          ...saidOf({ kind: target.kind, subtitle, picture: picture && fileUrl(picture) }),
+          ...(choices ? { choices } : {}),
+          ...(captions ? { captioned: true } : {}),
+          ...(more ? { more } : {}),
+          at,
+        },
+      });
+      target = { path: target.path, title: file.title, made: form.made, ...saidOf({ ...target, subtitle: file.subtitle, picture: file.picture && fileUrl(file.picture) }) };
+      item = itemOf({ ...file, path: target.path }, follows.length > 0);
+      next = follows.map((each, n) => itemOf(each, n < follows.length - 1));
+      start = file.start ?? 0;
     } else {
       const file = await execCommand<StreamedFile>(shownAs(`stream-file ${shq(form.file)}`));
       held = file.id;
@@ -1007,22 +1162,30 @@ const castShow = async (target: ShowOnTarget, asked: number): Promise<void> => {
         title: target.title,
         ...(file.captions ? { captions: address(file.captions) } : {}),
         captionsOn: nearbyCaptions.peek(),
-        custom: { path: target.path, title: target.title, link, page: false, id: file.id, ...(target.kind ? { kind: target.kind } : {}), at },
+        custom: { path: target.path, title: target.title, link, page: false, id: file.id, ...saidOf(target), ...(file.captions ? { captioned: true } : {}), at },
       };
     }
     if (asked !== nearbyAsked) throw new DOMException('another took its place', 'AbortError');
     castGivenAt = at;
-    await castLoad(item);
+    castShown = target;
+    await castLoad(item, start, next);
     if (held) holdFile(held);
     else releaseFile();
     held = undefined;
     if (asked !== nearbyAsked) return;
     nearbyStream.value = null;
-    nearbyScreen.value = { target, page: 'page' in form, link, ...(stream ? { stream } : {}) };
+    nearbyScreen.value = { ...shownOf(item.custom), target };
   } catch (error) {
-    if (held) void execCommand(`stream-file --stop ${shq(held)}`).catch(() => {});
-    if (asked !== nearbyAsked) return;
     const said = error instanceof Error ? error.message : String(error);
+    // A screen that is only slow may still fetch the file, which ends by itself when none renews it.
+    const late = said === 'timeout';
+    if (held && !late) void execCommand(`stream-file --stop ${shq(held)}`).catch(() => {});
+    if (asked !== nearbyAsked) return;
+    if (late) castLateAt = castGivenAt;
+    if (said === 'disconnected') {
+      nearbyStream.value = { target, step: 'ready', problem: castProblem(said) };
+      return showDialog(target);
+    }
     nearbyStream.value = { target, step: 'failed', problem: /^[a-z_]+$/.test(said) ? castProblem(said) : castFailure(target, error) };
     showDialog(target);
   } finally {

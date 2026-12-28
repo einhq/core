@@ -11,10 +11,11 @@
  * planner won't match the index.
  */
 
-import { type Access, isAdmin, linkLive, showAsParts } from '../../lib/access/mod.ts';
+import { type Access, isAdmin, linkLive, listingAccess, showAsParts } from '../../lib/access/mod.ts';
 import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
 import type { NodeId } from '../../vfs/node.ts';
 import type { StoreAggregateQuery, StoreNodeQuery, StorePositionGridQuery, StoreScope } from '../../vfs/node-store.ts';
+import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import {
   assertValidAttrRef,
   type AttrCondition,
@@ -297,10 +298,37 @@ const readerClauses = (reader: Access | undefined, admitted: number[] | undefine
 };
 
 /**
+ * Of the softlinks a query may answer, those in a folder `reader` gets to and may list, as listing it
+ * asks (`listingAccess`): a softlink is made readable by all, and its name and target are the
+ * folder's to tell. Nothing for a query whose `types` name no softlink, nor for an administrator,
+ * who lists every folder it gets to.
+ */
+const listedLinkClauses = (
+  query: { types?: string[]; reader?: Access },
+  admitted: number[] | undefined,
+  params: ParamList,
+  tables: TreeTables | undefined,
+): string[] => {
+  const { reader, types } = query;
+  if (reader === undefined || isAdmin(reader) || (types?.length && !types.includes(NODE_TYPE_SOFTLINK))) return [];
+  if (!tables) throw new Error('a query for a reader that may answer softlinks needs the hierarchy tables');
+  const listed = (tail = '') =>
+    `EXISTS (
+        SELECT 1 FROM ${tables.hierarchy} lh JOIN ${tables.nodes} lp ON lp.id = lh.parent_id
+        WHERE lh.child_id = n.id AND lp.reach = ANY(${params.bind(admitted)}::int[])
+          AND ${grantsSql('lp', reader, params, 'x')} AND ${readsSql('lp', listingAccess(reader), params)}${tail})`;
+  if (types?.length === 1) return [listed()];
+  // `OFFSET 0` keeps it a lookup per softlink: the planner would otherwise read the whole hierarchy
+  // into a hash first, for a page that may hold no softlink.
+  return [`(n.type <> ${params.bind(NODE_TYPE_SOFTLINK)} OR ${listed(' OFFSET 0')})`];
+};
+
+/**
  * No link-count join, unlike `getNodeQuery`: a query row's `count` is 0. A scope reads the
  * members of `withinId` materialized (plan P1, see `PgStore.queryNodes`) and leaves out those of
  * `notWithinIds`; it needs the `hierarchy` table. A `reader` keeps the rows whose reach is one of
- * `admitted` and that it may read.
+ * `admitted` and that it may read, and of the softlinks those in a folder it may list, which needs
+ * the `hierarchy` table too.
  *
  * One type ordered by `TYPED_ORDER_REF` in a language is matched on `a.node_type`, with `=`: the
  * language's index over the type and the name then holds the rows in the order asked for, which it
@@ -321,15 +349,16 @@ export const buildQuerySql = (
 ): SqlQuery => {
   const params = new ParamList();
   const column = 'a.attributes';
+  const tables = hierarchyTable === undefined ? undefined : { nodes: nodesTable, hierarchy: hierarchyTable };
   const unscoped = query.withinId === undefined && !query.notWithinIds?.length;
   const each = !query.orderBy && unscoped && indexed ? (query.where ?? []).findIndex((cond) => cond.op === 'in' && indexed(cond.ref)) : -1;
-  if (each >= 0) return buildEachSql(query, each, nodesTable, attrsTable, admitted);
+  if (each >= 0) return buildEachSql(query, each, nodesTable, attrsTable, tables, admitted);
   const typed = query.types?.length === 1 && query.orderBy !== undefined && query.orderBy.match === undefined &&
     (query.orderBy.collation ?? 'bytes') !== 'bytes' &&
     attrTextExpr(query.orderBy.ref, column) === attrTextExpr(TYPED_ORDER_REF, column);
   const clauses = whereClauses(query, params, column, typed);
-  const scope = scopeSql(query, params, attrsTable, hierarchyTable === undefined ? undefined : { nodes: nodesTable, hierarchy: hierarchyTable });
-  clauses.push(...scope.clauses, ...readerClauses(query.reader, admitted, params));
+  const scope = scopeSql(query, params, attrsTable, tables);
+  clauses.push(...scope.clauses, ...readerClauses(query.reader, admitted, params), ...listedLinkClauses(query, admitted, params, tables));
 
   const sortExpr = !query.orderBy
     ? null
@@ -380,14 +409,14 @@ export const buildQuerySql = (
 };
 
 /** `buildQuerySql`'s value-by-value read of the condition `each` (an `in`), for an unscoped query in id order. */
-const buildEachSql = (query: StoreNodeQuery, each: number, nodesTable: string, attrsTable: string, admitted?: number[]): SqlQuery => {
+const buildEachSql = (query: StoreNodeQuery, each: number, nodesTable: string, attrsTable: string, tables?: TreeTables, admitted?: number[]): SqlQuery => {
   const params = new ParamList();
   const column = 'a.attributes';
   const where = query.where ?? [];
   const cond = where[each] as Extract<AttrCondition, { op: 'in' }>;
   const values = params.bind([...new Set(cond.value.map(String))]);
   const clauses = whereClauses({ ...query, where: where.filter((_, i) => i !== each) }, params, column);
-  clauses.push(`${attrSortExpr(cond.ref, column)} = k.v`, ...readerClauses(query.reader, admitted, params));
+  clauses.push(`${attrSortExpr(cond.ref, column)} = k.v`, ...readerClauses(query.reader, admitted, params), ...listedLinkClauses(query, admitted, params, tables));
   if (query.after) clauses.push(`a.node_id > ${params.bind(query.after.id)}`);
   const limit = params.bind(query.limit);
   const text = `
@@ -416,10 +445,15 @@ const tierExpr = (column: string): string => {
  * One `GROUP BY` over the attrs (an `each` group a lateral join over the array's elements), with a `FILTER`ed count per entry of `counts` (`c_<i>`, in their
  * order) and `minCount` as a `HAVING`. A scope reads only the members of `withinId` and leaves out
  * those of `notWithinIds`; it needs the `hierarchy` table. A `reader` counts the rows whose reach
- * is one of `admitted`, the classes admitting it, and that it may read.
+ * is one of `admitted`, the classes admitting it, and that it may read, a softlink only in a folder
+ * it may list.
+ *
+ * `exceptLinks` leaves the softlinks out, for the caller to count in a statement of their own: judging
+ * their folders takes a subquery per row, which would keep a count of every type from running in
+ * parallel workers.
  */
 export const buildAggregateSql = (
-  query: StoreAggregateQuery & SqlScope,
+  query: StoreAggregateQuery & SqlScope & { exceptLinks?: boolean },
   nodesTable: string,
   attrsTable: string,
   hierarchyTable?: string,
@@ -435,12 +469,14 @@ export const buildAggregateSql = (
   clauses.push(...scope.clauses);
   const withSql = scope.with;
   clauses.push(...readerClauses(query.reader, admitted, params));
+  if (query.exceptLinks) clauses.push(`n.type <> ${params.bind(NODE_TYPE_SOFTLINK)}`);
+  else clauses.push(...listedLinkClauses(query, admitted, params, tables));
 
   // `n` is only referenced by the type filter, and PostgreSQL cannot elide an
   // inner join on a FK — so joining unconditionally would make every types-less
   // aggregate pay for a join it never reads. buildQuerySql always needs the
   // join, for the node columns it selects.
-  let needsNodes = (query.types?.length ?? 0) > 0 || query.birthUid !== undefined || query.hidden === true || query.reader !== undefined;
+  let needsNodes = (query.types?.length ?? 0) > 0 || query.birthUid !== undefined || query.hidden === true || query.reader !== undefined || query.exceptLinks === true;
   if (query.group.length === 0) throw new Error('aggregate requires at least one group');
   query.group.forEach(validateAggregateGroup);
 

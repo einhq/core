@@ -101,6 +101,7 @@ function sftpConnection(cmd: Command, options: MountOptions, lazy: boolean): Sft
         hostKeyFingerprint: options.hostkey,
         passwordAuth: false,
         keepaliveInterval: 30_000,
+        legacyAlgorithms: options.legacy === '1',
       });
     },
   });
@@ -480,7 +481,7 @@ mount.spec = {
       name: 'options',
       type: 'string' as const,
       description:
-        'k=v,... — any: readonly, noaudit (paths, separated by `:`, whose writes the audit trail skips), nopublish (its events reach no queue, so no pipeline or service bound to one sees them); sftp: host, port, user, path, key (identity file), hostkey (SHA256:… to pin), uid, gid',
+        'k=v,... — any: readonly, noaudit (paths, separated by `:`, whose writes the audit trail skips), nopublish (its events reach no queue, so no pipeline or service bound to one sees them); sftp: host, port, user, path, key (identity file), hostkey (SHA256:… to pin), legacy (also SHA-1 algorithms, for a server too old for others), uid, gid',
     },
   ],
   flags: [

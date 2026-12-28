@@ -246,6 +246,33 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       await client.execString(`config set CFG_MODULE_SOURCES '${forge.url('nobody')} ${forge.url('acme')}'`);
     });
 
+    await t.step("a member's environment does not choose what the administrator's tokens read", async () => {
+      const commit = await forge.publish('closed', 'module-plans', moduleFiles('plans', '1.0.0', 'plans'), { token: 'let-me-in', message: 'feat: a closed plan' });
+      const mods = '/tmp/eve/mods';
+      const record = JSON.stringify({ repository: `${forge.url('closed')}/module-plans`, ref: 'main', commit });
+      await client.execString('user-create eve && user-passwd eve --new-password hunter2');
+      const eve = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      try {
+        await eve.execString(
+          `mkdir -p ${mods}/plans /tmp/eve/etc && echo '{"name":"plans","version":"1.0.0"}' > ${mods}/plans/mod.json && echo '${record}' > ${mods}/plans/.install.json && echo "export CFG_MODULE_SOURCES='${
+            forge.url('closed')
+          }'" > /tmp/eve/etc/config`,
+        );
+        const system = (await client.execJson<ModuleSearch>('mod search')).modules.map((module) => module.name);
+        assertEquals((await eve.execJson<ModuleSearch>('ETC_PATH=/tmp/eve/etc mod-search')).modules.map((module) => module.name), system);
+
+        for (const line of [`MOD_PATH=${mods} mod-changelog plans`, 'mod-changelog ../../tmp/eve/mods/plans']) {
+          const refused = await eve.exec(line);
+          assertEquals(refused.success, false, line);
+          assertStringIncludes(refused.error ?? '', 'is installed');
+        }
+        const outdated = await eve.execJson<ModuleOutdated>(`MOD_PATH=${mods} mod-outdated`);
+        assertEquals([...outdated.modules, ...outdated.failed].filter((module) => module.name === 'plans'), []);
+      } finally {
+        eve.close();
+      }
+    });
+
     await t.step('without a ref the newest release is installed, a dependency at the newest in its range, and mod search lists it', async () => {
       await forge.publish('acme', 'module-tide', moduleFiles('tide', '0.1.0', 'tide 0.1.0'), { tag: 'v0.1.0' });
       const lowTide = await forge.publish('acme', 'module-tide', moduleFiles('tide', '0.1.1', 'tide 0.1.1'), { tag: 'v0.1.1' });
@@ -486,6 +513,23 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       assertEquals((await outdated('--core old ebb')).core.leaves.find((each) => each.name === 'ebb')?.fix, { ref: 'v0.0.9', version: '0.0.9' });
       assertStringIncludes((await outdated('--core 97.0.0 ebb')).core.problem ?? '', "'97.0.0'");
 
+      // A member names a release alone: of any other ref the answer is the same whether core has it or not.
+      const commit = forge.repositories.get('acme/core')!.branches.get('old')!;
+      await forge.publish('acme', 'core', { [CORE_API_FILE]: "export const MODULE_API_VERSION = '99.1.0';\n" }, { tag: 'v98.1.0-dev.1' });
+      await client.execString('user-create fay && user-passwd fay --new-password hunter2');
+      const fay = await testCtx.server.createShellClient({ username: 'fay', password: 'hunter2' });
+      try {
+        const asked = async (ref: string) => (await fay.execJson<ModuleOutdated>(`mod-outdated --core ${ref} ebb`)).core;
+        for (const ref of ['98.0.0', 'v98.0.0']) assertEquals((await asked(ref)).latest, { ref: 'v98.0.0', version: '98.0.0', api: '99.0.0' });
+        const absent = await asked('absent');
+        assertStringIncludes(absent.problem ?? '', "no release 'absent', and only an administrator");
+        for (const ref of ['old', 'main', 'HEAD', 'refs/heads/old', 'refs/tags/v98.0.0', '98.1.0-dev.1', commit, 'f'.repeat(40)]) {
+          assertEquals(await asked(ref), { ...absent, problem: absent.problem!.replace('absent', ref) }, ref);
+        }
+      } finally {
+        fay.close();
+      }
+
       // One installed that asks for an older core's API does not work, with nothing newer to update to, and health says so.
       await client.execString(`echo '{"name":"ebb","version":"0.1.0","coreApi":"^0.1.0"}' > $MOD_INSTALL_PATH/ebb/mod.json`);
       assertEquals((await client.exec('mod setup ebb')).success, false);
@@ -523,6 +567,19 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
       assertEquals((await install('keel mast')).success, false);
       assertEquals(await run('$MOD_PATH/keel/bin/keel'), 'keel 1');
 
+      // To a member outside its groups, a module that holds an update or goes along with it is never named.
+      await client.execString('user-create gil && user-passwd gil --new-password hunter2 && mod-groups sail crew');
+      const gil = await testCtx.server.createShellClient({ username: 'gil', password: 'hunter2' });
+      const toGil = async (args = '') => {
+        const answer = await gil.execJson<ModuleOutdated>(`mod-outdated ${args}`);
+        assertEquals(JSON.stringify(answer).includes('sail'), false);
+        return answer.modules.filter((each) => ['keel', 'mast'].includes(each.name)).map((each) => [each.name, each.together, each.held]);
+      };
+      const unnamed = ['a module kept to groups you are not in holds it'];
+      assertEquals(await toGil(), [['keel', ['mast'], unnamed], ['mast', ['keel'], unnamed]]);
+      const asked = await gil.execJson<ModuleOutdated>('mod-outdated sail');
+      assertEquals([asked.modules, asked.failed], [[], []]);
+
       // Once it has, the three go in as one, the dependent named first, keel put in place before what needs it.
       await forge.publish('acme', 'module-sail', moduleFiles('sail', '0.2.0', 'sail 2', { dependencies: { keel: '^0.2.0' } }), { tag: 'v0.2.0' });
       assertEquals((await outdated()).map((each) => [each.name, each.together, each.held]), [
@@ -530,6 +587,14 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
         ['mast', ['keel', 'sail'], []],
         ['sail', ['keel', 'mast'], []],
       ]);
+      assertEquals(await toGil(), [['keel', ['mast'], []], ['mast', ['keel'], []]]);
+      // Nor when its repository does not answer.
+      const repository = forge.repositories.get('acme/module-sail')!;
+      forge.repositories.delete('acme/module-sail');
+      assertEquals(await toGil(), [['keel', ['mast'], unnamed], ['mast', ['keel'], unnamed]]);
+      forge.repositories.set('acme/module-sail', repository);
+      gil.close();
+      await client.execString('mod-groups sail --everyone');
       const together = await install('mast keel sail');
       assert(together.success, together.error);
       assertEquals(together.answer?.installed.map((module) => [module.name, module.version]), [['keel', '0.2.0'], ['mast', '0.2.0'], ['sail', '0.2.0']]);

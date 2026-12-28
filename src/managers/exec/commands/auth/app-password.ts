@@ -23,6 +23,7 @@ import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { type AppUploads, loginRefusal } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 const fail = async (cmd: Command, name: string, message: string): Promise<number> => {
   await cmd.writeError(`${name}: ${message}\n`);
@@ -62,7 +63,7 @@ export const appPassword = async (cmd: Command): CmdReturn => {
     const account = other ? await accountNamed(cmd.sys.vfs, flags.user!) : own;
     if (!account) return await fail(cmd, name, other ? `no such account: ${flags.user}` : NO_ACCOUNT);
     const { username } = account;
-    const userPath = join(cmd.env.USERS_PATH, username);
+    const userPath = join(USERS_PATH, username);
 
     if (flags.new !== undefined) {
       const label = appLabel(flags.new);

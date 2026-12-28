@@ -22,7 +22,7 @@ import { basename, resolve as resolvePath } from '@std/path';
 import { periodBoundsUtc } from '../capture-time/mod.ts';
 import { SYSTEM_TIME_ZONE } from '../datetime/mod.ts';
 import { parseArgs } from '../args/mod.ts';
-import { COVER_LINK_NAME, TAGS_ROOT, TEMP_PATH } from '../paths.ts';
+import { COVER_LINK_NAME, TAGS_ROOT, TEMP_PATH, USERS_PATH } from '../paths.ts';
 import { readFormerUsers } from '../auth/former-users.ts';
 import { shq } from '../shell-quote/mod.ts';
 import { isPinned, nodeOwnership } from '../access/verify-access.ts';
@@ -54,6 +54,7 @@ import {
 } from './filters.ts';
 import { OCCASION_NAMES, occasionCondition } from './occasions.ts';
 import { keptFacets } from './kept-facets.ts';
+import { type Provider, providersFor, searchCommands } from './providers.ts';
 import { parseBbox, parseCircle, parsePolygon, type Region, regionContains } from './geo.ts';
 import {
   type Candidate,
@@ -79,7 +80,6 @@ import { buildLayoutResponse, type LayoutIndexItem, type LayoutMediaKind } from 
 import { isUnlistedPath, unlistedExcept, unlistedRoots, unlistedWithin } from './unlisted.ts';
 import type { SearchHit } from '../api/search.ts';
 import type { GroupTally, SearchFacetsResponse, SearchGroupsResponse, SearchResponse } from '../api/search.ts';
-import { commandsNamed } from '../../managers/shell/command-lookup.ts';
 export type { GroupTally } from '../api/search.ts';
 export type { SearchHit } from '../api/search.ts';
 
@@ -169,11 +169,11 @@ const splitKindRef = (raw: string): { kind: string; ref: string } | undefined =>
  */
 const resolveSubjectName = async (cmd: Command, kind: string, words: string): Promise<SubjectGroup> => {
   if (!isKind(kind)) throw new Error(`'${kind}' is not a kind`);
-  const providers = await providersFor(cmd, await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', 'search-'), [kind]);
+  const providers = await providersFor(cmd, await searchCommands(cmd), [kind]);
   if (providers.length === 0) throw new Error(`no search provider answers kind '${kind}'`);
 
   const ran = await Promise.all(
-    providers.map((provider) => cmd.execute(`JSON_OUTPUT=1 ${provider} ${shq(words)} -l ${SUBJECT_NAME_MATCH_LIMIT + 1}`)),
+    providers.map(({ name }) => cmd.execute(`JSON_OUTPUT=1 ${name} ${shq(words)} -l ${SUBJECT_NAME_MATCH_LIMIT + 1}`)),
   );
   if (ran.every((result) => result.code !== 0)) throw new Error(ran.map((result) => result.stderr.trim()).filter(Boolean).join('; ') || 'the providers failed');
 
@@ -207,92 +207,6 @@ const resolveSubjectName = async (cmd: Command, kind: string, words: string): Pr
   // An entry with an error raced a rename or a removal: it is no longer a match.
   const subjects = entries.filter((entry) => !entry.error).map((entry) => subjectOf(kind, entry));
   return { kind, name: words, subjects, truncated: matched.length > SUBJECT_NAME_MATCH_LIMIT };
-};
-
-/**
- * What each `search-*` command says it can answer, keyed by name.
- *
- * Module scope, so it survives across `search` invocations in one instance —
- * every invocation is a fresh command process, and probing seven providers per
- * keystroke of an @-completion would cost more than the search does. Providers
- * are added by `mod setup`, not hot-swapped, so a stale entry means a restart.
- *
- * `undefined` is remembered too: it means the command is not a provider at all. A probe
- * hung up with its search is not remembered.
- */
-const providerKinds = new Map<string, Kind[] | undefined>();
-/** Providers whose `--kinds` answer says they rank inside a given set of ids (their own `--within`, the file `writeIdFile` writes). */
-const providerWithin = new Set<string>();
-/**
- * Providers whose `--kinds` answer says they leave out what lies under a directory (their own
- * `--not-within`, given once per unlisted tree), so those trees do not use up their hits.
- */
-const providerNotWithin = new Set<string>();
-/**
- * Providers whose `--kinds` answer says their kinds are found wherever they are, unlisted trees
- * included (`unlisted`): a module's content kept in an unlisted tree so that its pictures stay out
- * of the library's views, while the content itself is what a search names.
- */
-const providerUnlisted = new Set<string>();
-/** Providers whose `--kinds` answer says they rank by likeness to a picture or a label (`--like`). */
-const providerLike = new Set<string>();
-/** Providers whose `--kinds` answer says they rank by likeness to a label only (`likeLabel`): a `--like` of a tag directory. */
-const providerLikeLabel = new Set<string>();
-
-/**
- * Ask a `search-*` command which kinds it can return, once per instance.
- *
- * Answering `--kinds` with a non-empty kind list is what makes a command a
- * provider. Anything else — a non-zero exit, no JSON, no `kinds` array — is
- * not one, and is never asked again: a `search-*` command that is not a
- * provider would otherwise run beside the real ones on every text search, and
- * be waited for, to produce output that is never a hit list.
- */
-const kindsOf = async (cmd: Command, provider: string): Promise<Kind[] | undefined> => {
-  if (providerKinds.has(provider)) return providerKinds.get(provider);
-
-  let kinds: Kind[] | undefined;
-  try {
-    const result = await cmd.execute(`JSON_OUTPUT=1 ${provider} --kinds`);
-    // A search cancelled mid-probe hung the probe up: that says nothing about the provider.
-    if (cmd.interrupted) return undefined;
-    if (result.code === 0) {
-      const parsed = JSON.parse(result.stdout);
-      if (Array.isArray(parsed?.kinds)) {
-        const declared = parsed.kinds.filter((kind: unknown): kind is Kind => typeof kind === 'string' && isKind(kind));
-        if (declared.length > 0) kinds = declared;
-      }
-      if (kinds && parsed?.within === true) providerWithin.add(provider);
-      if (kinds && parsed?.notWithin === true) providerNotWithin.add(provider);
-      if (kinds && parsed?.unlisted === true) providerUnlisted.add(provider);
-      if (kinds && parsed?.like === true) providerLike.add(provider);
-      if (kinds && parsed?.likeLabel === true) providerLikeLabel.add(provider);
-    }
-  } catch {
-    // Unparseable answer: not a provider.
-  }
-  if (cmd.interrupted) return undefined;
-
-  providerKinds.set(provider, kinds);
-  return kinds;
-};
-
-/**
- * The providers worth asking for this kind set.
- *
- * Every `search-*` command is probed (once per instance, all at once) and those that are
- * not providers are dropped. With no `--kind` every provider is asked. With
- * one, only the providers that can contribute are — which is what stops
- * `search x --kind photo` paying `search-people`, `search-location`,
- * `search-album` and `search-document` to each search for it and return
- * nothing usable.
- */
-const providersFor = async (cmd: Command, candidates: string[], kinds: Kind[]): Promise<string[]> => {
-  const wanted = new Set(kinds);
-  const answers = await Promise.all(candidates.map(async (provider) => ({ provider, kinds: await kindsOf(cmd, provider) })));
-  return answers
-    .filter(({ kinds: declared }) => declared !== undefined && (wanted.size === 0 || declared.some((kind) => wanted.has(kind))))
-    .map(({ provider }) => provider);
 };
 
 /** Loads (and memoizes) the candidate's node, enforcing read access. */
@@ -1066,7 +980,7 @@ async function writeLayout(
  */
 const resolveCreator = async (cmd: Command, raw: string): Promise<UserId | undefined> => {
   if (/^\d+$/.test(raw)) return Number(raw);
-  const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, cmd.env.USERS_PATH).catch(() => []);
+  const users = await cmd.sys.vfs.children<UserAttrs>(cmd.access, USERS_PATH).catch(() => []);
   const uid = users.find((entry) => entry.name === raw)?.node.attrs.uid;
   if (typeof uid === 'number') return uid;
   return [...(await readFormerUsers(cmd.sys.vfs)).values()].find((former) => former.username === raw)?.uid;
@@ -1665,14 +1579,14 @@ export const search = async (cmd: Command): CmdReturn => {
     // Every `search-*` command on PATH is a candidate; `providersFor` keeps those whose `--kinds`
     // answer says they are providers, and the ones that can answer the kinds asked for. A picture
     // to rank by goes only to the providers that say they rank by one.
-    const discovered = await commandsNamed(cmd.sys.vfs, cmd.env.PATH ?? '', 'search-');
+    const discovered = await searchCommands(cmd);
     if (discovered.length === 0) {
       await cmd.writeError('search: no search providers installed (no search-* command on PATH)\n');
       return 1;
     }
     const answering = await providersFor(cmd, discovered, kinds);
     const likeLabel = like?.startsWith(`${TAGS_ROOT}/`) === true && !like.slice(TAGS_ROOT.length + 1).includes('/');
-    const providers = like ? answering.filter((provider) => providerLike.has(provider) || (likeLabel && providerLikeLabel.has(provider))) : answering;
+    const providers = like ? answering.filter((provider) => provider.like || (likeLabel && provider.likeLabel)) : answering;
     if (providers.length === 0) {
       const why = like
         ? `no provider ranks ${kinds.length > 0 ? `--kind ${kinds.join(',')}` : 'anything'} by a picture (--like)`
@@ -1682,6 +1596,7 @@ export const search = async (cmd: Command): CmdReturn => {
       await cmd.writeError(`search: ${why}\n`);
       return 1;
     }
+    const namesOf = (saying: Provider[]) => new Set(saying.map(({ name }) => name));
     // Providers are not cursorable, so this pulls one generous page up front and
     // the cursor is an offset into it — the same offset cursor tag, subject and
     // geo use.
@@ -1691,10 +1606,11 @@ export const search = async (cmd: Command): CmdReturn => {
     // filter over them then finds nothing. Providers that can rank inside a set are handed it;
     // the others answer as before and the subject tests still apply to what they return.
     const withinIds = textWithin();
-    const withinPath = withinIds && providers.some((provider) => providerWithin.has(provider)) ? await writeIdFile(cmd, withinIds) : undefined;
+    const ranksWithin = providers.filter((provider) => provider.within);
+    const withinPath = withinIds && ranksWithin.length > 0 ? await writeIdFile(cmd, withinIds) : undefined;
     try {
       const question = like ? `--like ${shq(like)}` : shq(query);
-      const text = await textSource(cmd, question, providers, textLimit, start, listOrder, {
+      const text = await textSource(cmd, question, providers.map(({ name }) => name), textLimit, start, listOrder, {
         // Searching a person's name should find the pictures they are *in*, not
         // only their person node — which is what "search faces too" means in
         // practice, since a face is how a person is attached to a picture.
@@ -1705,8 +1621,13 @@ export const search = async (cmd: Command): CmdReturn => {
         ...(query && (kinds.length === 0 || kinds.some((kind) => MEDIA_KINDS.has(kind)))
           ? { expand: (byPath: Map<string, Candidate>, names: ChannelHits, nameRanks: Map<string, number>) => expandSubjectHits(cmd, byPath, names, nameRanks) }
           : {}),
-        ...(withinPath ? { within: { path: withinPath, providers: providerWithin } } : {}),
-        ...(unlisted.length > 0 ? { notWithin: { roots: unlisted, providers: providerNotWithin }, unlisted: providerUnlisted } : {}),
+        ...(withinPath ? { within: { path: withinPath, providers: namesOf(ranksWithin) } } : {}),
+        ...(unlisted.length > 0
+          ? {
+            notWithin: { roots: unlisted, providers: namesOf(providers.filter((provider) => provider.notWithin)) },
+            unlisted: namesOf(providers.filter((provider) => provider.unlisted)),
+          }
+          : {}),
         ...(namedDate !== undefined ? { date: namedDate } : {}),
       });
       driver = text;

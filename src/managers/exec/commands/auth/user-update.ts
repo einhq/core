@@ -39,13 +39,13 @@ export const userUpdate = async (cmd: Command): CmdReturn => {
   const email = parsed?.email;
 
   // An account is the administrator's node, but its name and description are its own user's to
-  // say: for them alone the account is read from the fixed layout and written as the administrator.
+  // say: for them alone the account is written as the administrator.
   const admin = isAdmin(cmd.access);
   if (!admin && email !== undefined) {
     await cmd.writeError("user update: an account's e-mail address is the administrator's to set\n");
     return 1;
   }
-  const userPath = admin ? `${cmd.env.USERS_PATH}/${username}` : join(USERS_PATH, username);
+  const userPath = join(USERS_PATH, username);
 
   try {
     const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath).catch(() => undefined);
@@ -59,7 +59,7 @@ export const userUpdate = async (cmd: Command): CmdReturn => {
     }
 
     if (email) {
-      const holder = await emailHolder(cmd.sys.vfs, cmd.env.USERS_PATH, email, username);
+      const holder = await emailHolder(cmd.sys.vfs, USERS_PATH, email, username);
       if (holder) {
         await cmd.writeError(`user update: '${email}' is already the e-mail address of '${holder}'\n`);
         return 1;

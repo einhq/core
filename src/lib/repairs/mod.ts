@@ -14,8 +14,14 @@ export const CORE_OWNER = 'core';
 /** Core's own repairs, in the order they run. */
 export const CORE_REPAIRS: RepairDecl[] = [
   {
-    id: 'comments',
-    description: 'Closes the comments core up to 0.3.17 left readable by whoever has opened any share link',
+    id: 'words-kept',
+    description: 'Keeps from share links what is said of the files core up to 0.3.18 moved in among the documents with their folder',
+    command: 'words-repair --apply',
+    everyDays: 7,
+  },
+  {
+    id: 'comments-kept',
+    description: 'Closes the comments core up to 0.3.18 left readable by whoever has opened any share link',
     command: 'comments-repair --apply',
     everyDays: 7,
   },

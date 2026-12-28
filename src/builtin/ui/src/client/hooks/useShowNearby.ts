@@ -9,8 +9,9 @@ import { loadShowOnDevices, nearbyScreen, nearbyStream, offersNearby, openNearby
 export type NearbyAction = { label: string; icon: string; loading: boolean; active: boolean; onClick: () => void };
 
 /**
- * The cast icon that shows `target` on a screen near the browser (`openNearby`): the browser's
- * picker straight away when it can be, else the dialog; `undefined` while it cannot go to one: no
+ * The cast icon that shows `target` on a screen near the browser (`openNearby`): on the one
+ * held already in place of what it plays, else by the browser's picker straight away when it can
+ * be, or the dialog; `undefined` while it cannot go to one: no
  * `target`, a browser without remote playback, or no command that streams it.
  */
 export function useShowNearby(target: ShowOnTarget | undefined): NearbyAction | undefined {
@@ -18,6 +19,9 @@ export function useShowNearby(target: ShowOnTarget | undefined): NearbyAction | 
   const [pages, files] = [showOnNearby.value, showOnNearbyFiles.value];
   const path = target?.path;
   const page = target?.page;
+  // Its own command makes it, so no streamer need be set; which command, the tap reads.
+  const made = target?.made;
+  const own = made !== undefined;
   const latest = useRef(target);
   latest.current = target;
   // The last answer stands while the next is asked, so stepping through the lightbox keeps the button.
@@ -28,15 +32,15 @@ export function useShowNearby(target: ShowOnTarget | undefined): NearbyAction | 
   }, []);
 
   useEffect(() => {
-    if (!path || !(pages || files)) return;
+    if (!path || !(pages || files || own)) return;
     let live = true;
-    void offersNearby({ path, page, title: '' }).then((answer) => live && setOffered(answer));
+    void offersNearby({ path, page, title: '', ...(made ? { made } : {}) }).then((answer) => live && setOffered(answer));
     return () => {
       live = false;
     };
-  }, [path, page, pages, files]);
+  }, [path, page, pages, files, own]);
 
-  if (!target || !(pages || files) || !offered) return undefined;
+  if (!target || !(pages || files || own) || !offered) return undefined;
   const stream = nearbyStream.value?.target.path === target.path ? nearbyStream.value.step : undefined;
   const showing = nearbyScreen.value?.target.path === target.path;
   return {

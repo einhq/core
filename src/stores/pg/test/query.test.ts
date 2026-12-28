@@ -11,7 +11,7 @@
 import { assert, assertEquals, assertThrows } from '@std/assert';
 import { join } from '@std/path';
 import type { Pool } from 'pg';
-import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
+import { type Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import type { IndexDecl } from '../../../lib/contributions/types.ts';
 import { RouterManager } from '../../../managers/router/mod.ts';
 import { MemoryFileRegistry } from '../../../registries/file/mod.ts';
@@ -75,6 +75,19 @@ Deno.test('an in on an indexed attr, in id order and unscoped, is read value by 
       buildQuerySql(query, 'nodes', 'attrs', 'lnk'),
     ]
   ) assert(!other.text.includes('LATERAL') && other.text.includes('= ANY('), other.text);
+});
+
+Deno.test('a reader is judged by the folder of a softlink only where the answer may hold one', () => {
+  const reader = { uid: 1001, gid: 1001, gids: [1001] };
+  const sql = (types?: string[], as: Access = reader) => buildQuerySql({ types, limit: 10, reader: as }, 'nodes', 'attrs', 'lnk', undefined, [1]).text;
+  assert(!sql(['file', 'album']).includes('EXISTS'));
+  assert(!sql(undefined, ADMIN_ACCESS).includes('EXISTS'));
+  assert(sql(['softlink']).includes('AND EXISTS'));
+  // Beside other nodes it stays a lookup per softlink, never a hash of the whole hierarchy.
+  for (const types of [undefined, ['file', 'softlink']]) assert(/n\.type <> \$\d+ OR EXISTS[^]*OFFSET 0\)/.test(sql(types)), sql(types));
+
+  const counted = buildAggregateSql({ exceptLinks: true, group: [{ column: 'type' }], reader }, 'nodes', 'attrs', 'lnk', [1]).text;
+  assert(counted.includes('n.type <> ') && !counted.includes('EXISTS'), counted);
 });
 
 Deno.test('one type in name order is matched on the attrs row, with =', () => {

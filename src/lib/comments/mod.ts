@@ -8,7 +8,7 @@
  */
 
 import { toText } from '@std/streams/to-text';
-import { ADMIN_ACCESS, ADMIN_UID } from '../access/mod.ts';
+import { ADMIN_ACCESS, ADMIN_UID, USERS_GID } from '../access/mod.ts';
 import { mergeAcl, type Mode, type ModeACL, type Ownership, type UserId } from '../mode/mod.ts';
 import { COMMENTS_DIR } from './kept.ts';
 import { readFormerUsers } from '../auth/former-users.ts';
@@ -16,6 +16,7 @@ import { NODE_TYPE_FILE } from '../../vfs/types/file.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
 import type { VfsCommand } from '../vfs-command.ts';
 import type { CommentEntry } from '../api/comments.ts';
+import { USERS_PATH } from '../paths.ts';
 export type { CommentEntry } from '../api/comments.ts';
 
 export { COMMENT_MIMETYPE, COMMENTS_DIR, isComment } from './kept.ts';
@@ -32,11 +33,18 @@ export const withCommentedOwner = (acl: readonly ModeACL[], writer: UserId, owne
  * The access of a comment `writer` makes in `folder`, the comments folder of `on`. The writer and the
  * folder's group read and write it, and so does whoever the folder's access list lets, a share link's
  * visitor among them, and the owner of `on`. Everyone else, whoever has opened some other link among
- * them, reads it only where they read the folder.
+ * them, reads it only where they read the folder. So does the group `users` where the folder lets it in and
+ * `on` does not, which is then in place of everyone else (`keptAccess`).
  */
 export const commentAccess = (writer: UserId, on: Ownership, folder: Ownership): { mode: Mode; acl?: ModeACL[] } => {
   // A store answers a node without a list with null.
-  const acl = withCommentedOwner(folder.acl ?? [], writer, on.uid);
+  const members = (on.acl ?? []).reduce((mode, entry) => entry.gid === USERS_GID ? mode | entry.mode : mode, 0o4);
+  const given = (folder.acl ?? []).flatMap((entry) => {
+    if (entry.gid !== USERS_GID) return [entry];
+    const mode = entry.mode & members;
+    return mode ? [{ ...entry, mode }] : [];
+  });
+  const acl = withCommentedOwner(given, writer, on.uid);
   return { mode: 0o660 | (folder.mode & 0o004), ...(acl.length > 0 ? { acl } : {}) };
 };
 
@@ -52,7 +60,7 @@ export const commentAuthors = async (cmd: VfsCommand, uids: Iterable<number>): P
   const wanted = new Set(uids);
   let users;
   try {
-    users = (await cmd.sys.vfs.children<UserAttrs>(ADMIN_ACCESS, cmd.env.USERS_PATH)).filter((u) => wanted.has(u.node.attrs.uid));
+    users = (await cmd.sys.vfs.children<UserAttrs>(ADMIN_ACCESS, USERS_PATH)).filter((u) => wanted.has(u.node.attrs.uid));
   } catch {
     return new Map();
   }
@@ -60,7 +68,7 @@ export const commentAuthors = async (cmd: VfsCommand, uids: Iterable<number>): P
   // whoever shows it, with their own access.
   const authors = new Map<number, CommentAuthor>(
     await Promise.all(users.map(async (u) => {
-      const personPath = await cmd.sys.vfs.get(ADMIN_ACCESS, `${cmd.env.USERS_PATH}/${u.name}/person`, { follow: false })
+      const personPath = await cmd.sys.vfs.get(ADMIN_ACCESS, `${USERS_PATH}/${u.name}/person`, { follow: false })
         .then((link) => link.props.softlink || undefined, () => undefined);
       const name = u.node.attrs.name?.trim() || undefined;
       return [u.node.attrs.uid, { username: u.name, ...(name ? { name } : {}), ...(personPath ? { personPath } : {}) }] as const;

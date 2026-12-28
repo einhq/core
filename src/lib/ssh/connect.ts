@@ -4,7 +4,7 @@
  * password, passphrase) put to the person at the terminal when there is one.
  */
 
-import { Client } from 'ssh2';
+import { Client, DEFAULT_KEX, DEFAULT_MAC, DEFAULT_SERVER_HOST_KEY } from 'ssh2';
 import { ADMIN_ACCESS, SSH_GROUPNAME } from '../access/constants.ts';
 import { isAdmin, isVisitor } from '../access/verify-access.ts';
 import type { Access } from '../access/types.ts';
@@ -56,9 +56,18 @@ export interface SshConnectOptions {
   connectTimeout?: number;
   /** Keepalive interval in milliseconds; 0 disables (default) */
   keepaliveInterval?: number;
+  /** Also offer the SHA-1 algorithms a server from before 2012 has nothing newer than */
+  legacyAlgorithms?: boolean;
   /** Ends the attempt, e.g. on Ctrl-C */
   signal?: AbortSignal;
 }
+
+/** The library's defaults, then SHA-1's key exchange, host key and MAC: a newer server still picks the newer ones. */
+const LEGACY_ALGORITHMS = {
+  kex: [...DEFAULT_KEX, 'diffie-hellman-group14-sha1'],
+  serverHostKey: [...DEFAULT_SERVER_HOST_KEY, 'ssh-rsa'],
+  hmac: [...DEFAULT_MAC, 'hmac-sha1'],
+};
 
 /** A connection that could not be made; `message` is ready to show */
 export class SshConnectError extends Error {
@@ -260,6 +269,7 @@ export async function connectSsh(u: SshUser, opts: SshConnectOptions): Promise<C
       readyTimeout: o.connectTimeout ?? 15000,
       keepaliveInterval: o.keepaliveInterval ?? 0,
       hostVerifier: verifier.verify,
+      algorithms: o.legacyAlgorithms ? LEGACY_ALGORITHMS : undefined,
     });
   } catch (err) {
     client.end();

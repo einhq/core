@@ -346,9 +346,10 @@ export type StreamedPage = { id: string; path: string; remote: string; hls: stri
 
 /**
  * A key a page takes from a screen's controls: the key as the media service presses it
- * (`ArrowRight`, `Space`, a letter or a digit), what it does there, and the icon of its button.
+ * (`ArrowRight`, `Space`, a letter or a digit), what it does there, and the icon of its button. One
+ * that turns something on and off says whether it is `on`, and is a switch.
  */
-export type ScreenKey = { key: string; label: string; icon: string };
+export type ScreenKey = { key: string; label: string; icon: string; on?: boolean };
 
 /**
  * What a page streamed for a screen says it shows (`stream-page --state`, the page's
@@ -376,9 +377,39 @@ export type ScreenMessage = { seek: number };
  * run within five minutes of the last time. `url` is a path read without signing in, at whatever
  * address EiN is reached at: the file with a ticket for it alone, or H.264 HLS made while it is read;
  * `type` is its media type. `captions`, when a recording or video has a transcript, is that WebVTT
- * file the same way.
+ * file the same way. A command of a module's own that makes what a screen near the browser plays
+ * (`ShowOnTarget.made`) answers the same, and may say where to `start`, in seconds, and what plays
+ * by itself when it ends (`next`), in order, as many as there are: the screen is given those it has
+ * room for. `subtitle` is a line under the title, such as which episode it is, and `picture` an image
+ * file that stands for it where it is controlled. `choices` is a command that answers what may be
+ * chosen for it while it plays (`StreamedChoice[]`).
  */
-export type StreamedFile = { id: string; url: string; type: string; title: string; captions?: string };
+export type StreamedFile = {
+  id: string;
+  url: string;
+  type: string;
+  title: string;
+  captions?: string;
+  subtitle?: string;
+  picture?: string;
+  choices?: string;
+  start?: number;
+  next?: StreamedNext[];
+};
+
+/** What follows a `StreamedFile` on the screen: the file it is of, and where it is read, as the first is. */
+export type StreamedNext = { path: string; url: string; type: string; title: string; captions?: string; subtitle?: string; picture?: string; choices?: string };
+
+/**
+ * Something to choose of what a screen plays, such as its subtitles: its `options`, and the `value` of
+ * the one chosen. An option's `made` is the command that makes it so (as `ShowOnTarget.made`), which is run with
+ * `--at <seconds>` after it, and what it answers is given to the screen in place of what it plays. One that is
+ * a text track of what plays already has its name as `track`, empty for none: the screen shows it as it plays
+ * on, and `kept` is run instead, which remembers it.
+ */
+export type StreamedChoice = { label: string; value: string; options: StreamedOption[] };
+
+export type StreamedOption = { value: string; label: string; made: string; track?: string; kept?: string };
 
 /** A driver, as `devices --drivers` answers. */
 export type DriverSummary = {

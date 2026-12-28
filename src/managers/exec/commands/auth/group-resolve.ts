@@ -3,6 +3,7 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH } from '../../../../lib/paths.ts';
 
 export const groupResolve = async (cmd: Command): CmdReturn => {
   // `0` is an id, not a missing argument; an id is told from a name below.
@@ -15,7 +16,7 @@ export const groupResolve = async (cmd: Command): CmdReturn => {
   }
 
   try {
-    const groups = (await cmd.sys.vfs.children<GroupAttrs>(cmd.access, cmd.env.GROUPS_PATH)).filter((entry) => isGroupNode(entry.node));
+    const groups = (await cmd.sys.vfs.children<GroupAttrs>(cmd.access, GROUPS_PATH)).filter((entry) => isGroupNode(entry.node));
 
     const asNumber = Number.parseInt(input, 10);
     const isNumeric = !Number.isNaN(asNumber) && String(asNumber) === input;

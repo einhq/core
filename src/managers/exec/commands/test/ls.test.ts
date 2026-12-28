@@ -118,6 +118,16 @@ Deno.test({
       assertEquals(listed, '/multi/a:\ninner\n');
     });
 
+    await t.step('a softlink to a folder lists what the folder holds, the links in it as themselves', async () => {
+      await client.exec('mkdir -p /linked/real/inner && ln -s /linked/real/inner /linked/real/alias && ln -s /linked/real /linked/link');
+      const entries = await client.execJson<Array<{ name: string; node: { type: string; props: { softlink?: string } } }>>('ls -lA /linked/link');
+      assertEquals(entries.map(({ name, node }) => [name, node.type, node.props.softlink]), [
+        ['alias', 'softlink', '/linked/real/inner'],
+        ['inner', 'directory', undefined],
+      ]);
+      assertEquals(await client.execJson<string[]>('ls -L /linked/link'), []);
+    });
+
     await t.step('-d lists each path itself, not what it holds', async () => {
       assertEquals(await client.execJson<string[]>('ls -d /multi'), ['/multi']);
       assertEquals(await client.execJson<string[]>('ls -d /multi/b /multi/a'), ['/multi/a', '/multi/b']);

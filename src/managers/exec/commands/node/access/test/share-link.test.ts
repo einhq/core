@@ -3,11 +3,12 @@
  * and acts as it, and that turning it off, or its expiry, takes all of that away again.
  */
 
-import { assert, assertEquals, assertMatch } from '@std/assert';
+import { assert, assertEquals, assertMatch, assertStringIncludes } from '@std/assert';
 import { ADMIN_ACCESS, GUEST_GID, GUEST_UID, LINK_UID_BASE } from '../../../../../../lib/access/mod.ts';
 import type { AccessInfo, ShareLink, ShareLinkCreated, ShareLinkOpened } from '../../../../../../lib/api/access.ts';
 import { LINKS_PATH, SESSIONS_PATH } from '../../../../../../lib/paths.ts';
 import { createTestContext, testCommands } from '../../../../../../testing/mod.ts';
+import { linkId } from '../links.ts';
 import type { SessionAttrs } from '../../../../../../vfs/types/session.ts';
 
 // Booted, so the guest is an account and `/var/links` is made as at any boot.
@@ -308,6 +309,29 @@ Deno.test({
       }
       await cmd.shouldFail(`share-link create /alb --expires ${Date.now() - DAY_MS}`);
       await cmd.shouldFail('share-link create /alb --expires tomorrowish');
+    });
+
+    await t.step('a record a member makes is no link, whatever their environment says links are kept in', async () => {
+      const reader = await testCtx.server.createShellClient({ username: 'reader', password: 'secret1' });
+      try {
+        const asReader = testCommands(reader);
+        const { uid } = await reader.execJson<{ uid: number }>('user-whoami');
+        await cmd.shouldSucceed('user-create victim && echo theirs > /victim.txt && chown victim /victim.txt');
+        const before = (await vfs.get(ADMIN_ACCESS, '/victim.txt')).props.uid;
+        // Turning this one off would take victim's uid off everything they own.
+        const token = 'BBBBBBBBBBBBBBBBBBBBBB';
+        const id = await linkId(token);
+        await asReader.shouldSucceed('mkdir -p /home/reader/links');
+        const attrs = `--as token=${token} --as target=01AAAAAAAAAAAAAAAAAAAAAAAA --an uid=${before} --an createdBy=${uid} --an createdAt=1 --an opened=0`;
+        await asReader.shouldSucceed(`mknode -t share-link ${attrs} /home/reader/links/${id}`);
+
+        const removed = await reader.exec(`LINKS_PATH=/home/reader/links share-link remove ${id}`);
+        assertEquals(removed.success, false);
+        assertStringIncludes(removed.error ?? '', 'no such link');
+        assertEquals((await vfs.get(ADMIN_ACCESS, '/victim.txt')).props.uid, before);
+      } finally {
+        reader.close();
+      }
     });
 
     await t.step("no account or group is given a number from the range links' uids come from", async () => {

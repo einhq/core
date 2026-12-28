@@ -63,7 +63,8 @@ export type StoreScope = { withinId?: NodeId; notWithinIds?: NodeId[] };
 
 /**
  * A query as a store is asked it: the VFS has resolved `within` and `notWithin` to ids. With
- * `reader`, only nodes it may read and reach are returned, as `StoreAggregateQuery` counts them;
+ * `reader`, only nodes it may read and reach are returned, and softlinks only in a folder it may list,
+ * as `StoreAggregateQuery` counts them;
  * the VFS passes it only to a store that keeps reach (`NodeStore.reachable`), and leaves it out for
  * an administrator.
  */
@@ -72,7 +73,8 @@ export type StoreNodeQuery = Omit<NodeQuery, 'within' | 'notWithin'> & StoreScop
 /**
  * An aggregate as a store is asked it; see `StoreNodeQuery`. With `reader`, only nodes it may
  * read and reach are counted: its stored reach admits the reader (see `NodeStore.reachable`), and
- * the node grants it read. The VFS leaves `reader` out for an administrator.
+ * the node grants it read. A softlink is counted only when a folder it is in,
+ * which the reader reaches, grants it execute and, by `listingAccess`, read. The VFS leaves `reader` out for an administrator.
  */
 export type StoreAggregateQuery = Omit<NodeAggregateQuery, 'within' | 'notWithin'> & StoreScope & { reader?: Access };
 

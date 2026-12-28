@@ -6,8 +6,8 @@
  * server offers OpenSSH's `posix-rename`. The protocol tells nothing of a file's other hard links on
  * the server: they keep the old content.
  *
- * A handle reads ahead and keeps several writes in flight, so streaming a file
- * is not one network round trip per chunk. `stat` gives no local `path`, so an
+ * A handle reads ahead, further the longer it is read on from one place, and keeps several writes in
+ * flight, so streaming a file is not one network round trip per chunk. `stat` gives no local `path`, so an
  * external tool is handed a staged copy.
  */
 
@@ -23,7 +23,17 @@ import { FileRegistryIf, FileStat, FileStatX } from './types.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WRITES_IN_FLIGHT = 16;
-const READ_AHEAD_CHUNK = 64 * 1024;
+const READ_CHUNK = 64 * 1024;
+/** The most chunks asked for ahead of what is read. */
+const READ_AHEAD = 16;
+/** A read no more than this far from the others belongs with them: a mount's kernel reads ahead slightly out of order. */
+const NEARBY = 4 * READ_CHUNK;
+
+/**
+ * Bytes asked of the server, from `start` until `end`; the answer may hold fewer. Those before `unread`
+ * were read: read again, the file may hold something else, so they are asked for again.
+ */
+type Block = { start: number; unread: number; end: number; data: Promise<Uint8Array> };
 
 function isNotFound(error: unknown): boolean {
   return statusOf(error) === STATUS_CODE.NO_SUCH_FILE;
@@ -37,8 +47,12 @@ function statusOf(error: unknown): number | undefined {
 
 class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, FileStatX> implements ResourceHandleIf<ResourceOptions, FileStat, FileStatX> {
   private handle?: Uint8Array;
-  private reader?: ReadableStreamDefaultReader<Uint8Array>;
-  private leftover: Uint8Array = new Uint8Array(0);
+  /** What was asked for and not yet read, in the file's order. */
+  private blocks: Block[] = [];
+  /** Where the next block starts when reading goes on. */
+  private next = 0;
+  /** The chunks to have asked for ahead. */
+  private ahead = 1;
   private pending = new Set<Promise<void>>();
   private failure: unknown;
 
@@ -75,11 +89,29 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
     }
   }
 
-  private async dropReader(): Promise<void> {
-    const reader = this.reader;
-    this.reader = undefined;
-    this.leftover = new Uint8Array(0);
-    await reader?.cancel().catch(() => {});
+  private ask(sftp: SFTP, start: number, end: number): Block {
+    const buffer = new Uint8Array(end - start);
+    const data = sftp.read(this.handle!, buffer, 0, buffer.length, start).then((n) => buffer.subarray(0, n));
+    data.catch(() => {}); // surfaced by the read that needs it
+    return { start, unread: start, end, data };
+  }
+
+  /** The block that holds `at`, asked for now unless it was. */
+  private blockAt(sftp: SFTP, at: number): Block {
+    let block = this.blocks.find(({ unread, end }) => unread <= at && at < end);
+    if (!block && (this.blocks.length === 0 || at < this.next || at >= this.next + NEARBY)) {
+      // Another place in the file. What was asked for there comes all the same, so little is asked for here at first.
+      if (at !== this.next) this.ahead = 1;
+      this.blocks = [];
+      this.next = at;
+    }
+    while (!block) {
+      const asked = this.ask(sftp, this.next, this.next + READ_CHUNK);
+      this.blocks.push(asked);
+      this.next = asked.end;
+      if (at < asked.end) block = asked;
+    }
+    return block;
   }
 
   override async size(): Promise<number> {
@@ -93,7 +125,6 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
     this.assertNotClosed();
     const base = whence === ResourceSeekMode.Start ? 0 : whence === ResourceSeekMode.Current ? this._position : await this.size();
     const target = Math.max(0, base + offset);
-    if (target !== this._position) await this.dropReader();
     this._position = target;
     return target;
   }
@@ -104,22 +135,40 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
     this.assertCanRead();
     await this.settle();
 
-    if (this.leftover.length === 0) {
-      if (!this.reader) {
-        const sftp = await this.conn.get();
-        this.reader = sftpReadable(sftp, this.handle!, { position: this._position, chunkSize: READ_AHEAD_CHUNK }).getReader();
-      }
-      const { done, value } = await this.reader.read();
-      if (done) {
-        this.reader = undefined;
-        return new Uint8Array(0);
-      }
-      this.leftover = value;
+    const sftp = await this.conn.get();
+    const at = this._position;
+    const block = this.blockAt(sftp, at);
+    this.blocks = this.blocks.filter((held) => held === block || held.end > at - NEARBY);
+    while (this.next < block.end + this.ahead * READ_CHUNK) {
+      const asked = this.ask(sftp, this.next, this.next + READ_CHUNK);
+      this.blocks.push(asked);
+      this.next = asked.end;
     }
 
-    const out = this.leftover.subarray(0, size);
-    this.leftover = this.leftover.subarray(out.length);
+    let answer: Uint8Array;
+    try {
+      answer = await block.data;
+    } catch (error) {
+      this.blocks = [];
+      throw error;
+    }
+    if (answer.length === 0) {
+      this.blocks = [];
+      return answer;
+    }
+    if (at >= block.start + answer.length) {
+      // A server may answer with fewer bytes than asked for before the end too: the rest is asked for again.
+      this.blocks = this.blocks.map((held) => held === block ? this.ask(sftp, block.start + answer.length, block.end) : held);
+      return await this.read(size);
+    }
+
+    const out = answer.subarray(at - block.start, at - block.start + size);
     this._position += out.length;
+    block.unread = this._position;
+    if (block.unread === block.end) {
+      this.blocks = this.blocks.filter((held) => held !== block);
+      this.ahead = Math.min(this.ahead * 2, READ_AHEAD);
+    }
     return out;
   }
 
@@ -127,7 +176,7 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
   async write(data: Uint8Array): Promise<number> {
     this.assertNotClosed();
     this.assertCanWrite();
-    if (this.reader) await this.dropReader();
+    this.blocks = [];
     await this.settle(WRITES_IN_FLIGHT - 1);
 
     const sftp = await this.conn.get();
@@ -155,7 +204,7 @@ class SftpFileHandle extends AbstractResourceHandle<ResourceOptions, FileStat, F
     } catch (err) {
       failure = err;
     }
-    await this.dropReader();
+    this.blocks = [];
     await super.close();
 
     if (this.handle) {

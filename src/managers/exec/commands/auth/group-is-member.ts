@@ -6,6 +6,7 @@ import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupIsMember = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {});
@@ -21,8 +22,8 @@ export const groupIsMember = async (cmd: Command): CmdReturn => {
       throw new Error('missing username');
     }
 
-    const groupPath = join(cmd.env.GROUPS_PATH, groupname);
-    const userPath = join(cmd.env.USERS_PATH, username);
+    const groupPath = join(GROUPS_PATH, groupname);
+    const userPath = join(USERS_PATH, username);
 
     const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);
     if (!group) {

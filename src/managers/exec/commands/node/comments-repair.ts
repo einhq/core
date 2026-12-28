@@ -2,7 +2,7 @@ import { basename, dirname } from '@std/path';
 import { ADMIN_ACCESS, isPinned } from '../../../../lib/access/mod.ts';
 import type { CommentsRepair } from '../../../../lib/api/mod.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
-import { isKeptComment, keepsWords, withoutLinks } from '../../../../lib/comments/kept.ts';
+import { isKeptComment, keepsWords, keptChange } from '../../../../lib/comments/kept.ts';
 import { COMMENT_MIMETYPE, commentAccess, COMMENTS_DIR, isComment } from '../../../../lib/comments/mod.ts';
 import { mergeAcl } from '../../../../lib/mode/mod.ts';
 import { type Node, type NodeId, NodeNotFoundError, type NodePath, type NodePropsUpdate } from '../../../../vfs/mod.ts';
@@ -34,29 +34,24 @@ const closing = (comment: Node, on: Node, folder: Node): NodePropsUpdate | undef
   return { mode, ...(acl.length > 0 ? { acl: mergeAcl(acl) } : {}) };
 };
 
-/** `node` without its share links' entries; undefined when it has none. */
-const unlinked = ({ props: { acl } }: Node): NodePropsUpdate | undefined => {
-  const kept = withoutLinks(acl ?? []);
-  return kept.length < (acl?.length ?? 0) ? { acl: kept } : undefined;
-};
-
 /**
- * What the comment `comment` in `folder`, the comments folder of `on`, is given: closed to everyone else
- * (`closing`), and to the share links that open `on` when that keeps what is said of it from visitors.
+ * What the comment `comment` in `folder`, the comments folder of `on`, is given: closed to whoever does not
+ * read the folder (`closing`), and to every visitor when `on` keeps what is said of it from them.
  */
 const mended = (comment: Node, on: Node, folder: Node): NodePropsUpdate | undefined => {
   const props = closing(comment, on, folder);
   if (!keepsWords(on)) return props;
-  const unlinks = unlinked({ ...comment, props: { ...comment.props, ...(props?.acl ? { acl: props.acl } : {}) } });
-  return props || unlinks ? { ...props, ...unlinks } : undefined;
+  const kept = keptChange({ ...comment.props, ...props });
+  return props || kept ? { ...props, ...kept } : undefined;
 };
 
 /**
  * Closes the comments an earlier release left readable by everyone else, whoever has opened any share
  * link among them, where the folder they are in is not, and those on a node that keeps what is said of
- * it from visitors, a document, to whoever has its link, with the folder they are in. A comment is told by where it lies, its type
- * and tier, and the mode it was made with: one given another access since keeps it. One in a trash has
- * no path and is not looked at until it is put back.
+ * it from visitors, a document, to every visitor, with the folder they are in. A comment is told by where
+ * it lies, its type and tier, and one on anything else than such a node also by the mode it was made
+ * with: one given another access since keeps it. One in a trash has no path and is not looked at until
+ * it is put back.
  */
 export const commentsRepair = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, { boolean: ['apply', 'verbose'], alias: { v: 'verbose' } });
@@ -100,7 +95,7 @@ export const commentsRepair = async (cmd: Command): CmdReturn => {
       if (folder.status === 'rejected' || seenFolders.has(dir)) continue;
       seenFolders.add(dir);
       const [on, node] = folder.value;
-      const props = isKeptComment({ ...on, name: basename(dirname(dir)) }, { ...node, name: COMMENTS_DIR }) ? unlinked(node) : undefined;
+      const props = isKeptComment({ ...on, name: basename(dirname(dir)) }, { ...node, name: COMMENTS_DIR }) ? keptChange(node.props) : undefined;
       if (props) changes.push({ ref: dir, props });
     }
     for (const { absPath, node } of comments) {
@@ -146,7 +141,7 @@ commentsRepair.spec = {
   admin: true,
   effect: 'read' as const,
   description:
-    'Close the comments an earlier release left readable, by their path, by someone who is not signed in, by way of any share link, and those on a document to whoever has its link; whoever else reads what a comment is on, by the link of an album or a photo too, reads it as before',
+    'Close the comments an earlier release left readable, by their path, by someone who is not signed in, by way of any share link, and those on a document to whoever is not signed in at all; whoever else reads what a comment is on, by the link of an album or a photo too, reads it as before',
   args: [],
   flags: [
     { name: 'apply', writes: true, type: 'bool' as const, description: 'Close them (default is a dry run)' },

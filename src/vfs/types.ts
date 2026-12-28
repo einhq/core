@@ -355,6 +355,13 @@ export type EventSubscriptionFilter = {
   pathPrefix?: NodePath;
   /** Include events from descendants when using pathPrefix (default: true) */
   recursive?: boolean;
+  /**
+   * Also match where `pathPrefix` leads when it is, or passes through, a softlink (default: false).
+   * Events carry the path the node is at, so one of these is not under `pathPrefix`. When a link on
+   * the way is pointed elsewhere, events come from there instead; the change itself is an event only
+   * when `pathPrefix` matches the link, and is otherwise told by `subscribe`'s `onElsewhere`.
+   */
+  followLinks?: boolean;
   /** Filter by node types */
   nodeTypes?: NodeType[];
 };

@@ -7,6 +7,7 @@
 
 import { join } from '@std/path';
 import { greaterThan, tryParse } from '@std/semver';
+import { isAdmin } from '../../../../lib/access/mod.ts';
 import type { CoreOutdated, LeftOutModule } from '../../../../lib/api/mod.ts';
 import { MOD_PATH } from '../../../../lib/paths.ts';
 import { fetchFile, fetchRefs, findRelease, ForgeError, parseRepository, type Refs, releases, type Repository, repositoryOf, resolveRef } from '../../../../modules/forge.ts';
@@ -54,7 +55,7 @@ const cureFor = async (
   api: string,
   { insecure, tokens, prereleases }: Forges,
 ): Promise<Pick<LeftOutModule, 'fix' | 'unreleased' | 'problem'>> => {
-  const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(cmd.env.MOD_PATH || MOD_PATH, manifest.name));
+  const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(MOD_PATH, manifest.name));
   if (!record) return { problem: "it is the deployment's, not installed from a repository" };
   const repository = parseRepository(record.repository, insecure);
   if (!repository) return { problem: `not a repository's address: ${record.repository}` };
@@ -88,8 +89,9 @@ const cureFor = async (
 
 /**
  * Core beside its newest release, or beside `ref` (a release's version, a tag, a branch or a
- * commit) whether that is newer or not, with each of `modules` it leaves out. What cannot be read is
- * said in `problem` rather than thrown.
+ * commit) whether that is newer or not, with each of `modules` it leaves out. The repository is read
+ * with the administrator's tokens, so anyone else may name a release alone, and is told the same of
+ * any other ref whether there is one or not. What cannot be read is said in `problem` rather than thrown.
  */
 export const readCoreOutdated = async (cmd: Command, modules: ModuleManifest[], forges: Forges, ref?: string): Promise<CoreOutdated> => {
   const { version, api } = readSystemInfo();
@@ -99,10 +101,18 @@ export const readCoreOutdated = async (cmd: Command, modules: ModuleManifest[], 
     const [newest] = releases(refs);
     let latest: { ref: string; version?: string };
     if (ref !== undefined) {
-      const found = resolveRef(refs, `v${ref}`) ?? resolveRef(refs, ref);
-      if (!found) throw new Error(`${repository.repository} has no release, branch, tag or commit '${ref}'`);
-      const release = releases(refs).find((each) => each.tag === found.ref);
-      latest = { ref: found.ref, ...(release ? { version: release.version } : {}) };
+      const all = releases(refs);
+      const named = (tag: string) => all.find((each) => each.tag === tag);
+      if (isAdmin(cmd.access)) {
+        const found = resolveRef(refs, `v${ref}`) ?? resolveRef(refs, ref);
+        if (!found) throw new Error(`${repository.repository} has no release, branch, tag or commit '${ref}'`);
+        const release = named(found.ref);
+        latest = { ref: found.ref, ...(release ? { version: release.version } : {}) };
+      } else {
+        const release = named(`v${ref}`) ?? named(ref);
+        if (!release) throw new Error(`${repository.repository} has no release '${ref}', and only an administrator may name a branch, another tag or a commit`);
+        latest = { ref: release.tag, version: release.version };
+      }
     } else {
       if (!newest || !greaterThan(tryParse(newest.version)!, tryParse(version)!)) return answer;
       latest = { ref: newest.tag, version: newest.version };

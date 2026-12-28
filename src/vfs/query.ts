@@ -200,6 +200,15 @@ export type LinkEntry = {
   node: Node;
 };
 
+/** How `findLinks` and `findLinksUnder` look. */
+export type FindLinksOptions = {
+  /**
+   * Only the links in folders the caller may list, by default false. A link in a folder they may only
+   * pass through has a name and a target that listing the folder would refuse them.
+   */
+  listed?: boolean;
+};
+
 /** Node columns an aggregate may group on, as opposed to an attr projection. */
 export type NodeColumn = 'type' | 'birthtime' | 'id' | 'tier';
 
@@ -340,6 +349,25 @@ export type AggregateBucket = {
   sum?: number;
   /** Present only when the query asked for `counts`: each named count, zero when no row met it. */
   counts?: Record<string, number>;
+};
+
+/** The buckets of several answers to parts of one aggregate as one's, those of one key added up. */
+export const mergeBuckets = (answers: AggregateBucket[][]): AggregateBucket[] => {
+  const merged = new Map<string, AggregateBucket>();
+  for (const bucket of answers.flat()) {
+    const id = JSON.stringify(bucket.key);
+    const running = merged.get(id);
+    if (!running) {
+      merged.set(id, { ...bucket, ...(bucket.counts ? { counts: { ...bucket.counts } } : {}) });
+      continue;
+    }
+    running.count += bucket.count;
+    if (bucket.sum !== undefined) running.sum = (running.sum ?? 0) + bucket.sum;
+    for (const [name, count] of Object.entries(bucket.counts ?? {})) {
+      running.counts = { ...running.counts, [name]: (running.counts?.[name] ?? 0) + count };
+    }
+  }
+  return [...merged.values()];
 };
 
 /**

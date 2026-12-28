@@ -4,9 +4,10 @@
  */
 
 import { assertEquals } from '@std/assert';
-import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
+import { type Access, ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
-import type { NodeEvent } from '../mod.ts';
+import type { EventSubscriptionFilter, NodeEvent } from '../mod.ts';
+import { VfsEventEmitter } from '../event-emitter.ts';
 import { mkdir, mkfile } from './helpers.ts';
 import { PATIENCE_MS } from '../../testing/patience.ts';
 
@@ -184,6 +185,214 @@ Deno.test('VFS events', async (t) => {
     unsubscribeRouter();
     await ctx.dispose();
   }
+});
+
+Deno.test('VFS events: a path that leads through softlinks', async (t) => {
+  const ctx = await createTestVfs();
+  const { vfs } = ctx;
+  const link = (dir: string, name: string, softlink: string) => vfs.create(ADMIN_ACCESS, 'softlink', dir, name, { props: { mode: 0o777, softlink } });
+
+  /** The paths a subscriber to `pathPrefix` hears of while `change` runs. */
+  const heard = async (filter: EventSubscriptionFilter, change: () => Promise<unknown>): Promise<string[]> => {
+    const paths: string[] = [];
+    const sub = await vfs.subscribe!(() => ADMIN_ACCESS, (event) => void paths.push(event.path), { eventTypes: ['created'], ...filter });
+    try {
+      // Handlers are awaited by the write, so what it told is here when it returns.
+      await change();
+    } finally {
+      await sub.unsubscribe();
+    }
+    return paths;
+  };
+
+  try {
+    await mkdir(vfs, ADMIN_ACCESS, '/', 'real');
+    await mkdir(vfs, ADMIN_ACCESS, '/real', 'inner');
+    await mkdir(vfs, ADMIN_ACCESS, '/', 'other');
+    await mkdir(vfs, ADMIN_ACCESS, '/', 'list');
+    await link('/list', 'link', '/real');
+    await link('/list', 'relative', '../real');
+
+    await t.step('is matched as given unless the filter follows links', async () => {
+      assertEquals(await heard({ pathPrefix: '/list/link' }, () => mkfile(vfs, ADMIN_ACCESS, '/real', 'a.txt', '')), []);
+    });
+
+    await t.step('hears of the folder the link leads to', async () => {
+      const paths = await heard({ pathPrefix: '/list/link', recursive: false, followLinks: true }, async () => {
+        await mkfile(vfs, ADMIN_ACCESS, '/real', 'b.txt', '');
+        await mkfile(vfs, ADMIN_ACCESS, '/real/inner', 'deeper.txt', '');
+        await mkfile(vfs, ADMIN_ACCESS, '/other', 'b.txt', '');
+      });
+      assertEquals(paths, ['/real/b.txt']);
+    });
+
+    await t.step('hears of the folder a relative link leads to', async () => {
+      const paths = await heard({ pathPrefix: '/list/relative', followLinks: true }, () => mkfile(vfs, ADMIN_ACCESS, '/real', 'relative.txt', ''));
+      assertEquals(paths, ['/real/relative.txt']);
+    });
+
+    await t.step('hears of a folder below the link', async () => {
+      const paths = await heard({ pathPrefix: '/list/link/inner', followLinks: true }, () => mkfile(vfs, ADMIN_ACCESS, '/real/inner', 'c.txt', ''));
+      assertEquals(paths, ['/real/inner/c.txt']);
+    });
+
+    await t.step('follows the link when its folder is moved', async () => {
+      const paths = await heard({ pathPrefix: '/list/link/inner', followLinks: true }, async () => {
+        await vfs.renameMany(ADMIN_ACCESS, [{ from: '/real', to: '/moved' }]);
+        await mkfile(vfs, ADMIN_ACCESS, '/moved/inner', 'd.txt', '');
+      });
+      assertEquals(paths, ['/moved/inner/d.txt']);
+    });
+
+    await t.step('follows a link that takes the place of the one before', async () => {
+      const paths = await heard({ pathPrefix: '/list/link', recursive: false, followLinks: true }, async () => {
+        await vfs.unlink(ADMIN_ACCESS, '/list/link', '/list', { follow: false });
+        await mkfile(vfs, ADMIN_ACCESS, '/moved', 'unheard.txt', '');
+        await link('/list', 'link', '/other');
+        await mkfile(vfs, ADMIN_ACCESS, '/other', 'e.txt', '');
+      });
+      assertEquals(paths, ['/list/link', '/other/e.txt']);
+    });
+
+    await t.step('follows a link that a link leads through', async () => {
+      await link('/list', 'outer', '/list/link');
+      const paths = await heard({ pathPrefix: '/list/outer', recursive: false, followLinks: true }, async () => {
+        await mkfile(vfs, ADMIN_ACCESS, '/other', 'f.txt', '');
+        await vfs.renameMany(ADMIN_ACCESS, [{ from: '/other', to: '/another' }]);
+        await mkfile(vfs, ADMIN_ACCESS, '/another', 'g.txt', '');
+        await vfs.unlink(ADMIN_ACCESS, '/list/link', '/list', { follow: false });
+        await link('/list', 'link', '/moved');
+        await mkfile(vfs, ADMIN_ACCESS, '/moved', 'h.txt', '');
+      });
+      assertEquals(paths, ['/other/f.txt', '/another/g.txt', '/moved/h.txt']);
+    });
+
+    await t.step('hears of a folder made where a dangling link leads', async () => {
+      await link('/list', 'dangling', '/later');
+      const paths = await heard({ pathPrefix: '/list/dangling', recursive: false, followLinks: true }, async () => {
+        await mkdir(vfs, ADMIN_ACCESS, '/', 'later');
+        await mkfile(vfs, ADMIN_ACCESS, '/later', 'i.txt', '');
+      });
+      assertEquals(paths, ['/later', '/later/i.txt']);
+    });
+
+    await t.step('follows a link that comes with a moved folder', async () => {
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'holder');
+      await link('/holder', 'l', '/moved');
+      const paths = await heard({ pathPrefix: '/held/l', followLinks: true }, async () => {
+        await vfs.renameMany(ADMIN_ACCESS, [{ from: '/holder', to: '/held' }]);
+        await mkfile(vfs, ADMIN_ACCESS, '/moved', 'j.txt', '');
+      });
+      assertEquals(paths, ['/moved/j.txt']);
+    });
+
+    /** How often a subscriber to `pathPrefix` is told that it leads elsewhere, at each of `changes`. */
+    const told = async (pathPrefix: string, changes: (() => Promise<unknown>)[], access: Access = ADMIN_ACCESS): Promise<number[]> => {
+      let count = 0;
+      const sub = await vfs.subscribe!(() => access, () => {}, { pathPrefix, recursive: false, followLinks: true }, () => void count++);
+      const counts: number[] = [];
+      try {
+        for (const change of changes) {
+          count = 0;
+          await change();
+          counts.push(count);
+        }
+      } finally {
+        await sub.unsubscribe();
+      }
+      return counts;
+    };
+    const point = async (path: string, softlink: string) =>
+      await vfs.update(ADMIN_ACCESS, await vfs.resolveEntry(ADMIN_ACCESS, path, { follow: false }), { props: { softlink } });
+
+    await t.step('tells when a link above the path is pointed elsewhere, and not of other changes', async () => {
+      for (const folder of ['a', 'b']) {
+        await mkdir(vfs, ADMIN_ACCESS, '/', folder);
+        await mkdir(vfs, ADMIN_ACCESS, `/${folder}`, 'inner');
+      }
+      await link('/list', 'l', '/a');
+      await link('/list', 'through', '/list/l');
+      const changes = () => [
+        () => mkfile(vfs, ADMIN_ACCESS, '/a/inner', `${crypto.randomUUID()}.txt`, ''),
+        () => point('/list/l', '/b'),
+        () => link('/list', crypto.randomUUID(), '/a'),
+        () => point('/list/l', '/a'),
+      ];
+      assertEquals(await told('/list/l/inner', changes()), [0, 1, 0, 1]);
+      assertEquals(await told('/list/through/inner', changes()), [0, 1, 0, 1]);
+    });
+
+    await t.step('tells when the link goes and comes', async () => {
+      const counts = await told('/list/l/inner', [
+        () => vfs.unlink(ADMIN_ACCESS, '/list/l', '/list', { follow: false }),
+        () => link('/list', 'l', '/b'),
+      ]);
+      assertEquals(counts, [1, 1]);
+    });
+
+    await t.step('tells when a folder above the path is moved away and another takes its place', async () => {
+      const counts = await told('/b/inner', [
+        () => vfs.renameMany(ADMIN_ACCESS, [{ from: '/b', to: '/c' }]),
+        () => vfs.renameMany(ADMIN_ACCESS, [{ from: '/a', to: '/b' }]),
+      ]);
+      assertEquals(counts, [1, 1]);
+    });
+
+    await t.step('tells nothing of what the subscriber may not reach', async () => {
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'closed');
+      await vfs.update(ADMIN_ACCESS, '/closed', { props: { mode: 0o700 } });
+      await link('/list', 'peek', '/closed/secret');
+      const visitor: Access = { uid: 5000, gid: 5000, gids: [5000] };
+      const changes = () => [
+        () => mkdir(vfs, ADMIN_ACCESS, '/closed', 'secret'),
+        () => vfs.renameMany(ADMIN_ACCESS, [{ from: '/closed/secret', to: '/closed/other' }]),
+      ];
+      assertEquals(await told('/list/peek', changes()), [1, 1]);
+      assertEquals(await told('/list/peek', changes(), visitor), [0, 0]);
+      const links = [
+        () => point('/list/peek', '/closed/other'),
+        () => vfs.unlink(ADMIN_ACCESS, '/list/peek', '/list', { follow: false }),
+      ];
+      assertEquals(await told('/list/peek', links, visitor), [0, 0]);
+    });
+  } finally {
+    await ctx.dispose();
+  }
+});
+
+Deno.test('VFS events: a link changed while a subscription first follows it is followed', async () => {
+  const held = Promise.withResolvers<void>();
+  const begun = Promise.withResolvers<void>();
+  let target = '/a';
+  let walks = 0;
+  const emitter = new VfsEventEmitter(undefined, async (_access, path) => {
+    const found = { paths: [path, target], id: target };
+    if (++walks === 1) {
+      begun.resolve();
+      await held.promise;
+    }
+    return found;
+  });
+  const event = (path: string, softlink?: string) =>
+    ({
+      id: path,
+      type: 'updated',
+      path,
+      node: { type: softlink ? 'softlink' : 'file', props: { mode: 0o777, uid: 0, gid: 0, softlink }, attrs: {} },
+      timestamp: 0,
+      uid: 0,
+    }) as unknown as NodeEvent;
+
+  const heard: string[] = [];
+  const subscribing = emitter.subscribe(() => ADMIN_ACCESS, (e) => void heard.push(e.path), { pathPrefix: '/l', followLinks: true });
+  await begun.promise;
+  target = '/b';
+  await emitter.emit(event('/l', '/b'));
+  held.resolve();
+  await subscribing;
+  await emitter.emit(event('/a/old.txt'));
+  await emitter.emit(event('/b/new.txt'));
+  assertEquals(heard, ['/l', '/b/new.txt']);
 });
 
 /**

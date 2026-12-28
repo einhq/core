@@ -5,6 +5,7 @@ import { GroupAttrs } from '../../../../vfs/types/group.ts';
 import { groupManager } from './group-admins.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { GROUPS_PATH } from '../../../../lib/paths.ts';
 
 export const groupInfo = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {});
@@ -15,7 +16,7 @@ export const groupInfo = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const groupPath = `${cmd.env.GROUPS_PATH}/${groupname}`;
+  const groupPath = `${GROUPS_PATH}/${groupname}`;
 
   try {
     const group = await cmd.sys.vfs.get<GroupAttrs>(cmd.access, groupPath);

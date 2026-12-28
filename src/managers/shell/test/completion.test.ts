@@ -6,8 +6,10 @@
 
 import { assertEquals } from '@std/assert';
 import type { TabCompletion } from '@ein/bash-executor';
-import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
+import { type Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { SystemTestHarness } from '../../../testing/mod.ts';
+import type { Command } from '../../exec/command.ts';
+import { findCommand } from '../../exec/commands/completion/lib/utils.ts';
 import { InteractiveShell } from '../interactive-shell.ts';
 
 /** A Tab at the end of `line` in `shell`, or the Tab that lists. */
@@ -81,6 +83,25 @@ Deno.test({
     assertEquals(await client.execString(`${at} completion-arg passon --word=b`), 'beta/\n');
     assertEquals(await client.execString(`${at} completion-arg plain --word=b`), 'beta/\n');
     assertEquals(await vfs.exists(ADMIN_ACCESS, '/opt/plain-ran'), false);
+  });
+
+  await t.step('a PATH directory closed to the caller names nothing it holds', async () => {
+    await client.execString(
+      "mkdir -p /opt/closed /opt/open && printf '#!bash\\narg --group\\n' > /opt/closed/hush-one && cp /opt/closed/hush-one /opt/open/hush-two && chmod 755 /opt/closed/hush-one /opt/open/hush-two && chmod 755 /opt/open && chmod 700 /opt/closed && user-create eve && user-passwd eve --new-password hunter2",
+    );
+    const eve = await harness.createShellClient({ username: 'eve', password: 'hunter2' });
+    try {
+      const complete = async (shell: typeof client) => await shell.execString('PATH=/opt/closed:/opt/open:$PATH completion-commands --word=hush-');
+      assertEquals(await complete(client), 'hush-one\nhush-two\n');
+      assertEquals(await complete(eve), 'hush-two\n');
+      const member: Access = { uid: 4321, gid: 4321, gids: [4321] };
+      const find = (access: Access, name: string) => findCommand({ sys: { vfs }, access, env: { PATH: '/opt/closed:/opt/open' } } as unknown as Command, name);
+      assertEquals((await find(ADMIN_ACCESS, 'hush-one'))?.dir, '/opt/closed');
+      assertEquals(await find(member, 'hush-one'), undefined);
+      assertEquals((await find(member, 'hush-two'))?.dir, '/opt/open');
+    } finally {
+      eve.close();
+    }
   });
 
   await t.step('compgen -c offers builtins and functions next to PATH', async () => {

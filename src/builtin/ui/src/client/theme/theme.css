@@ -1001,6 +1001,63 @@ html.mrx-page-covered {
   min-width: 0;
 }
 
+/* What is cast (the Casting dialog): its picture whole, whatever its shape, on the same one
+ * blurred, whose left is the pattern's as in every header. */
+.mrx-nearby {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  align-items: center;
+  padding-top: var(--mantine-spacing-md);
+  color: var(--mrx-text-secondary);
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .65);
+  overflow-wrap: anywhere;
+}
+
+.mrx-nearby-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--mrx-surface-chrome);
+}
+
+.mrx-nearby-backdrop > img {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.25);
+  filter: blur(28px) saturate(1.3) brightness(.45);
+}
+
+.mrx-nearby-picture {
+  display: block;
+  max-width: min(100%, 340px);
+  max-height: min(240px, 32dvh);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+}
+
+.mrx-nearby-kind {
+  color: var(--mrx-text-secondary);
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 650;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+/* Out of the row, for the picture to stand in the middle. */
+.mrx-dialog-header:has(.mrx-nearby) .mrx-dialog-close {
+  position: absolute;
+  top: var(--mantine-spacing-md);
+  right: calc(var(--mrx-dialog-pad) - 8px);
+  margin-top: 0;
+}
+
 /* The dialog's name, for a screen reader, under a hero that shows its own. */
 .mrx-dialog-header .mrx-dialog-unseen-title {
   position: absolute;

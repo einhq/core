@@ -7,7 +7,7 @@ import { ulid } from '@std/ulid';
 import type { Pool, PoolClient } from 'pg';
 import type { FileTier } from '../../registries/file/types.ts';
 import type { PositionRegistryIf } from '../../registries/position/types.ts';
-import { type Access, ADMIN_GID, ADMIN_UID, type ReachFormula, reachNamed } from '../../lib/access/mod.ts';
+import { type Access, ADMIN_GID, ADMIN_UID, isAdmin, type ReachFormula, reachNamed } from '../../lib/access/mod.ts';
 import { GroupId, Mode, ModeACL, Ownership, UserId } from '../../lib/mode/mod.ts';
 import {
   type AccessLogPurge,
@@ -17,8 +17,10 @@ import {
   type AuditQuery,
   type AuditRecord,
   type ChildLinkFilter,
+  compareAggregateKeys,
   type EdgeMove,
   type IdNamed,
+  mergeBuckets,
   namedBy,
   type NamedId,
   type NewChild,
@@ -62,6 +64,7 @@ import {
   type Transaction,
   type WriteDurability,
 } from '../../vfs/mod.ts';
+import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 import { NODE_TYPE_DIRECTORY } from '../../vfs/types/directory.ts';
 import { PathCache } from './path-cache.ts';
 import { TreeCache } from './tree-cache.ts';
@@ -1158,7 +1161,23 @@ export class PgStore implements NodeStore {
     await conn.query(`ANALYZE ${this.attrsTable}`);
   }
 
+  /**
+   * One statement, or for a reader whose answer may hold softlinks beside other nodes two, the
+   * softlinks counted by themselves (`exceptLinks`).
+   */
   async groupCount(query: StoreAggregateQuery, tx?: Transaction): Promise<AggregateBucket[]> {
+    const { types, reader, minCount } = query;
+    const mixed = types?.length ? types.length > 1 && types.includes(NODE_TYPE_SOFTLINK) : true;
+    if (reader === undefined || isAdmin(reader) || !mixed) return await this.countGroups(query, tx);
+
+    // Whether a bucket counts enough rows is known once its parts are added.
+    const whole = { ...query, minCount: undefined };
+    const others = await this.countGroups({ ...whole, exceptLinks: true }, tx);
+    const links = await this.countGroups({ ...whole, types: [NODE_TYPE_SOFTLINK] }, tx);
+    return mergeBuckets([others, links]).filter((bucket) => bucket.count >= (minCount ?? 1)).sort((a, b) => compareAggregateKeys(a.key, b.key));
+  }
+
+  private async countGroups(query: StoreAggregateQuery & { exceptLinks?: boolean }, tx?: Transaction): Promise<AggregateBucket[]> {
     const sql = buildAggregateSql(
       await this.withExcluded({ ...query, notWithinIds: query.notWithinIds?.length ? query.notWithinIds : undefined }, tx),
       this.nodesTable,

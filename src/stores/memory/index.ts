@@ -4,7 +4,7 @@
  */
 
 import { ulid } from '@std/ulid/ulid';
-import { type Access, type AccessLevel, ADMIN_GID, ADMIN_UID, verifyAccess } from '../../lib/access/mod.ts';
+import { type Access, type AccessLevel, ADMIN_GID, ADMIN_UID, listingAccess, verifyAccess } from '../../lib/access/mod.ts';
 import { GroupId, Ownership, UserId } from '../../lib/mode/mod.ts';
 import type { PositionRegistryIf } from '../../registries/position/types.ts';
 import {
@@ -62,6 +62,7 @@ import {
   type StoreScope,
   type Transaction,
 } from '../../vfs/mod.ts';
+import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
 
 /** Cycle guard for the upward path walk. */
 const MAX_PATH_DEPTH = 64;
@@ -627,9 +628,22 @@ export class InMemoryStore implements NodeStore {
     });
   }
 
-  /** Of `nodes`, those `reader` may read and reach; all of them without a reader. */
+  /**
+   * Of `nodes`, those `reader` may read and reach, a softlink only in a folder it may list too; all of
+   * them without a reader.
+   */
   private readable(nodes: Iterable<Node>, reader: Access | undefined): Iterable<Node> {
-    return this.granting(nodes, reader, 'r');
+    const readable = this.granting(nodes, reader, 'r');
+    if (reader === undefined) return readable;
+    const links = new Set([...readable].filter((node) => node.type === NODE_TYPE_SOFTLINK).map((node) => node.id));
+    if (links.size === 0) return readable;
+    const lister = listingAccess(reader);
+    const listed = new Set<NodeId>();
+    for (const folder of this.granting(this.nodes.values(), reader, 'x')) {
+      if (!verifyAccess(lister, folder.props, 'r')) continue;
+      for (const link of this.edges.get(folder.id) ?? []) if (links.has(link.id)) listed.add(link.id);
+    }
+    return [...readable].filter((node) => !links.has(node.id) || listed.has(node.id));
   }
 
   /** Of `nodes`, those `reader` may reach and that grant it `level`; all of them without a reader. */

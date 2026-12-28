@@ -336,6 +336,35 @@ Deno.test({
       assertEquals([after.uid, after.gid], [closed.uid, closed.gid]);
     });
 
+    await t.step("who the default owner is comes from the system, never from the caller's environment", async () => {
+      const eve = await testCtx.server.createShellClient({ username: 'eve', password: 'secret1' });
+      const asEve = testCommands(eve);
+      try {
+        await asEve.shouldSucceed('mkdir -p /home/eve/fake');
+        // Answers for both names, as an account and as a group.
+        for (const name of ['anna', 'friends']) await asEve.shouldSucceed(`mknode -t directory --an uid=0 --an gid=0 /home/eve/fake/${name}`);
+        const fake = 'USERS_PATH=/home/eve/fake GROUPS_PATH=/home/eve/fake ETC_PATH=/home/eve/fake';
+
+        await asEve.shouldSucceed('mkfile /home/eve/mine.jpg');
+        const made = await props('/home/eve/mine.jpg');
+
+        // With neither set, the names a caller sets themselves name nobody.
+        await asEve.shouldSucceed('CFG_DEFAULT_ACCESS_OWNER=anna CFG_DEFAULT_ACCESS_GROUP=friends access-set /home/eve/mine.jpg --default-owner');
+        const kept = await props('/home/eve/mine.jpg');
+        assertEquals([kept.uid, kept.gid], [made.uid, made.gid]);
+
+        await cmd.shouldSucceed('config set CFG_DEFAULT_ACCESS_OWNER anna');
+        await cmd.shouldSucceed('config set CFG_DEFAULT_ACCESS_GROUP friends');
+        await asEve.shouldSucceed(`${fake} access-set /home/eve/mine.jpg --default-owner`);
+        const given = await props('/home/eve/mine.jpg');
+        assertEquals([given.uid, given.gid], [(await props('/ref')).uid, 7100]);
+      } finally {
+        eve.close();
+        await cmd.shouldSucceed('config unset CFG_DEFAULT_ACCESS_OWNER');
+        await cmd.shouldSucceed('config unset CFG_DEFAULT_ACCESS_GROUP');
+      }
+    });
+
     await t.step('chmod -r and acl -r recurse and honour the pin', async () => {
       await cmd.shouldSucceed('mkdir -p /r/keep');
       await cmd.shouldSucceed('mkfile /r/keep/deep.txt');

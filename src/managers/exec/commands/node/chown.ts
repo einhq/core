@@ -8,6 +8,7 @@ import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import { applySubtree } from './access/walk.ts';
+import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const chown = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -34,7 +35,7 @@ export const chown = async (cmd: Command): CmdReturn => {
     const lookup: ChownLookup = {
       user: async (name) => {
         try {
-          const node = await cmd.sys.vfs.get<UserAttrs>(ADMIN_ACCESS, join(cmd.env.USERS_PATH, name), resolveOpts);
+          const node = await cmd.sys.vfs.get<UserAttrs>(ADMIN_ACCESS, join(USERS_PATH, name), resolveOpts);
           return node.attrs.uid;
         } catch {
           // No such user.
@@ -42,7 +43,7 @@ export const chown = async (cmd: Command): CmdReturn => {
       },
       group: async (name) => {
         try {
-          const node = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(cmd.env.GROUPS_PATH, name), resolveOpts);
+          const node = await cmd.sys.vfs.get<GroupAttrs>(ADMIN_ACCESS, join(GROUPS_PATH, name), resolveOpts);
           return node.attrs.gid;
         } catch {
           // No such group.

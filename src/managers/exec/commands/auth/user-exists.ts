@@ -2,6 +2,7 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { USERS_PATH } from '../../../../lib/paths.ts';
 
 export const userExists = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {});
@@ -12,7 +13,7 @@ export const userExists = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  const userPath = `${cmd.env.USERS_PATH}/${username}`;
+  const userPath = `${USERS_PATH}/${username}`;
 
   try {
     const user = await cmd.sys.vfs.get<UserAttrs>(cmd.access, userPath);

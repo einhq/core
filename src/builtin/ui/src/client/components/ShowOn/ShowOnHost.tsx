@@ -6,6 +6,7 @@ import { notify } from '../../signals/notify.ts';
 import { closeShowOn, loadShowOnDevices, showOn, showOnDevices, type ShowOnTarget, showOnTarget, stopShowing } from '../../signals/show-on.ts';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
 import { Dialog } from '../Surface/Dialog.tsx';
+import { OVER_DIALOGS_Z } from '../Surface/over-dialogs.ts';
 import { ShowAsSelect } from './ShowAsSelect.tsx';
 
 /** Why a device refused, without the device's name (and control) core puts first, since the label is said already. */
@@ -95,7 +96,7 @@ export function ShowOnHost() {
   if (!shown) return null;
 
   return (
-    <Dialog opened={target !== null} onClose={closeShowOn} title={`Show “${shown.title}” on`} icon='device-tv' size='sm' floating>
+    <Dialog opened={target !== null} onClose={closeShowOn} title={`Show “${shown.title}” on`} icon='device-tv' size='sm' zIndex={OVER_DIALOGS_Z} floating>
       <Stack gap='xs'>
         {devices.length > 0 && <ShowAsSelect />}
         {devices.length === 0 && <Text c='dimmed'>No screen or speaker you may show on.</Text>}

@@ -61,6 +61,24 @@ Deno.test('update-plan', async (t) => {
     });
   });
 
+  await t.step('a module that may not be named counts all the same, unnamed', () => {
+    const unnamed = 'a module kept to groups you are not in holds it';
+    const but = (...hidden: string[]) => (name: string) => !hidden.includes(name);
+    const newer = modules({ keel: ['0.21.0', { base: '^0.4.0' }], mast: ['0.16.0', { keel: '^0.21.0' }] });
+    // As the dependent that holds it, said once however many do.
+    assertEquals(updatesTogether('keel', installed, newer, but('sail')), { with: ['mast'], held: [unnamed] });
+    assertEquals(updatesTogether('keel', installed, modules({ keel: ['0.21.0'] }), but('mast', 'sail')), { with: [], held: [unnamed] });
+    // Beside one that may be named, which is said as it is.
+    assertEquals(updatesTogether('keel', installed, modules({ keel: ['0.21.0'] }), but('mast')), {
+      with: [],
+      held: [unnamed, 'sail 0.16.2 needs keel ^0.20.0, and nothing newer of sail takes keel 0.21.0'],
+    });
+    // As the dependency that is too old, and as one that goes along.
+    const asking: Record<string, [string, Record<string, string>]> = { keel: ['0.20.6', { base: '^0.5.0' }] };
+    assertEquals(updatesTogether('keel', installed, modules(asking), but('base')), { with: [], held: [unnamed] });
+    assertEquals(updatesTogether('keel', installed, modules({ ...asking, base: ['0.5.0'], sail: ['0.17.0', { base: '^0.5.0' }] }), but('base')), { with: ['sail'], held: [] });
+  });
+
   await t.step('a range broken already, or a dependency not installed, holds nothing', () => {
     const broken = modules({ ...Object.fromEntries([...installed].map(([name, m]) => [name, [m.version!, { ...m.dependencies }]])), flag: ['1.0.0', { keel: '^9.0.0' }] });
     assertEquals(updatesTogether('mast', broken, modules({ mast: ['0.15.1', { keel: '^0.20.0', anchor: '^1.0.0' }] })), { with: [], held: [] });

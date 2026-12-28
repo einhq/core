@@ -422,7 +422,9 @@ class ApiShellWebSocketHandler extends BaseWebSocketHandler {
   }
 
   /**
-   * Handle subscribe message - subscribe to VFS events and forward to client
+   * Handle subscribe message - subscribe to VFS events and forward to client. A client names the
+   * path it shows, which may lead through softlinks, so they are followed, and it is sent
+   * `elsewhere` when the path has come to lead to something else.
    */
   private async handleVfsSubscribe(
     requestId: string,
@@ -437,17 +439,28 @@ class ApiShellWebSocketHandler extends BaseWebSocketHandler {
       return;
     }
 
-    const filter = params[0];
+    const filter: EventSubscriptionFilter = { ...params[0], followLinks: true };
     const subscriptionId = ulid();
 
     try {
-      const subscription = await this.config.vfs.subscribe(() => this.shell!.getAccess(), async (event: NodeEvent) => {
-        this.sendResponse({
-          type: 'event',
-          subscriptionId,
-          event,
-        });
-      }, filter);
+      const subscription = await this.config.vfs.subscribe(
+        () => this.shell!.getAccess(),
+        async (event: NodeEvent) => {
+          this.sendResponse({
+            type: 'event',
+            subscriptionId,
+            event,
+          });
+        },
+        filter,
+        () => this.sendResponse({ type: 'elsewhere', subscriptionId }),
+      );
+
+      // The socket may have closed while the path was followed, after its subscriptions were ended.
+      if (this.closing || isWebSocketClosed(this.ws)) {
+        await subscription.unsubscribe();
+        return;
+      }
 
       this.subscriptions.set(subscriptionId, subscription);
 

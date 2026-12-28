@@ -60,7 +60,7 @@ export const onPageChange = (listener: (location: Location, action: NavigationTy
 
 /**
  * Which route opens a node, from every module's `ui.open`: by its type, or by a folder it is under
- * (a key starting with `/`), of the types it names when it names any, `false` for a folder left out. The shell links what it finds — search results, the header's
+ * (a key starting with `/`), of the types, at the depth and with the extension it names when it names any, `false` for a folder left out. The shell links what it finds — search results, the header's
  * completions, the explorer's Open — without knowing whose pages those are. Filled when the
  * manifest is read.
  */
@@ -88,19 +88,29 @@ const FILES_OWN = /\/(metadata|thumbnails)\//;
 
 /**
  * What `table` holds for a node, and under which key: undefined when nothing does, or its folder is
- * left out, or names types the node is not of. A folder's key is not for what a file under it keeps
- * in its own folders.
+ * left out, or names types the node is not of, another depth below the folder or an extension the path
+ * does not end with. A folder's key is not for what a file under it keeps in its own folders.
  */
-const entryFor = <V extends string | { types?: string[] }>(table: Record<string, V | false>, type: string, path: string): { key: string; value: V } | undefined => {
+const entryFor = <V extends string | { types?: string[]; depth?: number; extension?: string }>(
+  table: Record<string, V | false>,
+  type: string,
+  path: string,
+  named = true,
+): { key: string; value: V } | undefined => {
   const key = keyFor(table, type, path);
   const value = key === undefined ? undefined : table[key];
   if (key === undefined || !value) return undefined;
   if (typeof value !== 'string' && value.types && !value.types.includes(type)) return undefined;
+  if (typeof value !== 'string' && value.depth && path.slice(key.length).split('/').length !== value.depth) return undefined;
+  if (named && typeof value !== 'string' && value.extension && !path.endsWith(value.extension)) return undefined;
   return key.startsWith('/') && FILES_OWN.test(path.slice(key.length - 1)) ? undefined : { key, value };
 };
 
 /** How a share link opens the node, or undefined when no installed module offers a link for it. */
 export const shareLinkOf = (type: string, path: string): ShareLinkKind | undefined => entryFor(shareLinkKinds.value, type, path)?.value;
+
+/** How a share link opens what is about to be made in `folder`, which has no name to have an extension yet. */
+export const shareLinkOfNew = (type: string, folder: string): ShareLinkKind | undefined => entryFor(shareLinkKinds.value, type, `${folder}/new`, false)?.value;
 
 /** Core's own node types the shell names in a sentence, and the patterns of their pages. */
 const CORE_TYPES: Record<string, NodeTypeLook> = {
@@ -136,7 +146,7 @@ const coreRoute = (type: string, path: string): string | null => {
 /**
  * The route that opens a node, or null when neither core nor an installed module gives one: the
  * longest folder it is under that a module names, which may leave it out (`false`) or be for other
- * types, else its type. A folder's route is not for what a file under it keeps in its own folders.
+ * types, depths or extensions, else its type. A folder's route is not for what a file under it keeps in its own folders.
  * `{rest}` is the path after that folder without its extension.
  */
 export const openRoute = (type: string, path: string): string | null => {

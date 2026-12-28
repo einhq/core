@@ -223,9 +223,9 @@ const inFlight = new Map<string, Promise<NodeChildEntry[]>>();
 export function listNodes(path: string): Promise<NodeChildEntry[]> {
   let pending = inFlight.get(path);
   if (!pending) {
-    // `-A` for dotfiles without `.`/`..`; `-L` lists a softlink as itself
-    // (it means readlink here, the reverse of GNU ls).
-    pending = execCommand<NodeChildEntry[]>(`ls -lAL ${shq(path)}`).finally(() => inFlight.delete(path));
+    // `-A` for dotfiles without `.`/`..`. A softlink to a folder lists what the
+    // folder holds; a softlink among the entries is always listed as itself.
+    pending = execCommand<NodeChildEntry[]>(`ls -lA ${shq(path)}`).finally(() => inFlight.delete(path));
     inFlight.set(path, pending);
   }
   return pending;

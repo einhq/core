@@ -15,7 +15,7 @@ import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 import type { CommentEntry } from '../../../../lib/api/comments.ts';
 
-import { keepsWords, withoutLinks } from '../../../../lib/comments/kept.ts';
+import { keepsWords, keptAccess } from '../../../../lib/comments/kept.ts';
 import { COMMENT_MIMETYPE, commentAccess, commentAuthors, COMMENTS_DIR, readComments } from '../../../../lib/comments/mod.ts';
 
 const USAGE = 'Usage: comment <list|add|remove> <path> [--body <text>|-] [<slug>]';
@@ -49,8 +49,8 @@ const commentAdd = async (cmd: Command, path: string, body: string): Promise<num
   const uid = cmd.access.uid;
 
   const folder = await cmd.sys.vfs.ensure(cmd.access, NODE_TYPE_DIRECTORY, path, COMMENTS_DIR);
-  // Such a folder made by core up to 0.3.17 may have a link's entry.
-  const shared = keepsWords(on) ? { ...folder.props, acl: withoutLinks(folder.props.acl ?? []) } : folder.props;
+  // Such a folder made by core up to 0.3.18 may be open to visitors.
+  const shared = keepsWords(on) ? { ...folder.props, ...keptAccess(folder.props) } : folder.props;
   await cmd.sys.vfs.create(cmd.access, NODE_TYPE_FILE, `${path}/${COMMENTS_DIR}`, slug, {
     // A list always, an empty one too: without one the comment would take the folder's, a link's entry with it.
     props: { uid, acl: [], ...commentAccess(uid, on.props, shared), tier: 'db' },

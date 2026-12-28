@@ -33,6 +33,8 @@ export interface ExecResult {
 }
 
 export interface SshTestServerOptions {
+  /** Offer only what OpenSSH had before 2012: SHA-1 for the key exchange, the RSA host key and the MAC */
+  legacy?: boolean;
   /** Directory served over SFTP; its `.ssh/authorized_keys` decides key auth */
   root: string;
   /** Accept this password for any user */
@@ -49,6 +51,8 @@ export interface SshTestServer {
   hostKey: Uint8Array;
   /** Methods tried per connection, in order, e.g. ['none', 'publickey', 'password'] */
   authLog: string[];
+  /** The bytes of each SFTP read asked for, in order */
+  reads: { offset: number; length: number }[];
   close(): Promise<void>;
 }
 
@@ -104,7 +108,7 @@ function sshStrings(data: Uint8Array, count: number): string[] {
 }
 
 /** An SFTP server over a host directory, enough for the client operations EiN uses */
-function serveSftp(sftp: SFTP, root: string) {
+function serveSftp(sftp: SFTP, root: string, reads: SshTestServer['reads']) {
   const resolvePath = (path: string) => {
     const rel = normalize(path.startsWith('/') ? path.slice(1) : path);
     if (rel.startsWith('..')) throw new Deno.errors.PermissionDenied(path);
@@ -152,7 +156,8 @@ function serveSftp(sftp: SFTP, root: string) {
       sftp.handle(reqid, handleBuf(n));
     }));
 
-  sftp.on('READ', (reqid: number, handle: Uint8Array, offset: number, length: number) =>
+  sftp.on('READ', (reqid: number, handle: Uint8Array, offset: number, length: number) => {
+    reads.push({ offset, length });
     serial(handle, () =>
       reply(reqid, async () => {
         const file = files.get(handleNum(handle));
@@ -162,7 +167,8 @@ function serveSftp(sftp: SFTP, root: string) {
         const n = await file.read(buf);
         if (n === null || n === 0) sftp.status(reqid, STATUS_CODE.EOF);
         else sftp.data(reqid, buf.subarray(0, n));
-      })));
+      }));
+  });
 
   sftp.on('WRITE', (reqid: number, handle: Uint8Array, offset: number, data: Uint8Array) =>
     serial(handle, () =>
@@ -283,10 +289,14 @@ function serveSftp(sftp: SFTP, root: string) {
 }
 
 export async function startSshTestServer(opts: SshTestServerOptions): Promise<SshTestServer> {
-  const hostPair = await generateKeyPair('ed25519');
+  const hostPair = await generateKeyPair(opts.legacy ? 'rsa' : 'ed25519', opts.legacy ? { bits: 2048 } : undefined);
   const hostKey = parseKey(hostPair.private) as ParsedKey;
-  const server = new Server({ hostKeys: [hostKey] });
+  const server = new Server({
+    hostKeys: [hostKey],
+    ...(opts.legacy ? { algorithms: { kex: ['diffie-hellman-group14-sha1'], serverHostKey: ['ssh-rsa'], cipher: ['aes128-ctr'], hmac: ['hmac-sha1'] } } : {}),
+  });
   const authLog: string[] = [];
+  const reads: SshTestServer['reads'] = [];
   const connections = new Set<Connection>();
 
   server.on('connection', (conn: Connection) => {
@@ -352,7 +362,7 @@ export async function startSshTestServer(opts: SshTestServerOptions): Promise<Ss
             sftp.push(null);
             channel.end();
           })();
-          serveSftp(sftp, opts.root);
+          serveSftp(sftp, opts.root, reads);
         });
       });
     });
@@ -365,6 +375,7 @@ export async function startSshTestServer(opts: SshTestServerOptions): Promise<Ss
     port,
     hostKey: hostKey.getPublicSSH()!,
     authLog,
+    reads,
     async close() {
       for (const conn of connections) conn.end();
       server.close();

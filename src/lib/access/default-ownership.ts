@@ -5,7 +5,7 @@ import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { GroupAttrs } from '../../vfs/types/group.ts';
 import type { UserAttrs } from '../../vfs/types/user.ts';
 import { CORE_OPTIONS } from '../config/options.ts';
-import { readSettings } from '../config/read-settings.ts';
+import { readSystemSettings } from '../config/read-settings.ts';
 import { ADMIN_ACCESS } from './constants.ts';
 import type { Access } from './types.ts';
 
@@ -37,7 +37,6 @@ export type DefaultOwnership = {
 /** Enough of a command to resolve against — core's `Command` and a module's both satisfy it. */
 type OwnershipContext = {
   readonly sys: { readonly vfs: ModuleVFS };
-  readonly env: Record<string, string>;
 };
 
 /**
@@ -53,13 +52,14 @@ type OwnershipContext = {
  * A name that does not resolve falls back to the creator rather than failing —
  * a mistyped group in a settings file should not make anything uncreatable.
  *
- * The settings come from `/etc/config` rather than from the shell's own
- * environment, so an administrator who changes the default and then opens a
- * access dialog in the same session is shown what they just set.
+ * The settings, the accounts and the groups are the system's own, and nothing of the
+ * shell's environment enters: `access-set --default-owner` gives nodes to the answer with
+ * the administrator's authority, and any shell can set a variable. An administrator who
+ * changes the default is also shown it at once, in the session they are in.
  */
 export const resolveDefaultOwnership = async (ctx: OwnershipContext, creator: Access): Promise<DefaultOwnership> => {
   const vfs = ctx.sys.vfs;
-  const settings = await readSettings(ctx, ADMIN_ACCESS, { user: false });
+  const settings = await readSystemSettings(vfs);
 
   const parsedMode = Number.parseInt(settings[MODE_KEY] ?? '', 8);
 
@@ -69,7 +69,7 @@ export const resolveDefaultOwnership = async (ctx: OwnershipContext, creator: Ac
   let uid = creator.uid;
   if (ownerName) {
     try {
-      const node = await vfs.get<UserAttrs>(ADMIN_ACCESS, join(ctx.env.USERS_PATH || USERS_PATH, ownerName));
+      const node = await vfs.get<UserAttrs>(ADMIN_ACCESS, join(USERS_PATH, ownerName));
       uid = node.attrs.uid;
     } catch {
       // Falls back to the creator — see above.
@@ -79,7 +79,7 @@ export const resolveDefaultOwnership = async (ctx: OwnershipContext, creator: Ac
   let gid = creator.gid;
   if (groupName) {
     try {
-      const node = await vfs.get<GroupAttrs>(ADMIN_ACCESS, join(ctx.env.GROUPS_PATH || GROUPS_PATH, groupName));
+      const node = await vfs.get<GroupAttrs>(ADMIN_ACCESS, join(GROUPS_PATH, groupName));
       gid = node.attrs.gid;
     } catch {
       // Falls back to the creator's primary group.
