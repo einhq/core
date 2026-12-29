@@ -1,4 +1,4 @@
-import { Badge, Group, Text } from '@mantine/core';
+import { Box, UnstyledButton } from '@mantine/core';
 import { TablerIcon } from '../Icon/TablerIcon.tsx';
 
 export type LabelFacetsProps = {
@@ -12,7 +12,7 @@ export type LabelFacetsProps = {
 };
 
 /**
- * The labels an answer's members carry, each a pill that narrows the answer to what carries it.
+ * The labels an answer's members carry, each a word that narrows the answer to what carries it.
  *
  * A label on every member would narrow nothing and is left out, as are the ones already chosen.
  * With nothing left to offer the row renders nothing.
@@ -22,25 +22,13 @@ export function LabelFacets({ labels, total, chosen, onChoose }: LabelFacetsProp
   if (offered.length === 0) return null;
 
   return (
-    <Group gap='sm' wrap='nowrap' align='center' aria-label='Narrow by label'>
-      <TablerIcon name='tag' size={16} color='var(--mantine-color-dimmed)' style={{ flexShrink: 0 }} />
-      <Group gap={6} wrap='wrap' style={{ minWidth: 0 }}>
-        {offered.map(({ label, count }) => (
-          <Badge
-            key={label}
-            component='button'
-            type='button'
-            variant='light'
-            tt='none'
-            fw={500}
-            style={{ cursor: 'pointer' }}
-            onClick={() => onChoose(label)}
-            rightSection={<Text span size='xs' c='dimmed'>{count.toLocaleString()}</Text>}
-          >
-            {label}
-          </Badge>
-        ))}
-      </Group>
-    </Group>
+    <Box className='mrx-label-facets' role='group' aria-label='Narrow by label'>
+      <TablerIcon name='tag' size={16} />
+      {offered.map(({ label, count }) => (
+        <UnstyledButton key={label} onClick={() => onChoose(label)}>
+          {label} <span>{count.toLocaleString()}</span>
+        </UnstyledButton>
+      ))}
+    </Box>
   );
 }

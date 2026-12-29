@@ -14,6 +14,7 @@ import { join } from '@std/path';
 import { canParse, greaterThan, tryParse } from '@std/semver';
 import type { CoreFit, ModuleSearch, PublishedModule } from '../../../../lib/api/mod.ts';
 import { MOD_PATH } from '../../../../lib/paths.ts';
+import { mayUseModule } from '../../../../modules/audience.ts';
 import { fetchFile, fetchRefs, findRelease, type ListedRepository, listModuleRepositories, moduleNameOf, releases } from '../../../../modules/forge.ts';
 import { readInstallRecord } from '../../../../modules/install.ts';
 import { checkCoreApi, coreFit, MODULE_API_VERSION, type ModuleManifest, readManifests } from '../../../../modules/mod.ts';
@@ -84,7 +85,7 @@ const matches = (module: PublishedModule, words: string[]): boolean => {
   return words.every((word) => text.includes(word.toLowerCase()));
 };
 
-/** One line for a published module: what is installed of it, beside what is published. */
+/** One line for a published module: what is installed of it, when the caller may use it, beside what is published. */
 const line = (module: PublishedModule, installed: Map<string, { version?: string; repository?: string; commit?: string }>): string => {
   const mine = installed.get(module.name);
   let state = '';
@@ -137,6 +138,7 @@ export const modSearch = async (cmd: Command): CmdReturn => {
   const modulesPath = cmd.env.MOD_PATH || MOD_PATH;
   const installed = new Map<string, { version?: string; repository?: string; commit?: string }>();
   for (const [name, manifest] of await readManifests(cmd.sys.vfs, cmd.access, modulesPath)) {
+    if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
     const record = await readInstallRecord(cmd.sys.vfs, cmd.access, join(modulesPath, name));
     installed.set(name, { version: canParse(manifest.version ?? '') ? manifest.version : undefined, repository: record?.repository, commit: record?.commit });
   }

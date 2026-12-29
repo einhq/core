@@ -38,6 +38,9 @@ export function formatDuration(ms?: number): string {
   return `${(days / 30.44).toFixed(1)} months`;
 }
 
+/** How long something takes, to the minute: `40 min`, `1 h 10 min`, `2 h`. */
+export const formatMinutes = (minutes: number): string => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
+
 /**
  * A playback position or media length as a clock — 0:07, 30:57, 1:04:12.
  *
@@ -93,6 +96,28 @@ const formatRecorded = (iso: string): string => {
   const date = new Date(monthOnly ? `${iso}-01` : iso);
   return Number.isNaN(date.getTime()) ? iso : dateTimeFormat(opts).format(date);
 };
+
+/**
+ * When something was, short enough for a card: "12–14 Jun 1998", "Jun–Aug 1998" when it went on for
+ * months, "1998–2001" when for years, and no closer than it was recorded. Without `year`, for a list
+ * grouped by it, "12–14 Jun", and across a New Year "Dec 1998 – Jan 1999".
+ */
+export function formatWhen(startIso?: string, endIso?: string, { year = true }: { year?: boolean } = {}): string {
+  if (!startIso) return '';
+  const [from, to] = [startIso, endIso || startIso].map((iso) => iso.slice(0, 10));
+  const [start, end] = [from, to].map((iso) => new Date(iso));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return formatRange(startIso, endIso);
+  const months = from.length >= 7 && to.length >= 7;
+  const days = from.length === 10 && to.length === 10;
+  const oneYear = from.slice(0, 4) === to.slice(0, 4);
+  if (!year && !months) return oneYear ? '' : `${from.slice(0, 4)}–${to.slice(0, 4)}`;
+  return dateTimeFormat({
+    timeZone: 'UTC',
+    ...(days && from.slice(0, 7) === to.slice(0, 7) ? { day: 'numeric' } : {}),
+    ...(months && (oneYear || !year) ? { month: 'short' } : {}),
+    ...(year || !oneYear ? { year: 'numeric' } : {}),
+  }).formatRange(start, end);
+}
 
 /** Compact human date range, e.g. "1 Jun 2026", "1 Jun 2026 – 3 Jun 2026" or "1966 – 1968". */
 export function formatRange(startIso?: string, endIso?: string): string {

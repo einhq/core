@@ -32,7 +32,7 @@ const formatChanges = (changes: Record<string, AuditChange> | undefined): string
 
 export const audit = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
-    string: ['user', 'id', 'record', 'sid', 'cause', 'op', 'since', 'until', 'n', 'after', 'type'],
+    string: ['user', 'id', 'record', 'sid', 'cause', 'decision', 'op', 'since', 'until', 'n', 'after', 'type'],
     collect: ['type'],
     boolean: ['v', 'no-pipeline', 'all'],
   });
@@ -56,6 +56,7 @@ export const audit = async (cmd: Command): CmdReturn => {
   if (flags.sid) query.sid = flags.sid;
   if (flags['no-pipeline']) query.pipeline = false;
   if (flags.cause) query.cause = flags.cause;
+  if (flags.decision) query.decision = flags.decision;
   if (flags.after) query.after = flags.after;
   const types = (Array.isArray(flags.type) ? flags.type : flags.type === undefined ? [] : [flags.type]).map(String).filter((type) => type !== '');
   if (types.length > 0) query.nodeTypes = types;
@@ -81,9 +82,9 @@ export const audit = async (cmd: Command): CmdReturn => {
   }
 
   // The recent days unless asked for more: older records are compressed, and reading them in time
-  // order takes longer. A record, a node, a session or a cause is found as fast in all of them,
+  // order takes longer. A record, a node, a session, a cause or a decision is found as fast in all of them,
   // and a time range or a forward read says where it reads itself.
-  const located = [query.id, query.nodeId, query.sid, query.cause, query.after, query.since, query.until].some((v) => v !== undefined);
+  const located = [query.id, query.nodeId, query.sid, query.cause, query.decision, query.after, query.since, query.until].some((v) => v !== undefined);
   const windowed = !flags.all && !located;
   if (windowed) query.since = Date.now() - AUDIT_RECENT_DAYS * 86_400_000;
 
@@ -116,7 +117,7 @@ export const audit = async (cmd: Command): CmdReturn => {
     await cmd.write(`${formatTime(e.timestamp)}  ${who.padEnd(10)} ${e.op.padEnd(7)} ${e.nodeType.padEnd(10)} ${where}\n`);
 
     if (flags.v) {
-      const origin = [`record ${e.id}`, e.sid && `sid ${e.sid}`, e.cause && `cause ${e.cause}`].filter(Boolean).join('  ');
+      const origin = [`record ${e.id}`, e.sid && `sid ${e.sid}`, e.cause && `cause ${e.cause}`, e.decision && `decision ${e.decision}`].filter(Boolean).join('  ');
       for (const line of [origin, ...formatChanges(e.props), ...formatChanges(e.attrs)]) {
         await cmd.write(`    ${line}\n`);
       }
@@ -132,7 +133,7 @@ audit.spec = {
   admin: true,
   effect: 'read' as const,
   description:
-    `Show who created, changed, moved, linked or removed which node, and when (administrators only). Reads the last ${AUDIT_RECENT_DAYS} days unless given --all, a time range, or a record, node, session or cause to find`,
+    `Show who created, changed, moved, linked or removed which node, and when (administrators only). Reads the last ${AUDIT_RECENT_DAYS} days unless given --all, a time range, or a record, node, session, cause or decision to find`,
   args: [
     {
       name: 'path',
@@ -151,6 +152,7 @@ audit.spec = {
       type: 'string' as const,
       description: 'only writes set off by the write with this record id: what its pipeline runs wrote',
     },
+    { name: 'decision', type: 'string' as const, description: 'only writes made for the decision with this id, as -v shows it: all that one decision changed' },
     { name: 'op', type: 'string' as const, description: `only this operation: ${OPS.join(', ')}` },
     { name: 'since', type: 'string' as const, description: 'from this time on (ISO date/time or epoch ms)' },
     { name: 'until', type: 'string' as const, description: 'before this time (ISO date/time or epoch ms)' },
@@ -166,6 +168,6 @@ audit.spec = {
       description: `read the whole trail, not only the last ${AUDIT_RECENT_DAYS} days: slower, and slowest with only a path to narrow on`,
     },
     { name: 'n', type: 'string' as const, description: 'at most this many records, the latest, or with --after the first (default: 100)' },
-    { name: 'v', type: 'bool' as const, description: "show each record's id, session or pipeline run, cause, and the values it changed" },
+    { name: 'v', type: 'bool' as const, description: "show each record's id, session or pipeline run, cause, decision, and the values it changed" },
   ],
 };

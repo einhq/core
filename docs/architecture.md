@@ -194,7 +194,12 @@ attributes, listings and link targets that the mount's own writes invalidate. A 
 READDIR; `childCount` costs one more per subdirectory, so it is counted for listings only and a
 lookup by name (each level of a path resolution) is one LSTAT. The registry's handle reads ahead
 and keeps 16 writes in flight. Every node is owned by the mount's `uid`/`gid` (the mounting admin
-by default), never by the server's numeric ids; the permission bits are the server's.
+by default), never by the server's numeric ids; the permission bits are the server's. With the `read` or `write`
+option, groups by name, the mount decides instead: every directory and file is its owner's alone in
+its mode, with an access list entry for each group, a new entry gets the mode the server gives it, and
+`chmod` and `access-set` are refused (`NodeStore.accessFixed`), while a copy into the mount leaves out
+its source's mode. `group-rename` writes a new name in `/etc/fstab`; a name no group has is
+refused when mounting, and left out with a warning by `mount -a`.
 
 An sftp mount is mounted with `publish: false`: its events reach in-process subscribers but never
 the router, so no pipeline or bridge is triggered by them. A pipeline would give a file
@@ -204,11 +209,19 @@ option; boot mounts the installed modules (`/var/lib/modules`) so, as an install
 of files no queue consumer wants, and each event would cost every bound queue a stored message, a
 poll and a read of the node it names (ein/core#923).
 
-Mounts live in memory. `mount --save` also records one in `/etc/fstab` (`unmount --save` drops
+Mounts live in memory. `mount --replace` puts an sftp mount in the place of the one there once it has
+connected. `mount --save` also records one in `/etc/fstab` (`unmount --save` drops
 it), and `05_fstab.sh` runs `mount -a` at boot. There an sftp mount is lazy: it mounts without
 waiting for its server and connects when the server answers, so an unreachable host cannot hold
 up boot. Mounts use key auth only, since they reconnect when no one is there to type a password,
 and trust a host through the admin's `~/.ssh/known_hosts` or a `hostkey=SHA256:…` pin.
+
+An sftp mount's nodes belong to the administrator, whoever makes it, unless `uid` and `gid` say
+otherwise, with the server's permission bits. Its `groups`, `read` and `write` options replace those
+bits with an access list of the groups they name, the same for every node (`SftpStore`). A group in
+`groups` may read, and its admins write although the administrator owns the nodes: each carries the
+groups in `Ownership.adminsWrite`, which `groupAdminGrant` reads. It is said of a mount's nodes only and
+never stored, so a copy elsewhere does not have it.
 
 The node a mount stands on cannot be removed or moved while the mount is there: `unlink` (so
 `rm`, also `rm -r` above it), a `rename` onto it, and a `rename` of it or of anything above it
@@ -280,13 +293,25 @@ name, `session-<name>`, on the access it opens with and keeps it through `login`
 share link; an SSH connection is `ssh-<connection id>`, its shells and SFTP included) and the write it was set off by
 (`Access.cause`), the node's id, type and path (and for a
 move the old path), and the values that changed: attrs as `{ from, to }` on update, all attrs on
-create and on delete — enough to see and restore what a node held — and
-`mode`/`uid`/`gid`/`tier`/`softlink` on update. An update that changed none of these (a setup step
+create and on delete, and `mode`/`uid`/`gid`/`acl`/`tier`/`softlink` on update and on delete — so a
+delete holds enough to see and restore what a node was, where a link led included. An update that changed none of these (a setup step
 re-applying the mode a directory already has, which the primary's boot did for every staging
 directory) leaves no record. A value over 8 KiB serialised is kept as its size. Ids are monotonic ULIDs, so id order
 is write order. `session` and `tty` writes are not recorded. Pool, queue, log and track content
 and mount/unmount leave no record; a file's content write does, as the size/`sha256` update it
 ends in.
+
+A command whose writes belong together, such as one filing of a member's photos, makes a ULID for them
+and works through `cmd.forDecision(id)`: its `access`, and every command run with its `execute`,
+carry the id as `Access.decision`, and each record keeps it. `audit --decision <id>`
+(`AuditQuery.decision`) then reads all of it back, oldest first with `--after`; `AuditQuery.nodeIds` reads what else was done to
+the nodes it touched, all of them in one query. No option, variable or stored session gives a write an id. The id says
+what a write was made under, not that the command chose it: a script it runs is run in the caller's shell, with the caller's
+functions and `PATH`, so what those do there, in the background too, has the id as well, made with the caller's own access.
+Whoever undoes a decision with more access than the caller's judges each record by that. `runas` starts a session of its own,
+so what it runs is not part of the decision. What follows from a write with the writer's access has the id beside the write
+itself: links re-pointed after a move, and what a folder moved into a hidden one holds. The access given to the links to what
+was hidden is written without it.
 
 Pipeline steps write as admin, so their records say uid 0, and what they carry instead is where
 the write came from. Every VFS event names the record its node's write left (`NodeEvent.auditId`,
@@ -749,10 +774,10 @@ old name, and still leads to the node, where the caller may not write its folder
 the new name already, and inside the moved tree. The events follow the commit: per move
 `moved`, per parent one `child-detached` and one `child-attached`, per link `updated`. A move that refuses — into its
 own subtree, onto a name another move in its chunk takes or leaves, onto a taken name with
-`failIfExists`, from a source that is gone — fails alone, before anything is written; a source that
+`failIfExists`, from a source that is gone, of a node its own `guard` refuses — fails alone, before anything is written; a source that
 is gone while its destination is there is a move an earlier call made (`already`), so a cut-short
 call can be made again. Moves inside a mount go to that mount's VFS, and a move between stores
-falls back to `rename`'s copy. The links another store holds, and those to a node moved between
+copies the tree and removes the source, as `rename` does. The links another store holds, and those to a node moved between
 stores, are re-pointed after the last chunk by the outermost VFS, the one that reaches every store,
 through `findLinksUnder` and `updateEach`.
 
@@ -770,7 +795,10 @@ directory, and report it with the target it resolves to.
 
 `updateEach(access, changes)` is `update` with a change of its own per node, batched as
 `updateMany` is, in three statements per batch (`updateNodesEach`); a batch ends before a node it
-already changes, so two changes to one node are made in order. Both find the paths that share a
+already changes, so two changes to one node are made in order. A change here, like a move of
+`renameMany`, may bring a `guard`: it is handed the node as read under its lock, and a throw refuses
+that one alone, so what was decided on a node looked at earlier is not done to one that has changed or
+been replaced since. `updateEach` and `renameMany` find the paths that share a
 directory together: the directory resolved once, and the edges they name and those nodes read in one
 statement each, here or in the VFS mounted there; a path onto a mount point or a softlink to follow,
 or that is not there, is resolved alone. `unlinkMany(access, paths)` removes
@@ -1134,7 +1162,7 @@ stdin to stdout. `tail -c` and `head -c` write bytes, not decoded text, so
 | vfs        | `mount` (`--save`, `-a`), `unmount`, `resolve-id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | mod        | `mod-setup`, `mod-list`, `mod-info`, `mod-remove`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | utils      | `grep`, `jq`, `head`, `tail`, `sort`, `uuid`, `date`, `env`, …                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| remote     | `ssh`, `scp`, `ssh-keygen`, `ssh-copy-id` (admin and members of group `ssh`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| remote     | `ssh`, `scp`, `sftp-ls`, `ssh-keygen`, `ssh-keyscan`, `ssh-copy-id` (admin and members of group `ssh`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | job        | `detach` (also `detach --list`), `nohup` — `jobs`, `wait`, `kill`, `disown`, `fg` and `bg` are bash-executor builtins over `Shell.jobs`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | system     | `top`, `ps`, `who`, `host-metrics`, `df`, `system-info`, `dmesg`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | completion | `completion-path`, `completion-arg`, `completion-commands`, `completion-subcommand`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1258,7 +1286,8 @@ group's `admins` directory, made like `users` (the administrator's, `0750`, the 
 gids among the session's `gids` whose admin the account is as `access.adminGids` (never `admin` or
 `guest`), `storedAccess` keeps only those among `gids`, and `verifyAccess`'s last step grants such an
 access write — never execute — where the node's group bits or an access-list entry give one of them
-read, unless the administrator (uid 0) owns the node (`groupAdminGrant`): the system's folders,
+read, unless the administrator (uid 0) owns the node (`groupAdminGrant`) and it does not name the
+group in `adminsWrite`, as a mount's do: the system's folders,
 `/etc/users`, `/etc/groups/<g>/users` and `admins`, `/home`, `/var/logs` among them, grant groups
 read and are never written through the role. Since an admin is a member and passes where the group
 passes, reach and its stored formulas do not change. `group-add-member [--admin]`, `group-set-role`
@@ -2110,8 +2139,9 @@ creation, expiration and termination extensions, as the session cookie signs in 
 app's token in `Authorization: Bearer`, as the account the phone was paired as; the guest is refused.
 A `POST` names the folder (`dir`), the name (`filename`) and the file's time (`mtime`) in
 `Upload-Metadata`, and is refused before a byte is sent when the folder is missing or not the
-sender's to write, or when the account's unfinished uploads would pass `CFG_UPLOAD_SPOOL_GB`. Each
-upload is a file of its own in the spool, `/var/spool/uploads/<uid>/<ulid>`, the administrator's
+sender's to write, or when the file alone is larger than `CFG_UPLOAD_SPOOL_GB`. One that fits only once
+the account's other unfinished uploads have arrived is answered 429, and the page asks again until there is
+room, for up to six hours (`tus-upload.ts`). Each upload is a file of its own in the spool, `/var/spool/uploads/<uid>/<ulid>`, the administrator's
 alone (mode 0700, made at boot), with what it is for in `attrs.upload`; a `PATCH` appends to it as
 the administrator, and what arrived before a body broke off is kept, so the offset a `HEAD` answers
 is the spool file's size. One request at a time writes an upload (`Uploads`, per server): a request
@@ -2253,7 +2283,7 @@ upload is; a write over a frozen file, or a rename of another file onto it, is r
 
 ### Outbound SSH — [src/lib/ssh/](../src/lib/ssh/)
 
-`ssh`, `scp`, `ssh-copy-id` and the sftp mount connect out as an EiN user through `connectSsh`,
+`ssh`, `scp`, `sftp-ls`, `ssh-copy-id` and the sftp mount connect out as an EiN user through `connectSsh`,
 on the `ssh2-ts` client. What OpenSSH keeps in `~/.ssh` is kept in the user's home in the VFS:
 identities (`id_ed25519`, `id_ecdsa`, `id_rsa`, offered in turn through an in-process agent, a
 passphrase asked for only once the server accepts that key), and `known_hosts` in OpenSSH's
@@ -2264,7 +2294,9 @@ since a connection reaches whatever the host can. `ssh` relays the terminal in r
 why these are core builtins: `@ein/client` does not give module commands raw mode or resize.
 `~/.ssh/config` is read for the settings EiN acts on (`readSshConfig`; the command line wins).
 `scp` works over SFTP and writes a file copied in as an upload does, so the pipelines take it in;
-`-p` carries a file's modification time as its `writtenAt`.
+`-p` carries a file's modification time as its `writtenAt`. `sftp-ls` lists a folder there, connecting
+with the same settings an sftp mount takes. `ssh-keyscan` shows a server's host key (`scanHostKey`), and
+that the server has only SHA-1 algorithms, which are otherwise never offered unasked.
 
 ### The session cookie
 

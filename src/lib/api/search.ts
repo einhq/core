@@ -121,6 +121,10 @@ export type SearchHit = {
   duration?: number;
   stackCount?: number;
   description?: string;
+  /** With `--fields cover`: the path of its cover picture, when it has one the caller may read. */
+  cover?: string;
+  /** With `--attrs`: those of the attrs asked for that it has, by the names they were asked by. */
+  attrs?: Record<string, unknown>;
   /**
    * Seconds into an audio or video file where the words that matched are said, when its
    * transcript is one of the channels that found it. Lets a caller open at those words.

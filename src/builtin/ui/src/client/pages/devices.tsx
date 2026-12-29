@@ -1,48 +1,42 @@
-import { Alert, Badge, Box, Stack } from '@mantine/core';
+import { Alert, Text } from '@mantine/core';
 import {
-  BrowseEntityCard,
+  BrowsePage,
+  type BrowseView,
   CardGrid,
+  DeviceCard,
   EmptyState,
-  EntityCard,
-  EntityDetailHeader,
   HeaderChoice,
   HeaderChoices,
-  HeaderFilterBar,
   HeaderStats,
   ListFilterInput,
+  NameList,
   PageLoader,
   RoutePanel,
+  Shelf,
   TablerIcon,
 } from '@ein/ui/components';
-import { countOf, matchesText } from '@ein/ui/lib';
+import { compareNames, countOf, matchesText } from '@ein/ui/lib';
 import { usePersistedState, usePolledCommand, useUrlParam } from '@ein/ui/hooks';
 import { panelRoute, panelsOf } from '@ein/ui/signals';
 import type { DeviceSummary } from '@ein/api';
 import { useMemo } from 'react';
+import { devicePicture } from '../components/Devices/DeviceCard.tsx';
+import { deviceClassLook } from '../lib/device-classes.ts';
 import { readingText } from '../lib/device-format.ts';
 
 type Scope = 'all' | 'online';
 type DeviceSort = 'name' | 'recent';
 
-/** A device's battery as a card says it: `Battery 54 %, charging`. */
-const batteryText = (battery: NonNullable<DeviceSummary['battery']>): string => `Battery ${readingText(battery.level, '%')}${battery.charging ? ', charging' : ''}`;
-
-/** What a card says under a device's name: its main value, else what it is; and its battery. */
-const descriptionOf = (device: DeviceSummary): string =>
-  [
-    device.main ? `${device.main.label}: ${readingText(device.main.value, device.main.unit)}` : [device.manufacturer, device.model].filter(Boolean).join(' '),
-    device.battery ? batteryText(device.battery) : '',
-  ].filter(Boolean).join(' · ');
-
-/** A frame of a camera's smallest stream, for its card; the page polls `devices`, which keeps it current enough. */
-const pictureUrl = (device: DeviceSummary, at: string): string | undefined =>
-  device.picture ? `/file/dev/${encodeURIComponent(device.name)}/${encodeURIComponent(device.picture)}?at=${at}` : undefined;
+/** The devices of each class, the class with most of them first. */
+const byClass = (devices: readonly DeviceSummary[]): { title: string; devices: DeviceSummary[] }[] =>
+  [...Map.groupBy(devices, (device) => deviceClassLook(device.class).title)]
+    .map(([title, of]) => ({ title, devices: of }))
+    .toSorted((a, b) => b.devices.length - a.devices.length || compareNames(a.title, b.title));
 
 /**
- * Every device under `/dev` the reader may see, as cards: online or not, its main value, its
- * battery, and a camera's picture. The
- * header carries the modules' `devices.header` panels, beside the filters: the devices module's hosts
- * found on the network.
+ * Every device under `/dev` the reader may see: a shelf for each class of them, all of them as cards
+ * with what each reads now, or as a list. The header carries the modules' `devices.header` panels,
+ * beside the filters: the devices module's hosts found on the network.
  */
 export default function DevicesPage() {
   const [search, setSearch] = useUrlParam('q');
@@ -59,78 +53,82 @@ export default function DevicesPage() {
       matchesText([device.label, device.name, device.class, device.model, device.manufacturer], search)
     );
     if (sortBy === 'recent') return matching.toSorted((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
-    return matching.toSorted((a, b) => a.label.localeCompare(b.label));
+    return matching.toSorted((a, b) => compareNames(a.label, b.label));
   }, [devices, scope, search, sortBy]);
   const online = devices.filter((device) => device.online === true).length;
 
-  return (
-    <Box>
-      <EntityDetailHeader
-        title='Devices'
-        pattern='device'
-        meta={!loading && <HeaderStats items={[countOf(devices.length, 'device', 'devices'), `${online} online`]} />}
-        flowContent
-        controls={
-          <HeaderFilterBar input={<ListFilterInput value={search} onChange={setSearch} what='devices' />}>
-            {panelsOf('devices.header').map((panel) => <RoutePanel key={panel.id} path={panelRoute(panel)} loading={null} failed={null} />)}
-            <HeaderChoices>
-              <HeaderChoice
-                label='Show'
-                variant='segmented'
-                value={scope}
-                onChange={(next) => setScope(next as Scope)}
-                options={[
-                  { label: 'All', value: 'all', icon: <TablerIcon name='plug' size={18} /> },
-                  { label: 'Online', value: 'online', icon: <TablerIcon name='wifi' size={18} /> },
-                ]}
-              />
-              <HeaderChoice
-                label='Sort'
-                value={sortBy}
-                onChange={(next) => setSortBy(next as DeviceSort)}
-                options={[
-                  { value: 'name', label: 'Name (A-Z)', icon: <TablerIcon name='sort-ascending-letters' size={18} /> },
-                  { value: 'recent', label: 'Latest value', icon: <TablerIcon name='clock' size={18} /> },
-                ]}
-              />
-            </HeaderChoices>
-          </HeaderFilterBar>
-        }
-      />
+  const card = (device: DeviceSummary) => <DeviceCard device={device} readAt={readAt} />;
+  const keyOf = (device: DeviceSummary) => device.name;
 
-      <Box px='md' py='lg'>
-        <Stack gap='lg'>
-          {error && <Alert icon={<TablerIcon name='alert-circle' size={16} />} color='red'>{error.message}</Alert>}
-          {loading && !data ? <PageLoader /> : (
-            <>
-              <CardGrid items={shown} itemKey={(device) => device.name} textParts={(device) => ({ description: Boolean(descriptionOf(device)), badges: true })}>
-                {(device) => {
-                  const card = {
-                    title: device.label,
-                    description: descriptionOf(device),
-                    kind: 'device',
-                    href: `/devices/${encodeURIComponent(device.name)}`,
-                    badges: (
-                      <>
-                        {device.online === true && <Badge size='xs' variant='light' color='green'>online</Badge>}
-                        {device.online === false && <Badge size='xs' variant='light' color='red'>offline</Badge>}
-                        {device.class && <Badge size='xs' variant='light' color='orange'>{device.class}</Badge>}
-                        <Badge size='xs' variant='light' color='gray'>{countOf(device.endpoints, 'endpoint', 'endpoints')}</Badge>
-                      </>
-                    ),
-                  } as const;
-                  return device.picture ? <EntityCard {...card} coverUrl={pictureUrl(device, readAt)} /> : <BrowseEntityCard {...card} />;
-                }}
-              </CardGrid>
-              {devices.length === 0 && (
-                <EmptyState title='No devices yet'>
-                  Devices appear here when a driver finds them, or when someone makes one with device-create.
-                </EmptyState>
-              )}
-            </>
-          )}
-        </Stack>
-      </Box>
-    </Box>
+  const body = (view: BrowseView) => {
+    if (loading && !data) return <PageLoader />;
+    if (data && devices.length === 0) {
+      return (
+        <EmptyState title='No devices yet'>
+          Devices appear here when a driver finds them, or when someone makes one with device-create.
+        </EmptyState>
+      );
+    }
+    if (data && shown.length === 0) return <Text c='dimmed' ta='center' py='xl'>{search ? 'No devices found' : 'No device is online'}</Text>;
+    if (view === 'start') {
+      return byClass(shown).map(({ title, devices }) => <Shelf key={title} title={title} total={devices.length} items={devices} itemKey={keyOf}>{card}</Shelf>);
+    }
+    if (view === 'cards') return <CardGrid items={shown} itemKey={keyOf}>{card}</CardGrid>;
+    return (
+      <NameList
+        items={shown}
+        itemKey={keyOf}
+        line={(device) => ({
+          name: device.label,
+          href: `/devices/${encodeURIComponent(device.name)}`,
+          fact: device.online === false ? 'offline' : device.main && `${device.main.label} ${readingText(device.main.value, device.main.unit)}`,
+          coverUrl: devicePicture(device, readAt),
+        })}
+        column={330}
+      />
+    );
+  };
+
+  return (
+    <BrowsePage
+      title='Devices'
+      pattern='device'
+      meta={<HeaderStats items={loading ? undefined : [countOf(devices.length, 'device', 'devices'), `${online} online`]} />}
+      narrowed={Boolean(search)}
+      input={<ListFilterInput value={search} onChange={setSearch} what='devices' />}
+      choices={
+        <>
+          {panelsOf('devices.header').map((panel) => <RoutePanel key={panel.id} path={panelRoute(panel)} loading={null} failed={null} />)}
+          <HeaderChoices>
+            <HeaderChoice
+              label='Show'
+              variant='segmented'
+              value={scope}
+              onChange={(next) => setScope(next as Scope)}
+              options={[
+                { label: 'All', value: 'all', icon: <TablerIcon name='plug' size={18} /> },
+                { label: 'Online', value: 'online', icon: <TablerIcon name='wifi' size={18} /> },
+              ]}
+            />
+            <HeaderChoice
+              label='Sort'
+              value={sortBy}
+              onChange={(next) => setSortBy(next as DeviceSort)}
+              options={[
+                { value: 'name', label: 'Name (A-Z)', icon: <TablerIcon name='sort-ascending-letters' size={18} /> },
+                { value: 'recent', label: 'Latest value', icon: <TablerIcon name='clock' size={18} /> },
+              ]}
+            />
+          </HeaderChoices>
+        </>
+      }
+    >
+      {(view) => (
+        <>
+          {error && <Alert icon={<TablerIcon name='alert-circle' size={16} />} color='red' mb='lg'>{error.message}</Alert>}
+          {body(view)}
+        </>
+      )}
+    </BrowsePage>
   );
 }

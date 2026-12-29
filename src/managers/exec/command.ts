@@ -96,6 +96,14 @@ export interface Command {
    */
   execute(script: string, opts?: { timeoutMs?: number; stdin?: string }): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }>;
   /**
+   * This command as it acts for the decision `decision`, a ULID the caller made (`Access.decision`):
+   * its `access`, and what it runs with `execute` and `executeInline`, record that id with every
+   * write. With `cause`, the id of an audit record, the writes also say what they were made because of.
+   * A script run
+   * with `executeInline` is then run in a subshell. The rest is this command itself.
+   */
+  forDecision(decision: string, cause?: string): Command;
+  /**
    * Run a script in this command's context, its output the command's. Its stdin is the command's,
    * or with `terminalStdin` the terminal's input; without a terminal (no `hasTerminal`) that is refused.
    */

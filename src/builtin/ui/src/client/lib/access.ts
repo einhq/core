@@ -13,7 +13,7 @@ export type AccessIds = {
 };
 
 /** A node's mode, owner and group, and the access list a listing carries with them. */
-export type NodeAccessProps = NodeOwnership & { acl?: { mode: number; uid?: number; gid?: number }[] };
+export type NodeAccessProps = NodeOwnership;
 
 export type AccessBit = 'r' | 'w' | 'x';
 
@@ -35,7 +35,7 @@ export const writesNothing = (access: AccessIds | null): boolean => isGuest(acce
  * `verifyAccess` decides it: owner, group and other bits, then the access
  * list, whose entries carry their bits where other's are, and never write
  * for the guest nor for a sign-in shown as a group (`writesNothing`); a group's admin writes what the group may read, unless the
- * administrator owns it. Only a guide for
+ * administrator owns it and it does not name the group (`adminsWrite`). Only a guide for
  * what to offer — the server still checks every call.
  */
 export function canAccess(node: NodeAccessProps, access: AccessIds | null, bit: AccessBit): boolean {
@@ -52,8 +52,8 @@ export function canAccess(node: NodeAccessProps, access: AccessIds | null, bit: 
       (entry.mode & (1 << shift)) !== 0
     )
   ) return true;
-  const admins = access.adminGids ?? [];
-  if (bit !== 'w' || admins.length === 0 || node.uid === ADMIN_UID) return false;
+  const admins = (access.adminGids ?? []).filter((gid) => node.uid !== ADMIN_UID || node.adminsWrite?.includes(gid));
+  if (bit !== 'w' || admins.length === 0) return false;
   const read = SHIFT.r;
   return (admins.includes(node.gid) && (node.mode & (1 << (read + 3))) !== 0) ||
     (node.acl ?? []).some((entry) => entry.gid !== undefined && admins.includes(entry.gid) && (entry.mode & (1 << read)) !== 0);

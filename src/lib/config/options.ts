@@ -478,7 +478,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     default: '20',
     label: 'Unfinished uploads per account (GB)',
     description:
-      'How much an account may have on its way in pieces at once: the sizes of its uploads that have begun and not yet arrived whole. An upload that would go past it is refused before it starts.',
+      'How much an account may have on its way in pieces at once: the sizes of its uploads that have begun and not yet arrived whole. An upload that would go past it waits for the ones before it, and a file larger than this cannot be uploaded.',
     group: 'Storage',
   },
   {

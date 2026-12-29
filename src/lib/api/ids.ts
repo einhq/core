@@ -13,6 +13,8 @@ export type NodeOwnership = {
   gid: number;
   /** The node's access list, when it has one: grants on top of the mode bits, to a user — a share link's among them — or a group. */
   acl?: { mode: number; uid?: number; gid?: number }[];
+  /** The groups whose admins write it though the administrator owns it: those a mount is for (`mount`'s `groups` option). */
+  adminsWrite?: GroupId[];
 };
 
 export type NodeId = string;

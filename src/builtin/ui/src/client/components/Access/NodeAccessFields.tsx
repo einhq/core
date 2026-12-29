@@ -2,17 +2,18 @@ import { Alert, Badge, Group, Stack, Text } from '@mantine/core';
 import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NodeAccess } from '../../hooks/useNodeAccess.ts';
-import { buildShareCommand, defaultDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
-import { nounOf, shareLinkOf } from '../../signals/module-ui.ts';
+import { allDraft, buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import { shareLinkOf } from '../../signals/module-ui.ts';
+import { nounOf } from '../../signals/node-types.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
-import { AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
+import { ACCESS_ALL_EXPLAIN, AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
 import { ExceptionsSection } from './ExceptionsSection.tsx';
 import { LinkSection } from './LinkSection.tsx';
 
 /**
  * Who has access to a node (`useNodeAccess`), for the access dialog and the Access tab of a node's
- * edit dialog, whose Save writes it. Presets set the rows to the configured default access, to the
- * owner alone, or to what holds the node.
+ * edit dialog, whose Save writes it. Presets set the rows to the configured default access, to
+ * everyone with an account, to the owner alone, or to what holds the node.
  */
 export function NodeAccessFields({ access }: { access: NodeAccess }) {
   const you = useAccessIds();
@@ -35,9 +36,12 @@ export function NodeAccessFields({ access }: { access: NodeAccess }) {
     chosen: !follow && buildShareCommand(path, to) === buildShareCommand(path, draft),
     choose: () => access.setDraft(to),
   });
+  // From the node as it is stored, not from a draft that gives it to another owner.
+  const stored = { ...openingDraft(info), hide: draft.hide };
   const presets = [
     preset('Default', defaultExplain(info), defaultDraft(info)),
-    preset('Private', 'Only the owner can see it', privateDraft(draft)),
+    preset('All', ACCESS_ALL_EXPLAIN, allDraft(stored, info.groups)),
+    preset('Private', 'Only the owner can see it', privateDraft(stored)),
     ...(holder ? [{ label: `Same access as the ${holderNoun}`, explain: `As “${holder.title}” is, and changed with it`, chosen: follow, choose: access.followHolder }] : []),
   ];
 

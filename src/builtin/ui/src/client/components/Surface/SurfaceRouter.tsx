@@ -2,6 +2,9 @@ import { Box, Center, Modal } from '@mantine/core';
 import { useWindowEvent } from '@mantine/hooks';
 import { useSignals } from '@preact/signals-react/runtime';
 import {
+  asidePath,
+  comeBack,
+  endAside,
   fullscreenBesideDrawer,
   fullscreenPath,
   leaveFullscreen,
@@ -9,6 +12,7 @@ import {
   openFullscreen,
   routeBase,
   shellChildRoutes,
+  stepAside,
   type SurfaceKind,
   underBase,
 } from '@ein/ui/signals';
@@ -110,13 +114,26 @@ function FullscreenFrame({ children }: { children: ReactNode }) {
     const timer = globalThis.setTimeout(() => setSliding(false), DRAWER_SLIDE_MS);
     return () => globalThis.clearTimeout(timer);
   }, [sliding, besideBefore]);
+  // A dialog it opened over has the keys again once it is gone or aside: Escape reaches the dialog only
+  // from inside.
+  useLayoutEffect(() => {
+    const before = document.activeElement;
+    if (surface.aside || !(before instanceof HTMLElement) || !before.closest('[aria-modal="true"]')) return;
+    return () => {
+      // Once the frame has let go of it.
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (before.isConnected && (!now || now === document.body || now.closest('[inert]'))) before.focus({ preventScroll: true });
+      });
+    };
+  }, [surface.aside]);
   // Escape closes it unless the route has taken the key itself (the lightbox closes a layer
   // over it first, and its hotkey prevents the default) or it is typed into a field. Mantine's
   // own handler would know neither, and would close the route under a layer. The page's hotkeys
   // listen where the route's do, so a page binds Escape without preventing it, or the key is lost
   // while the route is still loading.
   useWindowEvent('keydown', (event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !typingIn(event.target)) surface.close();
+    if (!surface.aside && event.key === 'Escape' && !event.defaultPrevented && !typingIn(event.target)) surface.close();
   });
   return (
     <Modal
@@ -126,7 +143,11 @@ function FullscreenFrame({ children }: { children: ReactNode }) {
       fullScreen
       withCloseButton={false}
       padding={0}
-      trapFocus={beside === null}
+      // Aside, the same frame stays, for its route to run on: drawn, as a video that is not may be paused, but not seen.
+      inert={surface.aside}
+      style={surface.aside ? { opacity: 0, pointerEvents: 'none' } : undefined}
+      lockScroll={!surface.aside}
+      trapFocus={beside === null && !surface.aside}
       removeScrollProps={{ shards: [...document.querySelectorAll<HTMLElement>(beside === null ? `.${FLOAT_LAYER}` : `.mrx-drawer-aside, .${FLOAT_LAYER}`)] }}
       // One below the `shell.float` layer (`FloatHost`), which floats over it and under a dialog.
       zIndex='calc(var(--mantine-z-index-modal) - 2)'
@@ -241,16 +262,22 @@ function StartedRouter({ router }: { router: DataRouter }) {
  * route context are hidden from this one, which would otherwise refuse to nest and resolve
  * against them.
  *
+ * One that has stepped aside (`aside`) moves without the page: to another film, say. Leaving the
+ * route ends it.
+ *
  * `path` may change under a surface that stays open (Back and Forward between two pictures):
  * the router follows it rather than being made again.
  */
-export function SurfaceRouter({ kind, path, onClose, placeholders = NO_PLACEHOLDERS }: {
+export function SurfaceRouter({ kind, path, onClose, aside = false, placeholders = NO_PLACEHOLDERS }: {
   kind: Exclude<SurfaceKind, 'page'>;
   path: string;
   onClose: () => void;
+  aside?: boolean;
   placeholders?: PanelPlaceholders;
 }) {
   const firstPath = useRef(path);
+  const asideRef = useRef(aside);
+  asideRef.current = aside;
   // `createMemoryRouter`'s router, not yet started: `StartedRouter` starts it.
   const router = useMemo(() => {
     const routes: RouteObject[] = [
@@ -277,6 +304,11 @@ export function SurfaceRouter({ kind, path, onClose, placeholders = NO_PLACEHOLD
     return router.subscribe((state) => {
       const target = state.navigation.location ?? state.location;
       const to = `${target.pathname}${target.search}${target.hash}`;
+      if (asideRef.current) {
+        if (!underBase(target.pathname, base)) endAside();
+        else if (!state.navigation.location) asidePath.value = to;
+        return;
+      }
       if (kind === 'dialog' ? target.pathname === start : underBase(target.pathname, base)) {
         if (kind === 'fullscreen' && !state.navigation.location && to !== fullscreenPath.peek()) openFullscreen(to);
         return;
@@ -305,7 +337,9 @@ export function SurfaceRouter({ kind, path, onClose, placeholders = NO_PLACEHOLD
       navigatePage(to);
       if (kind === 'dialog') onClose();
     },
-  }), [kind, onClose]);
+    aside,
+    ...(kind === 'fullscreen' ? { stepAside, comeBack } : {}),
+  }), [kind, onClose, aside]);
 
   const routed = (
     <UNSAFE_LocationContext.Provider value={null as never}>

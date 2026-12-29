@@ -1281,7 +1281,8 @@ export class Shell implements TtyIf {
       if (opts.env) ctx.setLocalEnv(opts.env);
       if (opts.attribution || opts.onProgress || opts.onWrite) {
         const run: ScriptRun = { ...scriptRunOf(ctx) };
-        if (opts.attribution) run.attribution = opts.attribution;
+        // What the caller's run is attributed to stays where this one says nothing: a step's decision is still the step's.
+        if (opts.attribution) run.attribution = { ...run.attribution, ...opts.attribution };
         if (opts.onProgress) run.onProgress = opts.onProgress;
         if (opts.onWrite) run.onWrite = opts.onWrite;
         ctx.setHostData(run);

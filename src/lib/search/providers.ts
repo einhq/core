@@ -3,13 +3,9 @@
  * `--kinds`, that they find something, and what.
  */
 
-import { dirname } from '@std/path';
-import { ExecContext } from '@ein/bash-executor';
 import type { Command } from '../../managers/exec/command.ts';
-import { commandsNamed, isSharedDir, lookupCommandPath } from '../../managers/shell/command-lookup.ts';
-import { NODE_TYPE_COMMAND } from '../../vfs/types/command.ts';
-import { BIN_PATH, CORE_BIN_PATH } from '../paths.ts';
-import { shq } from '../shell-quote/mod.ts';
+import { commandsNamed, lookupCommandPath } from '../../managers/shell/command-lookup.ts';
+import { answersForAll, runShared } from './run-for-all.ts';
 import { isKind, type Kind } from './filters.ts';
 
 /** What a `search-*` command answers to `--kinds`. One that names no kind is not a provider. */
@@ -35,8 +31,11 @@ type ProviderAnswer = {
   likeLabel: boolean;
 };
 
-/** A provider by its command's name, and what it answered. */
-export type Provider = ProviderAnswer & { name: string };
+/**
+ * A provider by its command's name, and what it answered. `sharedPath` is where its command is when
+ * what it finds may be shared between callers (`answersForAll`): run it there, with `runForAll`.
+ */
+export type Provider = ProviderAnswer & { name: string; sharedPath?: string };
 
 /**
  * What core's and the modules' `search-*` commands in TypeScript answered, by the command's path,
@@ -66,58 +65,23 @@ const readAnswer = (ran: { code: number; stdout: string }): ProviderAnswer | und
 };
 
 /**
- * Whether the command at `path` answers the same whoever asks: core's, or a module's `#!ts`. A
- * script in bash runs in the caller's shell, whose builtins they may have turned off (`enable -n`),
- * and a command outside the shared directories is the caller's own.
- */
-const answersForAll = async (cmd: Command, path: string): Promise<boolean> => {
-  if (!isSharedDir(dirname(path))) return false;
-  try {
-    if ((await cmd.sys.vfs.get(cmd.access, path)).type === NODE_TYPE_COMMAND) return true;
-    const handle = await cmd.sys.vfs.open(cmd.access, path, { mode: 'r' });
-    try {
-      return /^#!ts\r?\n/.test(new TextDecoder().decode(await handle.read(6)));
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    // Closed to the caller: running it says so.
-    return false;
-  }
-};
-
-/**
- * Ask the command at `path` by that path, with none of the caller's functions, aliases, variables
- * or `PATH`, which would otherwise decide an answer kept for everyone.
- */
-const askForAll = async (cmd: Command, path: string): Promise<{ code: number; stdout: string }> => {
-  const { ctx: callers, tty } = cmd.opts;
-  const ctx = new ExecContext();
-  ctx.setEnv({ ...tty.launchEnv, PATH: [dirname(path), CORE_BIN_PATH, BIN_PATH].join(':'), JSON_OUTPUT: '1' });
-  ctx.setCwd('/');
-  ctx.setHostData(callers.getHostData());
-  ctx.redirectStdin(callers.getStdin());
-  ctx.redirectStdout(callers.getStdout());
-  ctx.redirectStderr(callers.getStderr());
-  return await tty.runAndCapture(`${shq(path)} --kinds`, ctx, { signal: cmd.interruptSignal });
-};
-
-/**
  * What `name` answers to `--kinds`, or `undefined` when it gives no answer. Only an answer that
  * holds for everyone (`answersForAll`) is kept; any other command is asked each time.
  * A probe that failed or was hung up with its search says nothing lasting, and is asked again.
  */
-const answerOf = async (cmd: Command, name: string): Promise<ProviderAnswer | undefined> => {
+const answerOf = async (cmd: Command, name: string): Promise<ProviderAnswer & { sharedPath?: string } | undefined> => {
   const path = await lookupCommandPath(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', name);
   if (!path) return undefined;
   const kept = sharedAnswers.get(path);
-  if (kept) return kept;
+  if (kept) return { ...kept, sharedPath: path };
   if (!await answersForAll(cmd, path)) return readAnswer(await cmd.execute(`JSON_OUTPUT=1 ${name} --kinds`));
 
-  const answer = readAnswer(await askForAll(cmd, path));
+  const { HOME: _home, USER: _user, ...deployed } = cmd.launchEnv;
+  const answer = readAnswer(await runShared(cmd, path, '--kinds', deployed));
   if (cmd.interrupted) return undefined;
-  if (answer) sharedAnswers.set(path, answer);
-  return answer;
+  if (!answer) return undefined;
+  sharedAnswers.set(path, answer);
+  return { ...answer, sharedPath: path };
 };
 
 /** Every `search-*` command on the caller's `PATH`, provider or not. */

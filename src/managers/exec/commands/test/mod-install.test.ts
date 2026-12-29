@@ -588,6 +588,10 @@ Deno.test({ name: 'mod-install', sanitizeResources: false, sanitizeOps: false },
         ['sail', ['keel', 'mast'], []],
       ]);
       assertEquals(await toGil(), [['keel', ['mast'], []], ['mast', ['keel'], []]]);
+      // It is published for anyone to find, but only someone who may use it is told that it is installed.
+      const found = async (shell: typeof client) => (await shell.execString('mod-search sail', { json: false })).split('\n').find((each) => each.startsWith('sail'));
+      assertStringIncludes((await found(client)) ?? '', '[installed');
+      assertEquals((await found(gil))?.includes('installed'), false);
       // Nor when its repository does not answer.
       const repository = forge.repositories.get('acme/module-sail')!;
       forge.repositories.delete('acme/module-sail');

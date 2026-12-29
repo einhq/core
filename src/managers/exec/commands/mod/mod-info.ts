@@ -1,18 +1,27 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { join } from '@std/path';
 import { mayUseModule, readModuleGroups } from '../../../../modules/audience.ts';
-import { MODULE_API_VERSION, type ModuleManifest, readManifests, readModJson } from '../../../../modules/mod.ts';
+import { MODULE_API_VERSION, readManifests, readModJson } from '../../../../modules/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import { CmdReturn } from '../../types.ts';
 
-/** Installed modules that list `name` as a dependency. */
-const dependentsOf = (name: string, manifests: Map<string, ModuleManifest>): string[] =>
-  [...manifests.values()]
-    .filter((other) => Object.hasOwn(other.dependencies ?? {}, name))
-    .map((other) => other.name)
-    .sort((a, b) => a.localeCompare(b));
+/** Installed modules that list `name` as a dependency, of those the caller may use. */
+const dependentsOf = async (cmd: Command, name: string): Promise<string[]> => {
+  const dependents: string[] = [];
+  for (const [other, manifest] of await readManifests(cmd.sys.vfs, cmd.access, cmd.env.MOD_PATH)) {
+    if (Object.hasOwn(manifest.dependencies ?? {}, name) && await mayUseModule(cmd.sys.vfs, cmd.access, other)) dependents.push(other);
+  }
+  return dependents.sort((a, b) => a.localeCompare(b));
+};
+
+/** How a dependency stands: the version installed, or that the caller may not use it, which says nothing of whether it is installed. */
+const dependencyState = async (cmd: Command, name: string): Promise<string> => {
+  if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) return 'kept to groups you are not in';
+  const manifest = await readModJson(cmd.sys.vfs, cmd.access, join(cmd.env.MOD_PATH, name));
+  return manifest ? `installed ${manifest.version}` : 'NOT INSTALLED';
+};
 
 export const modInfo = async (cmd: Command): CmdReturn => {
   const [name] = parseArgs(cmd.args)._;
@@ -51,7 +60,7 @@ export const modInfo = async (cmd: Command): CmdReturn => {
         const wwwDirs = await cmd.sys.vfs.children(cmd.access, join(modulePath, 'www'));
         webUis = wwwDirs.filter((d) => d.node.type === NODE_TYPE_DIRECTORY).map((d) => d.name);
       } catch { /* no www/ */ }
-      const usedBy = dependentsOf(manifest.name, await readManifests(cmd.sys.vfs, cmd.access, cmd.env.MOD_PATH));
+      const usedBy = await dependentsOf(cmd, manifest.name);
       await cmd.writeJSON({ ...manifest, commands, webUis, usedBy, ...(groups.length > 0 ? { groups } : {}) });
       return 0;
     }
@@ -75,9 +84,7 @@ export const modInfo = async (cmd: Command): CmdReturn => {
     if (deps.length > 0) {
       await cmd.write(`\nRequires modules:\n`);
       for (const [depName, range] of deps) {
-        const depManifest = await readModJson(cmd.sys.vfs, cmd.access, join(cmd.env.MOD_PATH, depName));
-        const state = depManifest ? `installed ${depManifest.version}` : 'NOT INSTALLED';
-        await cmd.write(`  ${depName} ${range} (${state})\n`);
+        await cmd.write(`  ${depName} ${range} (${await dependencyState(cmd, depName)})\n`);
       }
     }
 
@@ -102,7 +109,7 @@ export const modInfo = async (cmd: Command): CmdReturn => {
       }
     }
 
-    const usedBy = dependentsOf(manifest.name, await readManifests(cmd.sys.vfs, cmd.access, cmd.env.MOD_PATH));
+    const usedBy = await dependentsOf(cmd, manifest.name);
     if (usedBy.length > 0) {
       await cmd.write(`\nUsed by:     ${usedBy.join(', ')}\n`);
     }

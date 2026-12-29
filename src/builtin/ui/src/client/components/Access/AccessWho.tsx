@@ -31,6 +31,9 @@ export const defaultExplain = (info: AccessInfo, as = 'new things are'): string 
   return `${shared}, and owned by ${owner?.title ?? owner?.username ?? ownerName ?? `user ${uid}`}`;
 };
 
+/** Whom the All preset shares with. */
+export const ACCESS_ALL_EXPLAIN = 'Everyone with an account can see it';
+
 /** A choice that sets the whole draft at once. */
 type AccessPresetChoice = { label: string; explain: string; chosen: boolean; choose: () => void };
 

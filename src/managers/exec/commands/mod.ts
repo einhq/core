@@ -224,8 +224,10 @@ import { queuePeek } from './queue/queue-peek.ts';
 import { sshServer } from './ssh-server.ts';
 import { curl } from './remote/curl.ts';
 import { scp } from './remote/scp.ts';
+import { sftpLs } from './remote/sftp-ls.ts';
 import { sshCopyId } from './remote/ssh-copy-id.ts';
 import { sshKeygen } from './remote/ssh-keygen.ts';
+import { sshKeyscan } from './remote/ssh-keyscan.ts';
 import { ssh } from './remote/ssh.ts';
 import { abspath } from './utils/abspath.ts';
 import { detach } from './job/detach.ts';
@@ -410,8 +412,10 @@ export const COMMAND_NAMES: CmdFunction[] = [
   // Other machines
   ssh,
   scp,
+  sftpLs,
   curl,
   sshKeygen,
+  sshKeyscan,
   sshCopyId,
 
   // Other

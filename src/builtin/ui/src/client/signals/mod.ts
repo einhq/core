@@ -11,6 +11,7 @@ export * from './upload.ts';
 export * from './user.ts';
 export * from './nav.ts';
 export * from './module-ui.ts';
+export { nodeTypeLooks, nounOf, patternOf } from './node-types.ts';
 export { renditionTable } from './renditions.ts';
 export * from './surface.ts';
 export { type PageShown, pageShown, type PageSubject, shownNode } from './page-subject.ts';

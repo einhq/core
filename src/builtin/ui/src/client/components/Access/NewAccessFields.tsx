@@ -2,11 +2,12 @@ import { Alert, Select, Stack, Switch, Text } from '@mantine/core';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NewAccess } from '../../hooks/useNewAccess.ts';
-import { buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import { allDraft, buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { LINK_EXPIRIES } from '../../lib/share-link.ts';
-import { nounOf, shareLinkOfNew } from '../../signals/module-ui.ts';
+import { shareLinkOfNew } from '../../signals/module-ui.ts';
+import { nounOf } from '../../signals/node-types.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
-import { AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
+import { ACCESS_ALL_EXPLAIN, AccessSection, AccessWho, defaultExplain } from './AccessWho.tsx';
 
 /** How long a link works unless another time is chosen. */
 const DEFAULT_DAYS = 30;
@@ -32,7 +33,8 @@ export function NewAccessFields({ access }: { access: NewAccess }) {
   const presets = [
     ...(inherits ? [{ label: 'Usual', explain: `As a new ${noun} is, left as it is`, draft: opening }] : []),
     { label: 'Default', explain: defaultExplain(info, 'your new things are'), draft: defaultDraft(info) },
-    // From the node as it is made, not from a draft that gives it to another owner.
+    // All and Private start from the node as it is made, not from a draft that gives it to another owner.
+    { label: 'All', explain: ACCESS_ALL_EXPLAIN, draft: allDraft(openingDraft(info), info.groups) },
     { label: 'Private', explain: info.owner.uid === you ? 'Only you can see it' : 'Only the owner can see it', draft: privateDraft(openingDraft(info)) },
   ].map((preset) => ({ ...preset, chosen: same(preset.draft), choose: () => setDraft({ ...preset.draft, hide: draft.hide }) }));
 

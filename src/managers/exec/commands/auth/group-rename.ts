@@ -6,7 +6,7 @@ import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings, warnings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInMounts, renameInSettings, warnings } from './rename.ts';
 import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
 export const groupRename = async (cmd: Command): CmdReturn => {
@@ -36,6 +36,7 @@ export const groupRename = async (cmd: Command): CmdReturn => {
     const { lines, warn } = warnings(cmd);
     const settings = await renameInSettings(cmd, warn, 'group', from, to);
     const modules = await renameInModuleGroups(cmd, from, to);
+    await renameInMounts(cmd, from, to);
     const followed = await renameInModules(cmd, warn, 'group', from, to);
 
     if (cmd.json) await cmd.writeJSON({ from, groupname: to, gid, relinked, settings, modules, followed, warnings: lines } satisfies GroupRenamed);
@@ -51,7 +52,7 @@ groupRename.spec = {
   admin: true,
   effect: 'write' as const,
   description:
-    "Change a group's name: its home, its members, the links into them, the settings that name it, the modules kept to it and what modules keep by its name follow, and what is shared with it stays shared with it",
+    "Change a group's name: its home, its members, the links into them, the settings that name it, the modules kept to it, the saved mounts it may use and what modules keep by its name follow, and what is shared with it stays shared with it",
   args: [
     { name: 'groupname', type: 'group' as const, description: 'the group' },
     { name: 'new-name', type: 'string' as const, description: 'its new name, which no group or account has' },

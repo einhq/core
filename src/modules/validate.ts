@@ -281,6 +281,19 @@ const checkConfigOptions = (manifest: ModuleManifest): ValidationResult => {
 
 const ENV_KINDS = new Set(['deployment', 'session', 'path', 'system', 'option', 'pipeline']);
 const NODE_TYPE_CATEGORIES = new Set(['content', 'structure', 'system']);
+/** Mantine's palette, which the shell draws a kind's colour from. */
+const NODE_TYPE_COLORS = new Set(['gray', 'red', 'pink', 'grape', 'violet', 'indigo', 'blue', 'cyan', 'teal', 'green', 'lime', 'yellow', 'orange']);
+
+/** What a fact is said by (`NodeTypeFact`), and the second attr it may name. */
+const FACT_ATTRS: Record<string, string | undefined> = { when: 'until', born: 'died', minutes: undefined, text: undefined };
+
+/** Whether `fact` names one way to say something of a node, and attrs to read it off. */
+const isNodeTypeFact = (fact: unknown): boolean => {
+  if (typeof fact !== 'object' || fact === null) return false;
+  const [said, ...others] = Object.keys(fact);
+  if (!Object.hasOwn(FACT_ATTRS, said) || others.some((key) => key !== FACT_ATTRS[said])) return false;
+  return Object.values(fact).every((attr) => typeof attr === 'string' && /^\w+(\.\w+)*$/.test(attr));
+};
 
 /**
  * Check the node types and environment variables a module describes, and what it contributes.
@@ -314,6 +327,13 @@ export const checkReference = (manifest: ModuleManifest): ValidationResult => {
     else if (doc.noun !== undefined && (typeof doc.noun !== 'string' || !doc.noun)) warnings.push(`${manifest.name}: node type '${doc.type}': noun must be a word`);
     else if (doc.pattern !== undefined && (typeof doc.pattern !== 'string' || !doc.pattern)) {
       warnings.push(`${manifest.name}: node type '${doc.type}': pattern must be a pattern's name`);
+    } else if (doc.icon !== undefined && (typeof doc.icon !== 'string' || !doc.icon)) warnings.push(`${manifest.name}: node type '${doc.type}': icon must be an icon's name`);
+    else if (doc.color !== undefined && !NODE_TYPE_COLORS.has(doc.color)) {
+      warnings.push(`${manifest.name}: node type '${doc.type}': color must be one of ${[...NODE_TYPE_COLORS].join(', ')}`);
+    } else if (doc.facts !== undefined && !(Array.isArray(doc.facts) && doc.facts.every(isNodeTypeFact))) {
+      warnings.push(`${manifest.name}: node type '${doc.type}': each of facts must name an attr, as when (until), born (died), minutes or text`);
+    } else if (doc.coverWhole !== undefined && typeof doc.coverWhole !== 'boolean') {
+      warnings.push(`${manifest.name}: node type '${doc.type}': coverWhole must be true or false`);
     }
   }
   for (const doc of manifest.environment ?? []) {

@@ -443,6 +443,7 @@ function Overview({ module, modules, usedBy, admin, supervisor, onChanged, onOpe
             title='Needs'
             empty={module.away ? 'Not known while its folder is missing.' : 'Core only.'}
             rows={Object.entries(module.dependencies).map(([name, range]) => ({ name, range, entry: modules.find((each) => each.name === name) }))}
+            admin={admin}
             onOpenModule={onOpenModule}
           />
           <NeededServices module={module} supervisor={supervisor} admin={admin} />
@@ -450,6 +451,7 @@ function Overview({ module, modules, usedBy, admin, supervisor, onChanged, onOpe
             <Related
               title='Needed by'
               rows={usedBy.map((entry) => ({ name: entry.name, range: entry.dependencies[module.name], entry }))}
+              admin={admin}
               onOpenModule={onOpenModule}
             />
           )}
@@ -490,9 +492,11 @@ type RelatedRow = { name: string; range: string; entry?: ModuleEntry };
 
 /**
  * Modules the open one is tied to, a row each: its picture and name, the versions accepted, the
- * version installed and, when it does not work, why; an installed one opens in the panel.
+ * version installed and, when it does not work, why; an installed one opens in the panel. The list of
+ * modules leaves out those kept to groups the reader is not in, so only an administrator is told that
+ * one is not installed.
  */
-function Related({ title, empty, rows, onOpenModule }: { title: string; empty?: string; rows: RelatedRow[]; onOpenModule: (name: string) => void }) {
+function Related({ title, empty, rows, admin, onOpenModule }: { title: string; empty?: string; rows: RelatedRow[]; admin: boolean; onOpenModule: (name: string) => void }) {
   return (
     <Stack gap='sm'>
       <Title order={5}>{title}</Title>
@@ -513,7 +517,11 @@ function Related({ title, empty, rows, onOpenModule }: { title: string; empty?: 
                   </Text>
                 </Box>
                 {!entry
-                  ? <Badge size='sm' variant='light' color='red' tt='none' style={{ flex: 'none' }}>Not installed</Badge>
+                  ? (
+                    <Badge size='sm' variant='light' color={admin ? 'red' : 'gray'} tt='none' style={{ flex: 'none' }}>
+                      {admin ? 'Not installed' : 'Not available to you'}
+                    </Badge>
+                  )
                   : state !== 'active' && <Badge size='sm' variant='light' color={STATE_COLOR[state!]} tt='none' style={{ flex: 'none' }}>{STATE_LABEL[state!]}</Badge>}
                 {entry && <IconChevronRight size={16} aria-hidden style={{ flex: 'none', color: 'var(--mantine-color-dimmed)' }} />}
               </Group>

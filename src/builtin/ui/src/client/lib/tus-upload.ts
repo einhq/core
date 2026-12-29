@@ -3,7 +3,7 @@
  * name, its folder and its own time, then sent a piece at a time. A piece that fails on the way —
  * the connection dropped, a proxy cut it, the server restarted — is not sent again from the start:
  * the server is asked how much arrived and the upload goes on from there, after a pause that grows
- * while nothing gets through. An upload that was aborted or failed goes on the same way when it is sent
+ * while nothing gets through. One the account has no room for beside its other uploads (429) waits for them. An upload that was aborted or failed goes on the same way when it is sent
  * again with the `TusHeld` it was sent with. Pure: the requests go through what the caller gives it.
  */
 
@@ -13,6 +13,10 @@ export const PIECE_BYTES = 8 * 1024 * 1024;
 /** The pauses before asking again after a failure, the last repeated; past `RETRIES` in a row the file fails. */
 const RETRY_DELAYS_MS = [1_000, 3_000, 5_000, 10_000, 20_000];
 const RETRIES = 12;
+
+/** How often to ask again for room among the account's other uploads, and for how long: large ones take hours. */
+const ROOM_DELAY_MS = 20_000;
+const ROOM_TRIES = 6 * 3600_000 / ROOM_DELAY_MS;
 
 /** A server's answer, or `status` 0 for a request that never got one. */
 export type TusAnswer = { status: number; header: (name: string) => string | null; text: string };
@@ -108,9 +112,14 @@ export async function sendInPieces(
 
   /** Begin the upload; answers the path of a file stored at once, an empty one. */
   const begin = async (): Promise<string | undefined> => {
-    for (;;) {
+    for (let tries = 1;; tries++) {
       // Not aborted on its way: the server may have begun the upload, and only the answer says where.
       const created = await io.request('POST', endpoint, headers, undefined, undefined, NEVER);
+      if (created.status === 429 && tries < ROOM_TRIES) {
+        signal.throwIfAborted();
+        await io.sleep(ROOM_DELAY_MS, signal);
+        continue;
+      }
       if (created.status !== 201) {
         await pause(created, 'beginning the upload');
         continue;

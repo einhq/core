@@ -110,8 +110,10 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
 
     const owner = users.find((user) => user.uid === node.props.uid);
     // How many of a group's admins edit the node through a grant of `mask` bits that lets the group only view it.
-    const adminsThrough = (group: { admins: string[] } | undefined, mode: number, mask: typeof MaskGroup | typeof MaskACL) =>
-      group && group.admins.length > 0 && node.props.uid !== ADMIN_UID && levelFromMode(mode, mask) === 'view' ? { admins: group.admins.length } : {};
+    const adminsThrough = (group: { gid: number; admins: string[] } | undefined, mode: number, mask: typeof MaskGroup | typeof MaskACL) => {
+      if (!group || group.admins.length === 0 || levelFromMode(mode, mask) !== 'view') return {};
+      return node.props.uid !== ADMIN_UID || node.props.adminsWrite?.includes(group.gid) ? { admins: group.admins.length } : {};
+    };
     const primary = groups.find((group) => group.gid === node.props.gid);
     const canEdit = verifyAccess(cmd.access, node.type === NODE_TYPE_DEVICE ? node.props : found.props, 'w');
 

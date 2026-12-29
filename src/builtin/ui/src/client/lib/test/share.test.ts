@@ -2,6 +2,7 @@ import { assertEquals } from '@std/assert';
 import {
   adminsEditText,
   adminsWhoEdit,
+  allDraft,
   audienceWords,
   buildDefaultSharingCommand,
   buildFollowAllCommand,
@@ -117,7 +118,7 @@ Deno.test('grants are identified by grantee and source together', () => {
   assertEquals(command, "access-set '/x' --mode 0750 -b -m 'g:family:rwx'");
 });
 
-Deno.test('the presets replace the rows: the configured default, or the owner alone', () => {
+Deno.test('the presets replace the rows: the configured default, everyone with an account, or the owner alone', () => {
   const users = { gid: 1002, groupname: 'users', title: 'Users', members: 5, role: 'everyone' as const };
   const friends = { gid: 2001, groupname: 'friends', members: 3 };
   const family: AccessGrant = { kind: 'group', id: 2000, name: 'family', source: 'primary', level: 'edit' };
@@ -127,6 +128,10 @@ Deno.test('the presets replace the rows: the configured default, or the owner al
   const configured = (mode: number, gid: number, uid = 42) => ({ ...node, default: { mode, uid, gid, active: false } });
 
   assertEquals(buildShareCommand('/x', privateDraft(start)), "access-set '/x' --mode 0700 -b");
+  // Everyone views through the Users group: an entry, or the bits where it is the node's own group.
+  assertEquals(buildShareCommand('/x', allDraft(withVisitors(start, true), [users])), "access-set '/x' --mode 0700 -b -m 'g:users:rx'");
+  const onUsers = draft(0o770, [{ ...family, id: 1002, name: 'users' }, anna]);
+  assertEquals(buildShareCommand('/x', allDraft(onUsers, [users])), "access-set '/x' --mode 0750 -b");
   // The node's own owner and group: only the bits and the grants change.
   assertEquals(buildShareCommand('/x', defaultDraft(configured(0o750, 2000))), "access-set '/x' --mode 0750 -b");
   // Another group or owner is given by the server, as the settings name them.
@@ -232,6 +237,8 @@ Deno.test("a group's admins edit what it may only view, unless the administrator
   assertEquals(adminsWhoEdit(group('view'), groups), { names: ['Anna Andersson', 'bo'] });
   assertEquals(adminsWhoEdit(group('edit'), groups, 1005), undefined);
   assertEquals(adminsWhoEdit(group('view'), groups, 0), undefined);
+  // In a mount for the group they do, and the stored grant says so.
+  assertEquals(adminsWhoEdit({ ...group('view'), admins: 2 }, groups, 0), { names: ['Anna Andersson', 'bo'] });
   // Where the groups are not listed, as for a reader who may not change it, the stored grant counts them.
   assertEquals(adminsWhoEdit({ ...group('view'), admins: 2 }, [], 1005), { count: 2 });
   assertEquals(adminsWhoEdit(group('view'), [], 1005), undefined);

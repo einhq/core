@@ -79,7 +79,7 @@ export function HeaderChoice({ label, value, onChange, options, variant = 'selec
           : (
             <Select
               value={selected.value}
-              onChange={(next) => next && onChange(next)}
+              onChange={(next) => next !== null && onChange(next)}
               aria-label={label}
               allowDeselect={false}
               disabled={disabled}
@@ -116,7 +116,7 @@ export function HeaderChoice({ label, value, onChange, options, variant = 'selec
 }
 
 export type HeaderToggleProps = {
-  /** What turning it on does, as the reader would say it: "Show only mine". */
+  /** What turning it on does, as the reader would say it: "Hide staging". */
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;

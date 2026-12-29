@@ -1,7 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
+import type { MountEntry } from '../../../../lib/api/mounts.ts';
+import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID } from '../../../../lib/access/constants.ts';
 import { isAdmin } from '../../../../lib/access/mod.ts';
+import { groupGid } from '../../../../lib/auth/member-gids.ts';
 import { stampToObject } from '../../../../lib/datetime/mod.ts';
 import { isOutage } from '../../../../lib/pg/mod.ts';
 import { connectSsh, SftpConnection, type SshUser } from '../../../../lib/ssh/mod.ts';
@@ -24,14 +27,14 @@ import { MemoryTrackRegistry, TrackRegistry } from '../../../../registries/track
 import { CommandStore } from '../../../../stores/command/index.ts';
 import { FilesystemStore } from '../../../../stores/filesystem/index.ts';
 import { InMemoryStore } from '../../../../stores/memory/index.ts';
-import { SftpStore } from '../../../../stores/sftp/index.ts';
+import { type SftpAccess, SftpStore } from '../../../../stores/sftp/index.ts';
 import { PgStore } from '../../../../stores/pg/index.ts';
 import { LocalNodeVFS, NodeBackendUnhealthyError, NodeStore, NodeVFS, VfsRegistries } from '../../../../vfs/mod.ts';
 import { color } from '../../../shell/terminal/color.ts';
 import { Table } from '../../../shell/terminal/table.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { type FstabEntry, parseFstab, readFstab, updateFstab } from './fstab.ts';
+import { ACCESS_OPTIONS, type FstabEntry, parseFstab, readFstab, updateFstab } from './fstab.ts';
 
 const logger = createLogger('mount');
 
@@ -57,6 +60,25 @@ function parseId(value: string, what: string): number {
   const id = Number.parseInt(value, 10);
   if (!Number.isInteger(id) || id < 0 || String(id) !== value) throw new Error(`bad ${what} '${value}'`);
   return id;
+}
+
+/**
+ * Who may use an sftp mount, by its `groups`, `read` and `write` options: groups' names, separated by `:`.
+ * Undefined when it has none of them. A name no group has is refused, but at boot (`lazy`) only left
+ * out: a group deleted since must not take the mount from the others.
+ */
+async function mountAccess(cmd: Command, options: MountOptions, lazy: boolean): Promise<SftpAccess | undefined> {
+  if (ACCESS_OPTIONS.every((name) => options[name] === undefined)) return undefined;
+  const access: SftpAccess = { groups: [], read: [], write: [] };
+  for (const option of ACCESS_OPTIONS) {
+    for (const name of (options[option] ?? '').split(':').filter(Boolean)) {
+      const gid = await groupGid(cmd.sys.vfs, name);
+      if (gid !== undefined) access[option].push(gid);
+      else if (lazy) await cmd.writeError(`mount: there is no group '${name}', named by ${option}\n`);
+      else throw new Error(`there is no group '${name}', named by ${option}`);
+    }
+  }
+  return access;
 }
 
 /**
@@ -115,6 +137,9 @@ async function buildVfs(
   lazy: boolean,
 ): Promise<{ vfs: NodeVFS; publish: boolean }> {
   const rootMode = options.mode && /^[0-7]+$/.test(options.mode) ? Number.parseInt(options.mode, 8) : undefined;
+
+  const unmet = type === 'sftp' ? undefined : ACCESS_OPTIONS.find((name) => options[name] !== undefined);
+  if (unmet) throw new Error(`only an sftp mount takes the ${unmet} option`);
 
   let store: NodeStore | undefined;
   const regs: VfsRegistries = {};
@@ -261,12 +286,14 @@ async function buildVfs(
       rootId: options.id,
     });
   } else if (type === 'sftp') {
+    const access = await mountAccess(cmd, options, lazy);
     const conn = sftpConnection(cmd, options, lazy);
     regs.file = new SftpFileRegistry(conn);
     store = new SftpStore({
       rootMode,
-      uid: options.uid ? parseId(options.uid, 'uid') : cmd.access.uid,
-      gid: options.gid ? parseId(options.gid, 'gid') : cmd.access.gid,
+      uid: options.uid ? parseId(options.uid, 'uid') : ADMIN_UID,
+      gid: options.gid ? parseId(options.gid, 'gid') : ADMIN_GID,
+      access,
       lazy,
     }, conn);
     // A mirror: pipelines must not try to give its files children
@@ -362,25 +389,74 @@ async function mountOne(cmd: Command, entry: FstabEntry, lazy: boolean, waitMs =
   }
 }
 
+/**
+ * Puts `entry` in the place of what is mounted at its mount point. What is there stays until the new
+ * one answers, so one that cannot connect changes nothing.
+ */
+async function replaceMount(cmd: Command, entry: FstabEntry): Promise<void> {
+  const there = (await cmd.sys.vfs.mounts(cmd.access)).find((m) => m.point.absPath === entry.point);
+  if (!there) return await mountOne(cmd, entry, false);
+  if (there.vfs.name !== 'sftp' || entry.type !== 'sftp') throw new Error('only an sftp mount can be replaced, by another');
+
+  const options = parseOptions(entry.options);
+  const { vfs, publish } = await buildVfs(cmd, entry.type, options, false);
+  try {
+    await vfs.initialize();
+    await cmd.sys.vfs.unmount(cmd.access, entry.point);
+    await cmd.sys.vfs.mount(cmd.access, entry.point, vfs, { readonly: options.readonly === '1', publish: publish && options.nopublish !== '1' });
+  } catch (error) {
+    await vfs.dispose().catch(() => {});
+    throw error;
+  }
+}
+
+/** Every mount; with `saved`, what `/etc/fstab` says of them too, and those in it that are not mounted. */
+async function listMounts(cmd: Command, { saved, check }: { saved: boolean; check: boolean }): Promise<MountEntry[]> {
+  const entries = (await cmd.sys.vfs.mounts(cmd.access)).map((m): MountEntry => ({
+    path: m.point.absPath,
+    type: m.vfs.name,
+    ...(m.vfs.source ? { source: m.vfs.source } : {}),
+    rw: !m.options?.readonly && m.vfs.type !== 'readonly',
+    mounted: m.mounted.timestamp,
+  }));
+  if (saved) {
+    for (const { point, type, options } of parseFstab(await readFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`))) {
+      const parsed = parseOptions(options);
+      const entry = entries.find((each) => each.path === point);
+      if (entry) entry.saved = parsed;
+      else entries.push({ path: point, type, rw: parsed.readonly !== '1', saved: parsed });
+    }
+  }
+  if (check) {
+    await Promise.all(
+      entries.filter((entry) => entry.mounted !== undefined).map(async (entry) => {
+        try {
+          await cmd.sys.vfs.get(ADMIN_ACCESS, entry.path);
+        } catch (error) {
+          entry.problem = error instanceof Error ? error.message : String(error);
+        }
+      }),
+    );
+  }
+  return entries.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 export const mount = async (cmd: Command): CmdReturn => {
-  const flags = parseArgs(cmd.args, { boolean: ['a', 'save'], string: ['wait'] });
+  const flags = parseArgs(cmd.args, { boolean: ['a', 'save', 'replace', 'saved', 'check'], string: ['wait'] });
   const flagsPath = flags._[0] as string;
   const flagsType = flags._[1] as string;
   const flagsOptions = flags._[2] as string;
 
   if (!flagsPath && !flags.a) {
-    const mounts = await cmd.sys.vfs.mounts(cmd.access);
+    if ((flags.saved || flags.check) && !isAdmin(cmd.access)) {
+      await cmd.writeError(`mount: permission denied, --${flags.saved ? 'saved' : 'check'} is for the administrator\n`);
+      return 2;
+    }
 
-    mounts.sort((a, b) => a.point.absPath.localeCompare(b.point.absPath));
+    const mounts = await listMounts(cmd, flags);
 
     if (cmd.json) {
-      await cmd.writeJSON(mounts.map((m) => ({
-        path: m.point.absPath,
-        type: m.vfs.name,
-        ...(m.vfs.source ? { source: m.vfs.source } : {}),
-        rw: !m.options?.readonly && m.vfs.type !== 'readonly',
-        mounted: m.mounted.timestamp,
-      })));
+      await cmd.writeJSON(mounts satisfies MountEntry[]);
       return 0;
     }
 
@@ -397,22 +473,21 @@ export const mount = async (cmd: Command): CmdReturn => {
     });
 
     for (const m of mounts) {
-      const rw = !m.options?.readonly && m.vfs.type !== 'readonly';
-
-      const time = stampToObject(m.mounted.timestamp);
+      const time = m.mounted === undefined ? undefined : stampToObject(m.mounted);
 
       table.addRow({
-        path: color('white', m.point.absPath),
-        type: color('yellow', m.vfs.source ? `${m.vfs.name} ${m.vfs.source}` : m.vfs.name),
-        rw: rw ? color('green', 'rw') : color('red', 'r'),
-        day: color('dim', time.day),
-        month: color('dim', time.month),
-        year: color('dim', time.year),
-        time: color('dim', `${time.hour}:${time.minute}:${time.second}`),
+        path: color('white', m.path),
+        type: color('yellow', m.source ? `${m.type} ${m.source}` : m.type),
+        rw: m.rw ? color('green', 'rw') : color('red', 'r'),
+        day: color('dim', time?.day ?? '-'),
+        month: color('dim', time?.month ?? 'not'),
+        year: color('dim', time?.year ?? 'mounted'),
+        time: color('dim', time ? `${time.hour}:${time.minute}:${time.second}` : ''),
       });
     }
 
     await cmd.write(table.render());
+    for (const m of mounts) if (m.problem) await cmd.writeError(`mount: ${m.path} does not answer: ${m.problem}\n`);
 
     return 0;
   }
@@ -438,14 +513,12 @@ export const mount = async (cmd: Command): CmdReturn => {
   const path = resolve(cmd.cwd, flagsPath);
 
   try {
-    await mountOne(cmd, { point: path, type: flagsType, options: flagsOptions ?? '' }, false, wait * 1000);
+    const entry: FstabEntry = { point: path, type: flagsType, options: flagsOptions ?? '' };
+    if (flags.replace) await replaceMount(cmd, entry);
+    else await mountOne(cmd, entry, false, wait * 1000);
 
     if (flags.save) {
-      await updateFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`, path, {
-        point: path,
-        type: flagsType,
-        options: flagsOptions ?? '',
-      });
+      await updateFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`, path, entry);
     }
 
     if (cmd.json) {
@@ -481,11 +554,18 @@ mount.spec = {
       name: 'options',
       type: 'string' as const,
       description:
-        'k=v,... — any: readonly, noaudit (paths, separated by `:`, whose writes the audit trail skips), nopublish (its events reach no queue, so no pipeline or service bound to one sees them); sftp: host, port, user, path, key (identity file), hostkey (SHA256:… to pin), legacy (also SHA-1 algorithms, for a server too old for others), uid, gid',
+        'k=v,... — any: readonly, noaudit (paths, separated by `:`, whose writes the audit trail skips), nopublish (its events reach no queue, so no pipeline or service bound to one sees them); sftp: host, port, user, path, key (identity file), hostkey (SHA256:… to pin), legacy (also SHA-1 algorithms, for a server too old for others), uid, gid (who owns everything in it; the administrator unless set), groups (separated by `:`: they may read everything in the mount, and their admins may change it as well, whatever the permissions on the server), read and write (groups that may read everything, or change it as well; with any of the three, nobody else but its owner and the administrator may)',
     },
   ],
   flags: [
     { name: 'save', type: 'bool' as const, description: 'also record the mount in /etc/fstab, so boot mounts it again' },
+    { name: 'replace', type: 'bool' as const, description: 'put an sftp mount in the place of the one there, which stays when the new one cannot connect' },
+    {
+      name: 'saved',
+      type: 'bool' as const,
+      description: 'when listing, also the mounts in /etc/fstab that are not mounted; in JSON mode with the options saved there (administrator)',
+    },
+    { name: 'check', type: 'bool' as const, description: 'when listing, ask each mount and say which do not answer (administrator)' },
     { name: 'a', type: 'bool' as const, description: 'mount every /etc/fstab entry not mounted yet' },
     { name: 'wait', type: 'number' as const, description: 'for pg: try again for up to this many seconds while PostgreSQL does not answer (default 0)' },
   ],
@@ -493,6 +573,7 @@ mount.spec = {
     'mount',
     'mount --save /mnt/nas sftp "host=nas.local,user=anna,path=/srv/photos"',
     'mount /mnt/backup sftp "host=backup.example.com,port=2222,key=/home/admin/.ssh/backup,readonly"',
+    'mount --save /mnt/films sftp "host=nas.local,user=anna,path=/srv/films,groups=family:friends"',
     'mount -a',
   ],
 };

@@ -4,6 +4,7 @@
  */
 
 import { assertEquals, assertRejects } from '@std/assert';
+import { ulid } from '@std/ulid';
 import { type Access, ADMIN_ACCESS, modeUnder } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
 import { AUDIT_VALUE_MAX_BYTES } from '../audit.ts';
@@ -60,6 +61,64 @@ Deno.test('VFS audit trail', async (t) => {
       assertEquals(fromOld.fromPath, '/shared/trip');
       assertEquals(fromOld.path, '/archive/trip');
       assertEquals(fromOld.uid, ADMIN_ACCESS.uid);
+    });
+
+    await t.step('a rename in a folder that is swapped meanwhile stays in the folder it was in', async () => {
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'swap', 0o777);
+      await mkdir(vfs, ADMIN_ACCESS, '/swap', 'here', 0o777);
+      await mkdir(vfs, ADMIN_ACCESS, '/swap', 'other', 0o777);
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/swap', 'link', { props: { mode: 0o777, softlink: '/swap/here' } });
+      await vfs.create(ADMIN_ACCESS, 'softlink', '/swap', 'slashed', { props: { mode: 0o777, softlink: '/swap/here/' } });
+
+      const swap = async () => {
+        await vfs.rename(ADMIN_ACCESS, '/swap', 'here', '/swap', 'away');
+        await vfs.rename(ADMIN_ACCESS, '/swap', 'other', '/swap', 'here');
+        await vfs.rename(ADMIN_ACCESS, '/swap', 'away', '/swap', 'other');
+      };
+      const resolve = vfs.resolveEntry;
+      /** Run `move` with the folders swapped once its first parent is resolved, before any other is. */
+      const swapped = async (move: () => Promise<unknown>) => {
+        let first: Promise<unknown> | undefined;
+        vfs.resolveEntry = async (...args) => {
+          if (first) {
+            await first;
+            return await resolve.apply(vfs, args);
+          }
+          const entry = resolve.apply(vfs, args);
+          first = entry.then(async () => {
+            vfs.resolveEntry = resolve;
+            await swap();
+          });
+          await first;
+          return await entry;
+        };
+        try {
+          await move();
+        } finally {
+          vfs.resolveEntry = resolve;
+        }
+      };
+
+      const moves: Record<string, (from: string, to: string) => Promise<unknown>> = {
+        'rename, one path': (from, to) => vfs.rename(ADMIN_ACCESS, '/swap/here', from, '/swap/here', to),
+        'rename, through a link': (from, to) => vfs.rename(ADMIN_ACCESS, '/swap/here', from, '/swap/link', to),
+        'rename, with a slash at the end': (from, to) => vfs.rename(ADMIN_ACCESS, '/swap/here', from, '/swap/here/', to),
+        'rename, through a link with a slash at the end': (from, to) => vfs.rename(ADMIN_ACCESS, '/swap/here', from, '/swap/slashed', to),
+        'renameMany, one path': (from, to) => vfs.renameMany(ADMIN_ACCESS, [{ from: `/swap/here/${from}`, to: `/swap/here/${to}` }]),
+        'renameMany, through a link': (from, to) => vfs.renameMany(ADMIN_ACCESS, [{ from: `/swap/here/${from}`, to: `/swap/link/${to}` }]),
+        'renameMany, through a link with a slash at the end': (from, to) => vfs.renameMany(ADMIN_ACCESS, [{ from: `/swap/here/${from}`, to: `/swap/slashed/${to}` }]),
+      };
+      for (const [how, move] of Object.entries(moves)) {
+        const node = await mkfile(vfs, ADMIN_ACCESS, '/swap/here', 'a.txt', 'data');
+        const folder = await vfs.get(ADMIN_ACCESS, '/swap/here');
+        await swapped(() => move('a.txt', 'b.txt'));
+
+        assertEquals((await vfs.get(ADMIN_ACCESS, '/swap/other')).id, folder.id, `${how}: swapped`);
+        assertEquals((await vfs.get(ADMIN_ACCESS, '/swap/other/b.txt')).id, node.id, `${how}: renamed where it was`);
+        const records = await vfs.audit(ADMIN_ACCESS, { nodeId: node.id, op: 'move' });
+        assertEquals(records.map(({ fromPath, path }) => [fromPath, path]), [['/swap/here/a.txt', '/swap/here/b.txt']], how);
+        await vfs.unlink(ADMIN_ACCESS, '/swap/other/b.txt', '/swap/other');
+      }
     });
 
     await t.step('tells a dropped name from a deleted node', async () => {
@@ -137,6 +196,41 @@ Deno.test('VFS audit trail', async (t) => {
       const before = (await vfs.audit(ADMIN_ACCESS, { limit: 1 }))[0].id;
       await assertRejects(() => vfs.create(ANNA, 'directory', '/archive', 'trip'));
       assertEquals((await vfs.audit(ADMIN_ACCESS, { limit: 1 }))[0].id, before);
+    });
+
+    await t.step('a deleted node leaves who had it, how it was shared and where a softlink led', async () => {
+      const props = { uid: 1003, gid: 1003, mode: 0o777, softlink: '/archive/trip' };
+      const link = await vfs.create(ADMIN_ACCESS, 'softlink', '/archive', 'gone', { props });
+      await vfs.unlink(ADMIN_ACCESS, '/archive/gone', '/archive', { readlink: true });
+
+      const [deleted] = await vfs.audit(ADMIN_ACCESS, { nodeId: link.id, op: 'delete' });
+      assertEquals(deleted.props, { mode: { from: 0o777 }, uid: { from: 1003 }, gid: { from: 1003 }, softlink: { from: '/archive/trip' } });
+    });
+
+    await t.step('the writes made for one decision are found by its id', async () => {
+      const decision = ulid();
+      const deciding: Access = { ...ANNA, decision };
+      await vfs.create(deciding, 'directory', '/shared', 'decided');
+      await vfs.update(ANNA, '/shared/decided', { attrs: { note: 'since' } });
+      await vfs.unlink(deciding, '/shared/decided', '/shared');
+
+      const records = await vfs.audit(ADMIN_ACCESS, { decision });
+      assertEquals(records.map((r) => [r.op, r.decision]), [['delete', decision], ['create', decision]]);
+    });
+
+    await t.step('the writes to many nodes are read together, in the order they were made', async () => {
+      const [one, two] = [
+        await vfs.create(ANNA, 'directory', '/shared', 'one'),
+        await vfs.create(ANNA, 'directory', '/shared', 'two'),
+        await vfs.create(ANNA, 'directory', '/shared', 'three'),
+      ];
+      await vfs.update(ANNA, '/shared/one', { attrs: { note: 'later' } });
+
+      const nodeIds = [two.id, one.id];
+      const records = await vfs.audit(ADMIN_ACCESS, { nodeIds });
+      assertEquals(records.map((r) => `${r.op} ${r.path}`), ['update /shared/one', 'create /shared/two', 'create /shared/one']);
+      assertEquals((await vfs.audit(ADMIN_ACCESS, { nodeIds, after: records[2].id, limit: 1 })).map((r) => r.path), ['/shared/two']);
+      assertEquals(await vfs.audit(ADMIN_ACCESS, { nodeIds: [] }), []);
     });
 
     await t.step('is for administrators only', async () => {

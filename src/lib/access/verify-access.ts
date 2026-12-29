@@ -121,12 +121,13 @@ export const seesRunsOf = (viewer: Access, owner: Access): boolean => {
  * the node's own group when its bits grant the group read, else the first access-list entry naming
  * one of them with read. Undefined when there is none, and always for what the administrator owns
  * — the system's folders, `/etc/groups/<group>/users` among them, grant groups read but are never
- * edited through the role. Only write is granted: an admin is a member, and passes where the group
- * does.
+ * edited through the role — except for the groups it names itself (`Ownership.adminsWrite`), as a
+ * mount does. Only write is granted: an admin is a member, and passes where the group does.
  */
 export const groupAdminGrant = (access: Pick<Access, 'adminGids' | 'link'>, ownership: Ownership): GroupId | undefined => {
-  const admins = access.adminGids;
-  if (!admins?.length || access.link !== undefined || ownership.uid === ADMIN_UID) return undefined;
+  const named = ownership.adminsWrite ?? [];
+  const admins = ownership.uid === ADMIN_UID ? access.adminGids?.filter((gid) => named.includes(gid)) : access.adminGids;
+  if (!admins?.length || access.link !== undefined) return undefined;
   if (admins.includes(ownership.gid) && checkMode(ownership.mode, 'r', MaskGroup)) return ownership.gid;
   return ownership.acl?.find((entry) => entry.gid !== undefined && admins.includes(entry.gid) && checkMode(entry.mode, 'r', MaskACL))?.gid;
 };
@@ -196,6 +197,7 @@ export const nodeOwnership = ({ props }: { props: Ownership }): NodeOwnership =>
   uid: props.uid,
   gid: props.gid,
   ...(props.acl?.length ? { acl: props.acl } : {}),
+  ...(props.adminsWrite?.length ? { adminsWrite: props.adminsWrite } : {}),
 });
 
 /** True when the node holds its own access against changes made further up (`access-set --pin`). */

@@ -55,6 +55,38 @@ export async function readFstab(vfs: NodeVFS, access: Access, path: string): Pro
   }
 }
 
+/** The options of an sftp mount that name groups, separated by `:`. */
+export const ACCESS_OPTIONS = ['groups', 'read', 'write'] as const;
+
+/** `entry` with the group `from` called `to` in who may use it; `entry` itself when it does not name it. */
+function renameGroupIn(entry: FstabEntry, from: string, to: string): FstabEntry {
+  if (entry.type !== 'sftp') return entry;
+  const options = entry.options.split(',').map((option) => {
+    const [key, value] = option.split('=');
+    if (value === undefined || !ACCESS_OPTIONS.some((name) => name === key)) return option;
+    return `${key}=${value.split(':').map((name) => name === from ? to : name).join(':')}`;
+  }).join(',');
+  return options === entry.options ? entry : { ...entry, options };
+}
+
+/** Write a group's new name in the mounts that name it. Answers their mount points. */
+export async function renameGroupInFstab(vfs: NodeVFS, access: Access, path: string, from: string, to: string): Promise<string[]> {
+  if (!await vfs.exists(access, path)) return [];
+  let renamed: string[] = [];
+  await vfs.rewrite(access, path, (text) => {
+    renamed = [];
+    const lines = text.split('\n').map((line) => {
+      const [entry] = parseFstab(line);
+      const next = entry && renameGroupIn(entry, from, to);
+      if (!next || next === entry) return line;
+      renamed.push(entry.point);
+      return formatFstabLine(next);
+    });
+    return renamed.length ? lines.join('\n') : undefined;
+  });
+  return renamed;
+}
+
 /**
  * Replace the line for `point` (or drop it, with no `entry`), keeping every
  * other line — comments included — as it was.

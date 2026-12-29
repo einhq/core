@@ -10,7 +10,7 @@ import { assert, assertEquals, assertInstanceOf } from '@std/assert';
 import type { Access } from '../../lib/access/mod.ts';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
-import { NodeAccessDeniedError, type NodeAttrs, type NodeEvent, NodeNotFoundError, NodeReadonlyError } from '../mod.ts';
+import { type Node, NodeAccessDeniedError, type NodeAttrs, type NodeEvent, NodeInvalidOperationError, NodeNotFoundError, NodeReadonlyError } from '../mod.ts';
 import { mkdir, mkdirp, mkfile } from './helpers.ts';
 
 const OWNER: Access = { uid: 5000, gid: 4000, gids: [4000] };
@@ -110,6 +110,26 @@ Deno.test('VFS updateEach', async (t) => {
       assertEquals(transactions, 2);
     });
 
+    await t.step('a guard refuses its own change alone, and sees the node as the earlier changes left it', async () => {
+      const labelled = (label: string) => (node: Node) => {
+        if (node.attrs.label !== label) throw new NodeInvalidOperationError(`its label is ${node.attrs.label}`);
+      };
+
+      const results = await vfs.updateEach<NodeAttrs>(ADMIN_ACCESS, [
+        { ref: '/mixed/mine.txt', attrs: { label: 'third' }, guard: labelled('second') },
+        { ref: '/mixed/theirs.txt', attrs: { label: 'third' }, props: { mode: 0o600 }, guard: labelled('second') },
+        { ref: '/mixed/mine.txt', attrs: { label: 'fourth' }, guard: labelled('second') },
+        { ref: '/mixed/mine.txt', attrs: { label: 'second' }, guard: labelled('third') },
+      ]);
+
+      assertEquals(value(results[0]).attrs.label, 'third');
+      assertInstanceOf(reason(results[1]), NodeInvalidOperationError);
+      assertInstanceOf(reason(results[2]), NodeInvalidOperationError);
+      assertEquals(value(results[3]).attrs.label, 'second');
+      const theirs = await vfs.get(ADMIN_ACCESS, '/mixed/theirs.txt');
+      assertEquals([theirs.attrs.label, theirs.props.mode & 0o777], ['other', 0o644]);
+    });
+
     await t.step('a softlink is changed itself with readlink', async () => {
       await vfs.create(ADMIN_ACCESS, 'softlink', '/mixed', 'to-mine', { props: { mode: 0o777, softlink: '/mixed/mine.txt' } });
 
@@ -175,6 +195,13 @@ Deno.test('VFS updateEach', async (t) => {
           { ref: '/ro/fixed.jpg', attrs: { label: 'fixed' } },
           { ref: '/mixed/mine.txt', attrs: { label: 'near' } },
           { ref: '/mnt/also.jpg', attrs: { label: 'also' } },
+          {
+            ref: '/mnt/also.jpg',
+            attrs: { label: 'never' },
+            guard: () => {
+              throw new NodeInvalidOperationError('not this one');
+            },
+          },
         ]);
 
         assertEquals(value(results[0]).attrs.label, 'far');
@@ -182,6 +209,7 @@ Deno.test('VFS updateEach', async (t) => {
         assertEquals((await mounted.vfs.get(ADMIN_ACCESS, '/far.jpg')).attrs.label, 'far');
         assertInstanceOf(reason(results[1]), NodeReadonlyError);
         assertEquals(value(results[2]).attrs.label, 'near');
+        assertInstanceOf(reason(results[4]), NodeInvalidOperationError);
       } finally {
         await mounted.dispose();
         await readonly.dispose();

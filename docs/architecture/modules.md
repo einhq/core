@@ -243,7 +243,8 @@ Hiding is not the boundary. `Shell.execExternal` refuses a command named by a pa
 `/usr/modules/<name>/` to an access `mayUseModule` turns down, `#!ts` and bash alike. It is the
 same lexical test that confines `#!ts` to `MOD_PATH`, so a `#!ts` command has no other way in; a
 bash bin is a script its reader could run by hand, and calls commands that are checked in turn. The rest only stops offering it: `mod list` and
-`mod info` leave it out, `config list` its options, and `ui-build` writes the gids of its groups
+`mod info` leave it out, as what uses another module too, while the `dependencies` of a module the
+caller may use are told as its `mod.json`, which they can read, has them; `config list` its options, and `ui-build` writes the gids of its groups
 into the UI manifest, by which the browser leaves out its routes for a reader it is not for. Its
 services and pipelines run as the administrator and go on for everyone's data. A session's groups
 are fixed at sign-in, so membership changes reach it at the next one; an elevated session re-reads

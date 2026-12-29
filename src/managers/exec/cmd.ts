@@ -1,6 +1,6 @@
 import * as YAML from '@std/yaml';
 import { BrokenPipeError } from '@ein/bash-executor';
-import { type Access, GUEST_ACCESS } from '../../lib/access/mod.ts';
+import { type Access, type Attribution, GUEST_ACCESS } from '../../lib/access/mod.ts';
 import { Disposables } from '../../lib/disposables/mod.ts';
 import { createLogger } from '../logger/mod.ts';
 import { ResourceHandleIf } from '../../registries/types.ts';
@@ -362,16 +362,45 @@ export class Cmd implements Command {
     scriptRunOf(this._opts.ctx).onProgress?.(Math.min(1, Math.max(0, fraction)));
   }
 
-  async execute(script: string, opts: { timeoutMs?: number; stdin?: string } = {}): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }> {
+  forDecision(decision: string, cause?: string): Command {
+    const attribution: Attribution = { decision, ...(cause !== undefined ? { cause } : {}) };
+    return new Proxy<Command>(this, {
+      get: (_target, key) => {
+        if (key === 'access') return { ...this.access, ...attribution };
+        if (key === 'execute') return (script: string, opts?: { timeoutMs?: number; stdin?: string }) => this.execute(script, { ...opts, attribution });
+        if (key === 'executeInline') return (script: string, opts?: { terminalStdin?: boolean }) => this.executeInline(script, { ...opts, attribution });
+        if (key === 'forDecision') return (other: string, because = cause) => this.forDecision(other, because);
+        // Read and called on the command itself, which is what a signal or a resize reaches.
+        const value = Reflect.get(this, key, this);
+        return typeof value === 'function' ? value.bind(this) : value;
+      },
+    });
+  }
+
+  async execute(
+    script: string,
+    opts: { timeoutMs?: number; stdin?: string; attribution?: Attribution } = {},
+  ): Promise<{ code: number; stdout: string; stderr: string; timedOut?: boolean }> {
     const { code, stdout, stderr, errorCode } = await this._opts.tty.runAndCapture(script, this.opts.ctx, {
       signal: this.hangUp.signal,
       timeoutMs: opts.timeoutMs,
       stdin: opts.stdin,
+      attribution: opts.attribution,
     });
     return { code, stdout, stderr, ...(errorCode === 'EXEC_TIMEOUT' ? { timedOut: true } : {}) };
   }
 
-  async executeInline(script: string, opts: { terminalStdin?: boolean } = {}): Promise<number> {
+  async executeInline(script: string, opts: { terminalStdin?: boolean; attribution?: Attribution } = {}): Promise<number> {
+    if (opts.attribution) {
+      const ctx = this.opts.ctx.subContext();
+      const run = scriptRunOf(ctx);
+      ctx.setHostData({ ...run, attribution: { ...run.attribution, ...opts.attribution } });
+      if (opts.terminalStdin) {
+        if (!this.hasTerminal) throw new NoTerminalError();
+        ctx.redirectStdin('0');
+      }
+      return this._opts.tty.run(script, ctx);
+    }
     if (!opts.terminalStdin) return this._opts.tty.run(script, this.opts.ctx);
     if (!this.hasTerminal) throw new NoTerminalError();
     // The shell's descriptor 0 is the terminal's input

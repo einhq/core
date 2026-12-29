@@ -45,12 +45,6 @@ export type EntityDetailHeaderProps = {
    */
   controls?: ReactNode;
   /**
-   * Put `controls` under the title, above `tabs`, rather than at the end of the tabs' row: for a
-   * search box, which wants the width. Scrolled down, the header then stays on screen from the
-   * controls down, the box above the tabs.
-   */
-  controlsAbove?: boolean;
-  /**
    * Centred at the top of the header, with the title and controls kept at its
    * foot. For what the page is *of* rather than how its list is narrowed — the
    * timeline's year.
@@ -119,8 +113,7 @@ const headerName = ({ title, name }: { title: ReactNode; name?: string }): strin
  * belong to, while its fallback preserves a useful shape before a cover exists.
  *
  * Scrolled down, a page's header stays on screen as its last row under the app header — the
- * tabs, else the controls, else the title (`useStuckHeader`); controls above the tabs
- * (`controlsAbove`) stay with them. At the row's right end it keeps ⋮
+ * tabs, else the controls, else the title (`useStuckHeader`). At the row's right end it keeps ⋮
  * with every action in it. The page's name slides in at its left, pushing the row's own content
  * aside, where the row has the width for it; not on a phone, where the row needs it and the
  * reader knows where they are. On a phone the controls stand under the title, never in the tabs'
@@ -141,7 +134,6 @@ export function EntityDetailHeader({
   meta,
   actions,
   controls,
-  controlsAbove,
   top,
   edge,
   tabs,
@@ -172,9 +164,9 @@ export function EntityDetailHeader({
   usePageSubject({ title: shown || undefined, about: textOf(subtitle).replace(/\s+/g, ' ').trim().slice(0, 200), node: path });
   const phone = usePhone();
   const floating = onPage && phone && Boolean(controls);
-  // Controls stand under the title without tabs, on a phone, or when asked to stand above the tabs.
-  const controlsUnderTitle = Boolean(controls) && (!tabs || floating || Boolean(controlsAbove));
-  const row = controls && !floating && (!tabs || controlsAbove) ? 'controls' : tabs ? 'tabs' : 'title';
+  // Controls stand under the title without tabs, or on a phone.
+  const controlsUnderTitle = Boolean(controls) && (!tabs || floating);
+  const row = controls && !floating && !tabs ? 'controls' : tabs ? 'tabs' : 'title';
   const rowRef = { tabs: tabsRef, controls: controlsRef, title: titleRef }[row];
   const sticks = onPage && !(floating && !tabs);
   const startShown = sticks && row !== 'title';

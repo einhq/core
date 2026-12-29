@@ -281,7 +281,8 @@ export interface ModuleVFS {
   /**
    * `update` for many nodes, each given its own change, in batches as `updateMany` makes them: a
    * batch takes its whole lock set, is one transaction, and commits before the next begins. A node
-   * that refuses fails alone. Two changes to one node are made one after the other, in order.
+   * that refuses, or whose change's `guard` does, fails alone. Two changes to one node are made one
+   * after the other, in order.
    *
    * @returns one result per change, in order.
    */
@@ -318,8 +319,8 @@ export interface ModuleVFS {
    * moved node with it.
    *
    * A move that refuses — no access, a source that is gone, a taken name with `failIfExists`, a
-   * move into its own subtree, a destination another move in the chunk names or empties — fails
-   * alone, before anything is written. A failure while writing fails its whole chunk, with nothing
+   * move into its own subtree, a destination another move in the chunk names or empties, a move
+   * whose `guard` throws — fails alone, before anything is written. A failure while writing fails its whole chunk, with nothing
    * in it written. A source that is gone with its destination there is a move an earlier call made
    * (`already`), so a call cut short can be made again.
    *
@@ -666,8 +667,9 @@ export interface ModuleVFS {
    * awaited, so the mutation does not return until they are done.
    *
    * @param onElsewhere With `followLinks`, called when `pathPrefix` has come to lead elsewhere: a
-   *   softlink on the way was pointed at another node, or a node on it came, went or was moved. A
-   *   further hard link to a node, made or removed on the way, is not told.
+   *   softlink on the way was pointed at another node, or a node on it came, went or was moved, or
+   *   was given or lost a further hard link there.
+   *   A change made through another hard-linked name of a folder on the way is not told.
    *   What the subscriber read there before no longer holds.
    */
   subscribe?<T extends NodeAttrs = NodeAttrs>(

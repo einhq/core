@@ -17,7 +17,7 @@ import { MemoryFileRegistry } from '../../registries/file/mod.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
 import { createMemoryTestVfs } from '../../testing/memory-vfs.ts';
 import { createTestVfs } from '../../testing/test-vfs.ts';
-import { LocalNodeVFS, NodeAlreadyExistsError, type NodeEvent, NodeInvalidOperationError, NodeNotFoundError, type NodeVFS } from '../mod.ts';
+import { LocalNodeVFS, type Node, NodeAlreadyExistsError, type NodeEvent, NodeInvalidOperationError, NodeNotFoundError, type NodeVFS } from '../mod.ts';
 import { mkdir, mkdirp, mkfile, readFile } from './helpers.ts';
 
 const OWNER: Access = { uid: 5000, gid: 4000, gids: [4000] };
@@ -39,6 +39,11 @@ const link = (vfs: NodeVFS, access: Access, parent: string, name: string, target
   vfs.create(access, 'softlink', parent, name, { props: { mode: 0o777, softlink: target }, ...(attrs ? { attrs } : {}) });
 
 const targetOf = async (vfs: NodeVFS, path: string) => (await vfs.get(ADMIN_ACCESS, path, { readlink: true })).props.softlink;
+
+/** A guard that lets the node with this id alone be moved. */
+const only = (id: string) => (node: Node) => {
+  if (node.id !== id) throw new NodeInvalidOperationError(`${node.id} is another node`);
+};
 
 Deno.test('VFS renameMany', async (t) => {
   const ctx = await createTestVfs();
@@ -301,6 +306,35 @@ Deno.test('VFS renameMany', async (t) => {
       assertEquals(await vfs.exists(ADMIN_ACCESS, '/no/links/Anna', { follow: false }), false);
     });
 
+    await t.step('a guard refuses its own move alone: another node has the name, or a call made again finds another where it was to go', async () => {
+      await mkdirp(vfs, ADMIN_ACCESS, '/guard/to');
+      await mkdirp(vfs, ADMIN_ACCESS, '/guard/links');
+      const kept = await mkfile(vfs, ADMIN_ACCESS, '/guard', 'kept.jpg', 'kept');
+      const looked = await mkfile(vfs, ADMIN_ACCESS, '/guard', 'swapped.jpg', 'looked at');
+      await vfs.unlink(ADMIN_ACCESS, '/guard/swapped.jpg', '/guard');
+      const other = await mkfile(vfs, ADMIN_ACCESS, '/guard', 'swapped.jpg', 'another');
+      await link(vfs, ADMIN_ACCESS, '/guard/links', 'swapped.jpg', '/guard/swapped.jpg');
+      const moves = [
+        { from: '/guard/kept.jpg', to: '/guard/to/kept.jpg', guard: only(kept.id) },
+        { from: '/guard/swapped.jpg', to: '/guard/to/swapped.jpg', guard: only(looked.id) },
+      ];
+
+      const results = await vfs.renameMany(ADMIN_ACCESS, moves);
+      assertEquals(value(results[0]).node.id, kept.id);
+      assertInstanceOf(reason(results[1]), NodeInvalidOperationError);
+      assertEquals((await vfs.get(ADMIN_ACCESS, '/guard/swapped.jpg')).id, other.id);
+      assertEquals(await targetOf(vfs, '/guard/links/swapped.jpg'), '/guard/swapped.jpg');
+
+      const [renamed] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/guard/swapped.jpg', to: '/guard/new.jpg', guard: only(looked.id) }], { renameLinks: true });
+      assertInstanceOf(reason(renamed), NodeInvalidOperationError);
+      assertEquals(await targetOf(vfs, '/guard/links/swapped.jpg'), '/guard/swapped.jpg');
+
+      await vfs.rename(ADMIN_ACCESS, '/guard', 'swapped.jpg', '/guard/to', 'swapped.jpg');
+      const again = await vfs.renameMany(ADMIN_ACCESS, moves);
+      assertEquals(value(again[0]).already, true);
+      assertInstanceOf(reason(again[1]), NodeInvalidOperationError);
+    });
+
     await t.step('renameLinks: a link keeps its name where the new one is taken or its folder is not the caller’s, and follows all the same', async () => {
       await mkdirp(vfs, ADMIN_ACCESS, '/keep');
       await vfs.create(ADMIN_ACCESS, 'directory', '/keep', 'mine', { props: { ...OWNER, mode: 0o755 } });
@@ -345,6 +379,9 @@ Deno.test('VFS renameMany across mounts', async (t) => {
       await link(vfs, ADMIN_ACCESS, '/data/links', 'to-m', '/mnt/in/m.jpg');
       await link(vfs, ADMIN_ACCESS, '/mnt', 'to-m', '/mnt/in/m.jpg');
 
+      const [refused] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/in/m.jpg', to: '/mnt/out/m.jpg', guard: only('another') }]);
+      assertInstanceOf(reason(refused), NodeInvalidOperationError);
+
       const [result] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/in/m.jpg', to: '/mnt/out/m.jpg' }]);
 
       // One link in the mount's own store, in its transaction; one in the data store, after it.
@@ -356,8 +393,13 @@ Deno.test('VFS renameMany across mounts', async (t) => {
     await t.step('a move between stores copies the node, and the links to it follow', async () => {
       await mkfile(vfs, ADMIN_ACCESS, '/mnt/out', 'n.jpg', 'n');
       await link(vfs, ADMIN_ACCESS, '/data/links', 'to-n', '/mnt/out/n.jpg');
+      const { id } = await vfs.get(ADMIN_ACCESS, '/mnt/out/n.jpg');
 
-      const [result] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/out/n.jpg', to: '/data/n.jpg' }]);
+      const [refused] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/out/n.jpg', to: '/data/n.jpg', guard: only('another') }]);
+      assertInstanceOf(reason(refused), NodeInvalidOperationError);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/data/n.jpg'), false);
+
+      const [result] = await vfs.renameMany(ADMIN_ACCESS, [{ from: '/mnt/out/n.jpg', to: '/data/n.jpg', guard: only(id) }]);
 
       assertEquals(value(result).relinked, 1);
       assertEquals(await vfs.exists(ADMIN_ACCESS, '/mnt/out/n.jpg'), false);

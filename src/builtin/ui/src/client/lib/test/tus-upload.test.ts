@@ -144,3 +144,15 @@ Deno.test("when the upload expires is told by the server's own clock", async () 
   const left = held.expiresAt! - Date.now();
   assertEquals(left > 3_590_000 && left <= 3_600_000, true);
 });
+
+Deno.test("a file waits for room among the account's other uploads, however long they take", async () => {
+  const server = fakeServer(10);
+  let full = 40;
+  const waits: number[] = [];
+  const io: TusIo = {
+    request: (method, ...rest) => method === 'POST' && full-- > 0 ? Promise.resolve(answer(429, {}, 'no room')) : server.io.request(method, ...rest),
+    sleep: (ms) => Promise.resolve(void waits.push(ms)),
+  };
+  assertEquals(await sendInPieces(io, file(10), '/tmp', () => {}, new AbortController().signal), '/tmp/clip (2).mp4');
+  assertEquals([waits.length, server.calls], [40, ['POST', 'PATCH 0']]);
+});

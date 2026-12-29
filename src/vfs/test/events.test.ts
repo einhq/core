@@ -338,6 +338,26 @@ Deno.test('VFS events: a path that leads through softlinks', async (t) => {
       assertEquals(counts, [1, 1]);
     });
 
+    await t.step('tells when a hard link on the way is removed and made, and not of others', async () => {
+      const hardLink = (path: string, name: string) => vfs.link(ADMIN_ACCESS, path, '/list', name, { follow: false });
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'named');
+      await mkdir(vfs, ADMIN_ACCESS, '/named', 'inner');
+      await link('/', 'soft', '/named');
+      for (const target of ['/named', '/soft']) {
+        await hardLink(target, 'h');
+        const counts = await told('/list/h/inner', [
+          () => vfs.unlink(ADMIN_ACCESS, '/list/h', '/list', { follow: false }),
+          () => hardLink(target, 'h'),
+          () => hardLink(target, 'beside'),
+          () => vfs.unlink(ADMIN_ACCESS, '/list/beside', '/list', { follow: false }),
+          () => vfs.unlinkMany(ADMIN_ACCESS, ['/list/h']),
+          () => hardLink(target, 'h'),
+        ]);
+        assertEquals(counts, [1, 1, 0, 0, 1, 1], target);
+        await vfs.unlink(ADMIN_ACCESS, '/list/h', '/list', { follow: false });
+      }
+    });
+
     await t.step('tells nothing of what the subscriber may not reach', async () => {
       await mkdir(vfs, ADMIN_ACCESS, '/', 'closed');
       await vfs.update(ADMIN_ACCESS, '/closed', { props: { mode: 0o700 } });
@@ -354,6 +374,12 @@ Deno.test('VFS events: a path that leads through softlinks', async (t) => {
         () => vfs.unlink(ADMIN_ACCESS, '/list/peek', '/list', { follow: false }),
       ];
       assertEquals(await told('/list/peek', links, visitor), [0, 0]);
+      const hardLinks = () => [
+        () => vfs.link(ADMIN_ACCESS, '/closed/other', '/closed', 'again'),
+        () => vfs.unlink(ADMIN_ACCESS, '/closed/again', '/closed'),
+      ];
+      assertEquals(await told('/closed/again', hardLinks()), [1, 1]);
+      assertEquals(await told('/closed/again', hardLinks(), visitor), [0, 0]);
     });
   } finally {
     await ctx.dispose();

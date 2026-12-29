@@ -1,17 +1,31 @@
-import { Badge } from '@mantine/core';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
+import { useSignals } from '@preact/signals-react/runtime';
 import { useInViewport } from '@mantine/hooks';
+import type { SearchResponse } from '@ein/api';
 import type { SearchResult } from '../../hooks/useSearch.ts';
 import { useAlbumCover } from '../../hooks/useAlbums.ts';
-import { useCover } from '../../hooks/useCover.ts';
-import { useNodeAttrs } from '../../hooks/useNodeAttrs.ts';
-import { albumDates, type DatedAlbumAttrs } from '../../lib/album-dates.ts';
-import { ENTITY_KIND_STYLES, entityKindOf } from '../../lib/entity-kind.ts';
+import { entityKindOf } from '../../lib/entity-kind.ts';
+import { shq } from '../../lib/shquote.ts';
+import { devicesByPath, readDevices } from '../../signals/devices.ts';
 import { openRoute } from '../../signals/module-ui.ts';
+import { nodeTypeLooks } from '../../signals/node-types.ts';
+import { execCommand } from '../../signals/shell-client.ts';
+import { deviceFacts, DeviceOnline, devicePicture, DeviceReading } from '../Devices/DeviceCard.tsx';
 import { EntityCard } from '../EntityCard/EntityCard.tsx';
+import type { CardPicture } from '../EntityCard/CardFlip.tsx';
+import { resultFacts } from './resultFacts.ts';
 
 /** Grid shape for a set of result cards. Every kind uses the same card, so one grid holds them all. */
 export const RESULT_GRID_COLS = { base: 2, sm: 3, md: 4, lg: 5 };
+
+/** The option of `search` that lists what a kind of thing holds or is seen in; a person's own card keeps to their face. */
+const PICTURES_OF: Record<string, string> = { album: '--under', location: '--subject', camera: '--subject' };
+
+/** The pictures in a thing, spread evenly over all of them, for its card to flip through (`EntityCard`'s `flip`). */
+export const picturesIn = async (scope: '--under' | '--subject', path: string): Promise<CardPicture[]> => {
+  const { results } = await execCommand<SearchResponse>(`search ${scope} ${shq(path)} --kind photo,video --sort time --spread 10`);
+  return results.map((picture) => ({ path: picture.path }));
+};
 
 /**
  * Where a non-media hit goes when clicked — the page a module gives its node type (`ui.open`) —
@@ -28,38 +42,26 @@ type SearchResultCardProps = {
 };
 
 /**
- * A search hit that is not media — an album, a person, a location, a document.
+ * A search hit that is not media — an album, a person, a recipe, a document.
  *
- * All of them render the shared `EntityCard`, so they are the same size and share
- * one grid in score order. Only where the picture comes from differs: an album
- * falls back to its first member, a person or location has a `coverPhoto` and
- * nothing else, a document has no picture at all.
+ * All of them render the shared `EntityCard`, so they are the same size and share one grid in score
+ * order. The hit has what the card says: its cover, and the attrs its type's `facts` are read off.
  */
 export function SearchResultCard({ result, actions }: SearchResultCardProps) {
-  const route = searchResultRoute(result);
-  const isAlbum = result.kind === 'album';
-  // The folder, not the auto-album sparkle: an album hit routes to /albums whether
-  // the clusterer made it or a person did, and nothing here can tell the two apart
-  // until the lazy attrs land — a flag that flips once loaded is worse than one flag.
-  const kind = entityKindOf(result.kind, result.type);
+  useSignals();
+  const look = nodeTypeLooks.value[result.type];
+  const scope = PICTURES_OF[result.type] as '--under' | '--subject' | undefined;
 
+  // An album nobody gave a cover shows its first picture, which takes a listing of it to find.
   const { ref, inViewport } = useInViewport();
+  const first = useAlbumCover({ path: result.path, hasFilesDir: true }, inViewport && result.type === 'album' && !result.cover);
 
-  // A search hit carries no listing, so `hasFilesDir` is a guess; useAlbumCover probes
-  // the other shape when the guess misses.
-  const album = useAlbumCover({ path: result.path, hasFilesDir: true }, inViewport && isAlbum);
-  const owner = useCover(result.path, inViewport && !isAlbum, { role: 'grid', fallbackRole: 'thumb' });
-
-  // The dates, labels and description behind an album card come from its attrs, and a
-  // hit has none — `--fields description` is all the command was asked for. One extra
-  // lazy `attrs`, only for album hits that are on screen.
-  const { attrs } = useNodeAttrs<DatedAlbumAttrs & { description?: string; labels?: string[] }>(
-    result.path,
-    inViewport && isAlbum,
-  );
-  const dates = albumDates(attrs);
-
-  const cover = isAlbum ? album : owner;
+  // A device's value is not the search's to know.
+  const isDevice = result.type === 'device';
+  const device = isDevice ? devicesByPath.value.get(result.path) : undefined;
+  useEffect(() => {
+    if (isDevice && inViewport) readDevices();
+  }, [isDevice, inViewport]);
 
   return (
     <EntityCard
@@ -67,22 +69,18 @@ export function SearchResultCard({ result, actions }: SearchResultCardProps) {
       title={result.name}
       // The name is not unique — two albums can share one — so the path stays reachable.
       hoverText={result.path}
-      href={route ?? undefined}
-      coverUrl={cover.coverUrl}
-      coverFallbackUrl={cover.coverFallbackUrl}
-      kind={kind}
-      count={isAlbum ? album.itemCount : undefined}
-      timeStart={dates.timeStart}
-      timeEnd={dates.timeEnd}
-      description={result.description ?? attrs?.description}
-      labels={attrs?.labels}
+      href={searchResultRoute(result) ?? undefined}
+      cover={result.cover}
+      coverUrl={device ? devicePicture(device, '') : result.cover ? undefined : first.coverUrl}
+      coverFallbackUrl={first.coverFallbackUrl}
+      coverWhole={look?.coverWhole}
+      coverArt={device?.main && <DeviceReading device={device} />}
+      corner={device && <DeviceOnline online={device.online} />}
+      kind={entityKindOf(result.kind, result.type)}
+      type={result.type}
+      description={device ? deviceFacts(device) : resultFacts(result)}
+      flip={scope && (() => picturesIn(scope, result.path))}
       actions={actions}
-      badges={
-        <>
-          <Badge size='xs' variant='light' color={ENTITY_KIND_STYLES[kind].color}>{result.kind ?? result.type}</Badge>
-          {result.takenAt && <Badge size='xs' variant='outline' color='gray'>{result.takenAt.slice(0, 4)}</Badge>}
-        </>
-      }
     />
   );
 }

@@ -34,7 +34,7 @@ import {
 } from './query.ts';
 
 /** Read the first present, non-null value named by a ref. */
-const projectAttrValue = (attrs: NodeAttrs, ref: AttrRef): unknown => {
+export const projectAttrValue = (attrs: NodeAttrs, ref: AttrRef): unknown => {
   assertValidAttrRef(ref);
 
   for (const path of attrRefPaths(ref)) {

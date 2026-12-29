@@ -183,9 +183,11 @@ export class Uploads {
     if (!verifyAccess(access, folder.props, 'w')) return { status: 403, message: `${dir} may not be written` };
 
     const { maxBytes, expiresMs } = await spoolLimits(vfs);
-    if (length > maxBytes) return { status: 413, message: `an upload is at most ${maxBytes} bytes` };
+    const maxGb = Math.round(maxBytes / 1024 ** 3 * 10) / 10;
+    if (length > maxBytes) return { status: 413, message: `an upload is at most ${maxGb} GB here (CFG_UPLOAD_SPOOL_GB)` };
     if (await spooledBytes(vfs, access.uid, expiresMs) + length > maxBytes) {
-      return { status: 413, message: `the uploads begun and not finished would be more than ${maxBytes} bytes` };
+      // There is room once those before it have arrived, so its sender asks again.
+      return { status: 429, message: `the uploads begun and not finished would be more than ${maxGb} GB (CFG_UPLOAD_SPOOL_GB)` };
     }
 
     const plan: UploadPlan = { dir, name, length, metadata };

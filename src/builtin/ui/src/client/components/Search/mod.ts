@@ -8,7 +8,7 @@ export { LabelFacets } from './LabelFacets.tsx';
 export type { LabelFacetsProps } from './LabelFacets.tsx';
 export { hasPills, type PillKind, SearchPills } from './SearchPills.tsx';
 export type { SearchPillsProps } from './SearchPills.tsx';
-export { RESULT_GRID_COLS, SearchResultCard, searchResultRoute } from './SearchResultCard.tsx';
+export { picturesIn, RESULT_GRID_COLS, SearchResultCard, searchResultRoute } from './SearchResultCard.tsx';
 export { SearchResults } from './SearchResults.tsx';
 export { entityKindIcon } from './entityKindIcon.tsx';
 export { ExploreRow, ExploreSection } from './ExploreSection.tsx';

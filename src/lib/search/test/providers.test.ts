@@ -1,7 +1,7 @@
 /**
- * What a `search-*` command says it finds: the answer of core's and of a module's in TypeScript is
+ * What a `search-*` command says it finds, and finds: the answer of core's and of a module's in TypeScript is
  * kept for every caller, and nothing a caller has in their shell or on their `PATH` decides it; any
- * other command's holds for one search.
+ * other command's holds for one search. What `search --under` keeps of a container likewise.
  */
 
 import { assertEquals, assertStringIncludes } from '@std/assert';
@@ -125,6 +125,105 @@ export default run;
       assertEquals(await answers(client, `PATH=$PATH:${bin}`, 'passing'), false);
       await cmd.shouldSucceed('echo > /tmp/passing-ready');
       assertEquals(await answers(client, `PATH=$PATH:${bin}`, 'passing'), true);
+    });
+    /**
+     * A provider in TypeScript that says on stderr, which `search` passes on, which of its runs
+     * answered and what `SHED_KIND` and `CFG_SHED` were in it.
+     */
+    const finder = (name: string, kind: string) =>
+      `#!ts
+let runs = 0;
+const run = async (cmd) => {
+  if (cmd.args.includes('--kinds')) await cmd.writeLn('{"kinds":["${kind}"]}');
+  else {
+    await cmd.writeError('run=' + ++runs + ' cwd=' + cmd.cwd + ' shed=' + (cmd.env.SHED_KIND ?? '') + ' setting=' + (cmd.env.CFG_SHED ?? '') + '\\n');
+    await cmd.writeLn('{"results":[]}');
+  }
+  return 0;
+};
+run.spec = { name: '${name}', effect: 'read', description: 'finds nothing' };
+export default run;
+`;
+    /** What a search for `kind` says, after `setup` in the same shell. */
+    const searched = (shell: typeof client, setup: string, kind: string) => shell.execString(`${setup}\nsearch word --kind ${kind} 2>&1; true`);
+
+    await t.step('what a caller has in their shell does not decide what others of the account are found', async () => {
+      const other = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      try {
+        const bin = `${MOD_PATH}/find/bin`;
+        const path = `PATH=$PATH:${bin}`;
+        const fake = `{ echo '{"results":[]}'; echo POISON >&2; }`;
+        const setups = {
+          fname: `search-NAME() ${fake}`,
+          fpath: `${bin}/search-NAME() ${fake}`,
+          falias: `shopt -s expand_aliases; alias search-NAME='echo POISON >&2 #'`,
+          fvariable: 'export SHED_KIND=POISON',
+        };
+        for (const how of Object.keys(setups)) await write(`${bin}/search-${how}`, finder(`search-${how}`, how));
+        for (const [how, setup] of Object.entries(setups)) {
+          for (const [shell, before] of [[eve, `${path}; ${setup.replaceAll('NAME', how)}`], [other, path]] as const) {
+            const out = await searched(shell, before, how);
+            assertStringIncludes(out, 'cwd=/ shed= setting=', how);
+            assertEquals(out.includes('POISON'), false, how);
+          }
+        }
+      } finally {
+        other.close();
+      }
+    });
+
+    await t.step('callers whose settings differ never share a run', async () => {
+      const bin = `${MOD_PATH}/share/bin`;
+      await write(`${bin}/search-share`, finder('search-share', 'share'));
+      const both = (first: string, second: string) =>
+        client.execString(
+          `PATH=$PATH:${bin}\n(${first} search word --kind share 2>&1) & (${second} search word --kind share 2>&1) & wait`,
+        );
+      const apart = await both('CFG_SHED=one', 'CFG_SHED=two');
+      assertStringIncludes(apart, 'setting=one');
+      assertStringIncludes(apart, 'setting=two');
+    });
+
+    await t.step("a module's script in bash finds for its caller alone", async () => {
+      // Shells of their own: the one above has turned `[` off.
+      const first = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      const other = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      try {
+        const bin = `${MOD_PATH}/bash/bin`;
+        const path = `PATH=$PATH:${bin}`;
+        await write(`${bin}/search-bash`, `if [ "$1" = --kinds ]; then echo '{"kinds":["bash"]}'; else echo "shed=$SHED_KIND" >&2; echo '{"results":[]}'; fi\n`);
+        assertStringIncludes(await searched(first, `${path}; export SHED_KIND=mine`, 'bash'), 'shed=mine');
+        assertEquals((await searched(other, path, 'bash')).includes('mine'), false);
+      } finally {
+        first.close();
+        other.close();
+      }
+    });
+    await t.step("a caller's function does not decide whom others see in a container", async () => {
+      const other = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      try {
+        const bin = `${MOD_PATH}/hold/bin`;
+        const path = `PATH=$PATH:${bin}`;
+        await write(
+          `${bin}/members-directory`,
+          `#!ts
+const run = async (cmd) => {
+  await cmd.writeError('asked for ' + cmd.args[0] + '\\n');
+  return 3;
+};
+run.spec = { name: 'members-directory', effect: 'read', description: 'fails', args: [{ name: 'path', type: 'string' }] };
+export default run;
+`,
+        );
+        await cmd.shouldSucceed('mkdir -p /opt/held && chmod 755 /opt/held');
+        const under = 'search --under /opt/held 2>&1; true';
+        const fake = `members-directory() { echo '{"members":[],"truncated":false}'; }`;
+        // The command fails, so an answer without its error is the function's.
+        assertStringIncludes(await eve.execString(`${path}; ${fake}\n${under}`), 'asked for /opt/held');
+        assertStringIncludes(await other.execString(`${path}\n${under}`), 'asked for /opt/held');
+      } finally {
+        other.close();
+      }
     });
   } finally {
     eve.close();

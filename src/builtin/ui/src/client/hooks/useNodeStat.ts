@@ -15,6 +15,8 @@ export type StatNode = {
     softlink?: string;
     tier?: string;
     acl?: { mode: number; uid?: number; gid?: number }[];
+    /** Groups whose admins write it though the administrator owns it. */
+    adminsWrite?: number[];
     birthtime: { uid: number; timestamp: number | string };
     changetime: { uid: number; timestamp: number | string };
     modtime: { uid: number; timestamp: number | string };

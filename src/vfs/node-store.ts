@@ -199,6 +199,13 @@ export interface NodeStore {
    */
   readonly pathAddressed?: boolean;
 
+  /**
+   * Why nobody can change the access of what it holds, for a store that decides it for all of it
+   * alike. `NodeVFS.updateMany`, which gives access, is refused with it; an `update`, such as a copy's
+   * giving its nodes their source's mode, goes through and leaves the access as it is.
+   */
+  readonly accessFixed?: string;
+
   /** Where the content comes from, for `mount` to show (`user@host:path`) */
   readonly source?: string;
 

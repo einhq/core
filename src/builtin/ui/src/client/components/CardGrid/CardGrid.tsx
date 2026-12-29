@@ -1,10 +1,11 @@
 import { Box } from '@mantine/core';
 import { type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CARD_GAP, CARD_TEXT_HEIGHT, cardLayout, cardPosition, cardRangeForVerticalWindow, cardTextHeight, type CardTextParts, textPartsOf } from '../../lib/card-layout.ts';
+import { type CardLayout, cardPosition, cardRangeForVerticalWindow, type CardTextParts, posterLayout, posterTextHeight, textPartsOf } from '../../lib/card-layout.ts';
 import { useElementWidth } from '../../hooks/useElementWidth.ts';
 import { useVerticalWindow } from '../../hooks/useVerticalWindow.ts';
 import { CardFitProvider } from './cardFit.ts';
 import { EntityCardSkeleton } from '../EntityCard/EntityCard.tsx';
+import { useCardLook } from '../EntityCard/cardLook.tsx';
 
 export type CardGridProps<T> = {
   items: readonly T[];
@@ -12,12 +13,13 @@ export type CardGridProps<T> = {
   itemKey: (item: T, index: number) => string;
   /** Draws one card. It is given the exact box to fill, so it need not measure. */
   children: (item: T, index: number) => ReactNode;
+  /** The gutter between cards; narrower on a phone when absent. */
   gap?: number;
   /**
    * What an item's card draws below its title. The grid reserves the height of
    * the fullest card among its items, so a grid of names alone is not padded to
-   * the height of a card with a date, a description and badges. Omitted, it
-   * reserves all of them — for cards whose content arrives after they mount.
+   * the height of a card with facts and badges. Omitted, it reserves a line of
+   * facts, which nearly every card has, if only once it has mounted.
    */
   textParts?: (item: T) => CardTextParts;
   /**
@@ -38,8 +40,11 @@ export type CardGridProps<T> = {
   placeholderRef?: Ref<HTMLDivElement>;
 };
 
+const NAME_AND_FACTS: CardTextParts = { description: true };
+
 /**
- * A windowed grid of uniform cards.
+ * A windowed grid of uniform cards, as many beside each other as the width has room for. Their
+ * pictures' shape and the ground they stand on are the page's (`CardLookProvider`).
  *
  * The grid keeps its full height in the document and mounts only the rows near
  * the viewport, so a page of five thousand albums costs the DOM of a screenful.
@@ -51,7 +56,9 @@ export type CardGridProps<T> = {
  * offsets have to exist as numbers anyway for the windowing, and computing them
  * twice is how the two drift apart.
  */
-export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textParts, onGeometry, placeholders = 0, placeholderRef }: CardGridProps<T>) {
+export function CardGrid<T>({ items, itemKey, children, gap: asked, textParts, onGeometry, placeholders = 0, placeholderRef }: CardGridProps<T>) {
+  const { aspect, size, kinds } = useCardLook();
+  const ground = kinds !== 'none';
   const [widthRef, width] = useElementWidth<HTMLDivElement>();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const ref = useCallback((node: HTMLDivElement | null) => {
@@ -59,12 +66,13 @@ export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textPart
     widthRef(node);
   }, [widthRef]);
 
-  const textHeight = useMemo(() => (textParts ? cardTextHeight(textPartsOf(items, textParts)) : CARD_TEXT_HEIGHT), [items, textParts]);
+  const parts = useMemo(() => (textParts ? textPartsOf(items, textParts) : NAME_AND_FACTS), [items, textParts]);
+  const textHeight = useCallback((cardWidth: number) => posterTextHeight(parts, { cardWidth, ground }), [parts, ground]);
 
   // The tallest a mounted card has said it needs (`useCardFit`). Kept against the
   // width and the reserve it was measured at: a different width wraps differently,
   // and a different reserve is a different starting point.
-  const fitKey = `${width}:${textHeight}`;
+  const fitKey = `${width}:${JSON.stringify(parts)}`;
   const [fitted, setFitted] = useState({ key: '', height: 0 });
   const minCardHeight = fitted.key === fitKey ? fitted.height : 0;
   const reportFit = useCallback((naturalHeight: number) => {
@@ -73,15 +81,23 @@ export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textPart
   }, [fitKey]);
 
   const count = items.length + placeholders;
-  const layout = useMemo(() => cardLayout(count, width, gap, textHeight, minCardHeight), [count, width, gap, textHeight, minCardHeight]);
+  const layout = useMemo(() => posterLayout(count, width, { aspect, size, gap: asked, textHeight, minCardHeight }), [
+    count,
+    width,
+    aspect,
+    size,
+    asked,
+    textHeight,
+    minCardHeight,
+  ]);
+  const { gap } = layout;
   useKeepRowsInPlace(gridRef, layout.cardHeight, width, gap);
   const window = useVerticalWindow(gridRef, layout.height);
-  const range = useMemo(
-    () => cardRangeForVerticalWindow(count, layout, window, gap),
-    [count, layout, window, gap],
-  );
+  const range = useMemo(() => cardRangeForVerticalWindow(count, layout, window, gap), [count, layout, window, gap]);
 
-  const slotMask = useMemo(() => slotMaskFor({ ...layout, width }, gap), [layout, width, gap]);
+  // A slot is what stays of a card with its words gone: its picture, or all of its ground.
+  const slotHeight = ground ? layout.cardHeight : layout.pictureHeight;
+  const slotMask = useMemo(() => slotMaskFor(layout, width, slotHeight), [layout, width, slotHeight]);
 
   const geometryRef = useRef('');
   const signature = `${layout.columns}:${layout.cardHeight}:${gap}:${layout.height}`;
@@ -98,7 +114,7 @@ export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textPart
             mounted once a fast scroll slows, and a phone fling is fast all the way,
             so without this it crosses an empty grid. Cards mount on top of it. */
         }
-        {slotMask && slotLayers(count, { ...layout, width }, gap).map((layer) => (
+        {slotMask && slotLayers(count, layout, width).map((layer) => (
           <Box
             key={layer.top}
             aria-hidden
@@ -132,9 +148,6 @@ export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textPart
                 left,
                 width: layout.cardWidth,
                 height: layout.cardHeight,
-                // The card fills this box exactly; anything its text would add past
-                // the reserved block is clipped rather than pushing the row over.
-                overflow: 'hidden',
               }}
             >
               {item === undefined ? <EntityCardSkeleton /> : children(item, index)}
@@ -154,38 +167,35 @@ export function CardGrid<T>({ items, itemKey, children, gap = CARD_GAP, textPart
   );
 }
 
-/** Card corner radius, Mantine's `md`, which `EntityCard` uses. */
+/** A picture's corner radius, which theme.css gives `.mrx-entity-card-picture`. */
 const SLOT_RADIUS = 8;
 
 /**
- * One row of card-shaped slots as a CSS mask, repeated down the grid. Laid out
+ * One row of slots as a CSS mask, repeated down the grid. Laid out
  * at the grid's own width so the columns are exact; only rows repeat, and those
- * are whole pixels (`cardLayout`).
+ * are whole pixels (`posterLayout`).
  */
-function slotMaskFor(layout: SlotGeometry, gap: number): string | undefined {
-  if (layout.cardWidth <= 0 || layout.cardHeight <= 0) return undefined;
-  const { width } = layout;
+function slotMaskFor({ columns, cardWidth, cardHeight, gap }: CardLayout, width: number, slotHeight: number): string | undefined {
+  if (cardWidth <= 0 || slotHeight <= 0) return undefined;
   const rects = Array.from(
-    { length: layout.columns },
-    (_, column) => `<rect x='${column * (layout.cardWidth + gap)}' width='${layout.cardWidth}' height='${layout.cardHeight}' rx='${SLOT_RADIUS}'/>`,
+    { length: columns },
+    (_, column) => `<rect x='${column * (cardWidth + gap)}' width='${cardWidth}' height='${slotHeight}' rx='${SLOT_RADIUS}'/>`,
   ).join('');
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${layout.cardHeight + gap}' preserveAspectRatio='none'>${rects}</svg>`;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${cardHeight + gap}' preserveAspectRatio='none'>${rects}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
-
-type SlotGeometry = { columns: number; cardWidth: number; cardHeight: number; width: number };
 
 /**
  * Where the slot mask is drawn: the full rows, then the last row cut to the
  * cards it holds, so no slot is painted past the final card.
  */
-function slotLayers(count: number, layout: SlotGeometry, gap: number): { top: number; width: number; height: number }[] {
-  const stride = layout.cardHeight + gap;
-  const fullRows = Math.floor(count / layout.columns);
-  const rest = count % layout.columns;
+function slotLayers(count: number, { columns, cardWidth, cardHeight, gap }: CardLayout, width: number): { top: number; width: number; height: number }[] {
+  const stride = cardHeight + gap;
+  const fullRows = Math.floor(count / columns);
+  const rest = count % columns;
   const layers = [];
-  if (fullRows > 0) layers.push({ top: 0, width: layout.width, height: fullRows * stride - gap });
-  if (rest > 0) layers.push({ top: fullRows * stride, width: rest * (layout.cardWidth + gap) - gap, height: layout.cardHeight });
+  if (fullRows > 0) layers.push({ top: 0, width, height: fullRows * stride - gap });
+  if (rest > 0) layers.push({ top: fullRows * stride, width: rest * (cardWidth + gap) - gap, height: cardHeight });
   return layers;
 }
 

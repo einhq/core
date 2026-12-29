@@ -27,6 +27,8 @@ export type NodeChildEntry = {
       softlink?: string;
       /** Extra grants beyond the mode bits; `ls -l` marks a node that has any with `+`. */
       acl?: { mode: number; uid?: number; gid?: number }[];
+      /** Groups whose admins write it though the administrator owns it. */
+      adminsWrite?: number[];
       /** Where a file's bytes live; only files carry it. */
       tier?: 'disk' | 'volatile' | 'db';
     };

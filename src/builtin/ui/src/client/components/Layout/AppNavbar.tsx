@@ -185,7 +185,7 @@ export function AppNavbar({ rail, onNavigate, onToggleRail }: AppNavbarProps) {
     sidebarShortcuts().map((link) => [
       link.shortcut,
       () => {
-        if (!document.querySelector('[aria-modal="true"]') && location.pathname !== link.to) openLink(link, location.pathname, navigate);
+        if (!document.querySelector('[aria-modal="true"]:not([inert] *)') && location.pathname !== link.to) openLink(link, location.pathname, navigate);
       },
     ]),
   );

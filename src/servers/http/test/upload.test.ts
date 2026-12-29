@@ -204,6 +204,20 @@ Deno.test({
       }
     });
 
+    await t.step('one there is no room for beside those begun is told to ask again', async () => {
+      const large = await begin({ filename: 'large.bin', dir: '/tmp' }, 15 * 1024 ** 3);
+      await large.body?.cancel();
+      assertEquals(large.status, 201);
+      const next = await begin({ filename: 'next.bin', dir: '/tmp' }, 15 * 1024 ** 3);
+      await next.body?.cancel();
+      assertEquals(next.status, 429);
+      await (await fetch(`${baseUrl}${large.headers.get('location')}`, { method: 'DELETE', headers: tus })).body?.cancel();
+      const after = await begin({ filename: 'next.bin', dir: '/tmp' }, 15 * 1024 ** 3);
+      await after.body?.cancel();
+      assertEquals(after.status, 201);
+      await (await fetch(`${baseUrl}${after.headers.get('location')}`, { method: 'DELETE', headers: tus })).body?.cancel();
+    });
+
     await t.step('a piece not sent as application/offset+octet-stream is refused', async () => {
       const created = await begin({ filename: 'typed.bin', dir: '/tmp' }, 3);
       await created.body?.cancel();

@@ -36,6 +36,11 @@ export type Ownership = {
   uid: UserId;
   gid: GroupId;
   acl?: ModeACL[];
+  /**
+   * The groups whose admins write the node though the administrator owns it, where the group may
+   * read it (`groupAdminGrant`). A mount says it of its nodes; it is never stored.
+   */
+  adminsWrite?: GroupId[];
 };
 
 export type ChownLookup = {

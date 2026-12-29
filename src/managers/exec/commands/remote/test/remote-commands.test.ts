@@ -1,5 +1,5 @@
 /**
- * `ssh`, `scp`, `ssh-keygen` and `ssh-copy-id` against an in-process SSH
+ * `ssh`, `scp`, `sftp-ls`, `ssh-keygen` and `ssh-copy-id` against an in-process SSH
  * server (src/testing/ssh-test-server.ts) serving a temp directory.
  *
  * The API shell has no terminal, so nothing here can be asked: host keys are
@@ -8,6 +8,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import { join } from '@std/path';
+import { fingerprint } from '../../../../../lib/ssh/mod.ts';
 import { type ShellClient, SystemTestHarness } from '../../../../../testing/mod.ts';
 import { type SshTestServer, startSshTestServer } from '../../../../../testing/ssh-test-server.ts';
 
@@ -18,7 +19,7 @@ function text(result: { data: unknown; error?: string }): string {
 }
 
 Deno.test({
-  name: 'ssh, scp, ssh-keygen and ssh-copy-id',
+  name: 'ssh, scp, sftp-ls, ssh-keygen and ssh-copy-id',
   sanitizeResources: false,
   sanitizeOps: false,
 }, async (t) => {
@@ -196,6 +197,54 @@ Deno.test({
       assertStringIncludes(text(login), 'ran: with-second');
     });
 
+    for (const passwordAsked of [false, true]) {
+      await t.step(`ssh-copy-id signs in with a password from stdin, ${passwordAsked ? 'asked for' : 'offered'}`, async () => {
+        const home = await Deno.makeTempDir({ prefix: 'ein-ssh-password-' });
+        const other = await startSshTestServer({ root: home, password: 'correct horse', passwordAsked });
+        try {
+          const hostkey = `--hostkey ${await fingerprint(other.hostKey)}`;
+          const copy = `ssh-copy-id -F none -i /home/admin/.ssh/second ${hostkey} -p ${other.port} --password=- admin@127.0.0.1`;
+          const list = `sftp-ls -B -i /home/admin/.ssh/second ${hostkey} -P ${other.port} admin@127.0.0.1`;
+
+          const wrong = await admin!.exec(`echo 'battery staple' | ${copy} 2>&1; echo "code=$?"`, { json: false });
+          assertStringIncludes(text(wrong), 'Permission denied');
+          assertStringIncludes(text(wrong), 'code=1');
+          assertStringIncludes(text(await admin!.exec(`${list} 2>&1; true`, { json: false })), 'Permission denied');
+
+          assertEquals(await admin!.execJson(`echo 'correct horse' | ${copy}`), { ok: true, added: 1 });
+          assertEquals((await admin!.exec(list, { json: false })).success, true);
+        } finally {
+          await other.close();
+          await Deno.remove(home, { recursive: true });
+        }
+      });
+    }
+
+    await t.step('sftp-ls lists a folder, the home without a path, and follows links', async () => {
+      const folder = join(root, 'listed');
+      await Deno.mkdir(join(folder, 'films'), { recursive: true });
+      await Deno.writeTextFile(join(folder, 'notes.txt'), 'a sailboat\n');
+      await Deno.symlink('films', join(folder, 'to-films'));
+      await Deno.symlink('nowhere', join(folder, 'broken'));
+
+      type Listing = { path: string; entries: { name: string; type: string; size?: number }[] };
+      const listing = await admin!.execJson<Listing>(`sftp-ls -P ${port} admin@127.0.0.1:listed`);
+      assertEquals(listing.path, '/listed');
+      assertEquals(listing.entries, [
+        { name: 'broken', type: 'link' },
+        { name: 'films', type: 'directory' },
+        { name: 'notes.txt', type: 'file', size: 11 },
+        { name: 'to-films', type: 'directory' },
+      ]);
+
+      assertEquals(text(await admin!.exec(`sftp-ls --dirs -P ${port} admin@127.0.0.1:listed`, { json: false })), 'films/\nto-films/\n');
+      assertStringIncludes(text(await admin!.exec(`sftp-ls --dirs -P ${port} admin@127.0.0.1`, { json: false })), 'listed/');
+
+      const wrongKey = await admin!.exec(`sftp-ls --hostkey SHA256:other -P ${port} admin@127.0.0.1 2>&1; echo "code=$?"`, { json: false });
+      assertStringIncludes(text(wrongKey), 'not the expected SHA256:other');
+      assertStringIncludes(text(wrongKey), 'code=1');
+    });
+
     await t.step('only members of group ssh may connect', async () => {
       await admin!.exec('user-create anna && user-passwd anna --new-password secret');
       anna = await harness.createShellClient({ username: 'anna', password: 'secret' });
@@ -206,6 +255,9 @@ Deno.test({
 
       const scpRefused = await anna.exec(`scp -P ${port} admin@127.0.0.1:down.txt /home/anna/ 2>&1; echo "code=$?"`, { json: false });
       assertStringIncludes(text(scpRefused), "must be a member of group 'ssh'");
+
+      const lsRefused = await anna.exec(`sftp-ls -P ${port} admin@127.0.0.1 2>&1; echo "code=$?"`, { json: false });
+      assertStringIncludes(text(lsRefused), "must be a member of group 'ssh'");
 
       await admin!.exec('group-add-member ssh anna');
       anna.close();

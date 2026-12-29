@@ -111,6 +111,36 @@ Deno.test({ name: 'mod groups', sanitizeResources: false, sanitizeOps: false }, 
       }
     });
 
+    await t.step('mod info names it to a member alone among what uses a module, and says the version of one needed to those who may use it', async () => {
+      const [base, top] = [`base-${id}`, `top-${id}`];
+      await admin.exec(`mkdir -p $MOD_PATH/${base} $MOD_PATH/${top} && echo '{"name":"${base}","version":"1.0.0"}' > $MOD_PATH/${base}/mod.json`);
+      await admin.exec(`echo '{"name":"${name}","version":"1.2.3","dependencies":{"${base}":"^1.0.0"}}' > $MOD_PATH/${name}/mod.json`);
+      await admin.exec(`echo '{"name":"${top}","version":"1.0.0","dependencies":{"${name}":"^1.0.0","${base}":"^1.0.0"}}' > $MOD_PATH/${top}/mod.json`);
+      const anna = await testCtx.server.createShellClient({ username: `anna-${id}`, password: 'secret1' });
+      const bert = await testCtx.server.createShellClient({ username: `bert-${id}`, password: 'secret1' });
+      try {
+        for (
+          const [client, usedBy, state] of [[anna, [name, top], 'installed 1.2.3'], [admin, [name, top], 'installed 1.2.3'], [
+            bert,
+            [top],
+            'kept to groups you are not in',
+          ]] as const
+        ) {
+          assertEquals((await client.execJson<{ usedBy: string[] }>(`mod-info ${base}`)).usedBy, [...usedBy]);
+          assertStringIncludes(await client.execString(`mod-info ${base}`, { json: false }), `Used by:     ${usedBy.join(', ')}\n`);
+          const needs = await client.execString(`mod-info ${top}`, { json: false });
+          assertStringIncludes(needs, `  ${name} ^1.0.0 (${state})\n`);
+          assertStringIncludes(needs, `  ${base} ^1.0.0 (installed 1.0.0)\n`);
+          // What a module says it needs is in its mod.json, which everyone it is for can read.
+          assertEquals((await client.execJson<{ dependencies: Record<string, string> }>(`mod-info ${top}`)).dependencies, { [name]: '^1.0.0', [base]: '^1.0.0' });
+        }
+      } finally {
+        anna.close();
+        bert.close();
+        await admin.exec(`rm -r $MOD_PATH/${base} $MOD_PATH/${top} && echo '{"name":"${name}","version":"1.0.0"}' > $MOD_PATH/${name}/mod.json`);
+      }
+    });
+
     await t.step("everyone's again: back in /etc/bashrc and /etc/ui/nav.d, the groups' files emptied of it", async () => {
       assertEquals((await admin.exec(`mod-groups ${name} --everyone`)).success, true);
       assertEquals(await exists(`${MODULE_GROUPS_PATH}/${name}.groups`), false);

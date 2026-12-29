@@ -28,6 +28,15 @@ Deno.test('canAccess reads each class of bits, and the access list where other b
   assertEquals(canAccess(shared, { uid: 4000, gids: [5000] }, 'w'), false);
 });
 
+Deno.test("a group's admin writes what the administrator owns only where it names the group", () => {
+  const node = { uid: 0, gid: 0, mode: 0o700, acl: [{ gid: 5000, mode: 0o5 }, { gid: 6000, mode: 0o5 }] };
+  const admin = { uid: 4000, gids: [5000, 6000], adminGids: [5000, 6000] };
+  assertEquals(canWrite(node, admin), false);
+  assertEquals(canWrite({ ...node, adminsWrite: [5000] }, admin), true);
+  assertEquals(canWrite({ ...node, adminsWrite: [5000] }, { ...admin, adminGids: [6000] }), false);
+  assertEquals(canWrite({ ...node, adminsWrite: [5000] }, { ...admin, adminGids: undefined }), false);
+});
+
 Deno.test('the guest reads what is shared with everyone and writes nothing, even where other may', () => {
   const guest = { uid: 1001, gids: [1001] };
   const open = { uid: 2000, gid: 3000, mode: 0o777 };

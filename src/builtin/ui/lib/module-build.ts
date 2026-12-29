@@ -57,7 +57,7 @@ import {
 import type { NodeTypeDoc } from '@ein/api';
 
 /** Bumped when what a build produces changes for the same sources. */
-const BUILD_FORMAT = 4;
+const BUILD_FORMAT = 5;
 
 const STAGE_ROOT = '/tmp/ein-ui';
 
@@ -77,14 +77,16 @@ const searchableOf = (nodeTypes: Partial<NodeTypeDoc>[] = []): SearchableKind[] 
       : []
   );
 
-/** Each of the module's `nodeTypes` with a label: its noun (the label in lower case when it names none) and its pages' pattern. */
+/** Each of the module's `nodeTypes` with a label: its noun (the label in lower case when it names none), its pages' pattern, and how it is told from other kinds. */
 const typesOf = (manifest: Manifest): Record<string, NodeTypeLook> =>
   Object.fromEntries(
     (manifest.nodeTypes ?? []).flatMap((doc) =>
       typeof doc?.type === 'string' && typeof doc.label === 'string'
         ? [[doc.type, {
           noun: typeof doc.noun === 'string' && doc.noun ? doc.noun : doc.label.toLowerCase(),
-          ...(typeof doc.pattern === 'string' && doc.pattern ? { pattern: doc.pattern } : {}),
+          ...Object.fromEntries((['pattern', 'icon', 'color'] as const).flatMap((field) => typeof doc[field] === 'string' && doc[field] ? [[field, doc[field]]] : [])),
+          ...(Array.isArray(doc.facts) && doc.facts.length > 0 ? { facts: doc.facts } : {}),
+          ...(doc.coverWhole === true ? { coverWhole: true } : {}),
         }]]
         : []
     ),

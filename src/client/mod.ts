@@ -93,6 +93,15 @@ export interface Command {
   progress(fraction: number): void;
 
   /**
+   * This command as it acts for the decision `decision`, a ULID the caller made (`Access.decision`):
+   * its `access`, and what it runs with `execute` and `executeInline`, record that id with every
+   * write, so all of a decision can be read back from the audit trail. With `cause`, the id of an
+   * audit record, the writes also say what they were made because of. A script run
+   * with `executeInline` is then run in a subshell. The rest is this command itself.
+   */
+  forDecision(decision: string, cause?: string): Command;
+
+  /**
    * Run a script and capture its output. Quote interpolated paths with `shq`; text a command takes
    * as `-` goes in as `stdin`, which the script reads as its stdin. Past `timeoutMs` the script is
    * stopped and the result has `timedOut` set.
@@ -246,7 +255,7 @@ export { readRenditionTable, type RenditionTableRead } from '../lib/media/rendit
 export { NOT_DERIVED } from '../lib/kinds/mod.ts';
 
 /* A node's cover picture, and distance on the map */
-export { COVER_LINK_NAME, setCover, type SetCoverOptions } from '../lib/cover/mod.ts';
+export { COVER_LINK_NAME, type CoverOwner, coverPaths, setCover, type SetCoverOptions } from '../lib/cover/mod.ts';
 export { haversineMeters } from '../lib/geo/distance.ts';
 
 /* Node comments, read by aggregate commands like media-details */

@@ -2,17 +2,18 @@
  * What a new username or group name carries along. Ownership, access lists, the audit trail and who
  * made what go by uid and gid, which stay. What goes by the name is moved: a node named after it, with
  * every softlink to it or into it re-pointed, the settings that name it, the groups a module is
- * kept to, and what modules keep by name, which their `renamed-*` commands rewrite.
+ * kept to, the saved mounts that name it, and what modules keep by name, which their `renamed-*` commands rewrite.
  */
 import { join } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import type { ConfigEntry } from '../../../../lib/config/mod.ts';
 import { accountNameProblem } from '../../../../lib/api/users.ts';
-import { BASHRC_GROUPS_PATH, groupHomePath, GROUPS_PATH, MODULE_GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
+import { BASHRC_GROUPS_PATH, ETC_PATH, groupHomePath, GROUPS_PATH, MODULE_GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { readModuleGroups, writeModuleGroups } from '../../../../modules/audience.ts';
 import { commandsNamed } from '../../../shell/command-lookup.ts';
 import type { Command } from '../../command.ts';
+import { renameGroupInFstab } from '../vfs/fstab.ts';
 import { resolveEntries } from '../config/store.ts';
 
 /** A node to move, from one path to another. */
@@ -116,6 +117,9 @@ export const renameInModuleGroups = async (cmd: Command, from: string, to: strin
   }
   return renamed;
 };
+
+/** Write the new name of a group in `/etc/fstab`, in the mounts it may read or write. Answers their mount points. */
+export const renameInMounts = (cmd: Command, from: string, to: string): Promise<string[]> => renameGroupInFstab(cmd.sys.vfs, ADMIN_ACCESS, join(ETC_PATH, 'fstab'), from, to);
 
 /** What a module's command that follows a rename is called, its own name after the dash. */
 const RENAMED_PREFIX = 'renamed-';

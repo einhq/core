@@ -139,6 +139,12 @@ export type NodeChange<T extends NodeAttrs = NodeAttrs> = NodeResolveOptions & {
   ref: NodeReference;
   props?: NodePropsUpdate;
   attrs?: NodeAttrsUpdate<T>;
+  /**
+   * Asked of the node as it stands under its lock, after `update`'s own checks and any earlier change
+   * to it in the same call; a throw refuses this change alone. It holds the change to the node, and
+   * the values, it was decided on. The node carries no link count (`count` 0).
+   */
+  guard?: (node: Node) => void;
 };
 
 /**
@@ -146,8 +152,17 @@ export type NodeChange<T extends NodeAttrs = NodeAttrs> = NodeResolveOptions & {
  * gives them as parent entries and names, which keep the caller's paths.
  */
 export type RenameMove =
-  | { from: NodePath; to: NodePath }
-  | { fromParent: NodeEntry; fromName: string; toParent: NodeEntry; toName: string };
+  & ({ from: NodePath; to: NodePath } | { fromParent: NodeEntry; fromName: string; toParent: NodeEntry; toName: string })
+  & {
+    /**
+     * Asked of the node at `from` as it stands under its lock, after `rename`'s own checks of it; a throw
+     * refuses this move alone. It holds the move to the node it was decided on, whatever has taken its
+     * name since. It may be asked more than once. A move an earlier call made (`already`) asks it of the
+     * node at `to`, which has another id there in a path-addressed store, and one between two stores of the node the copy is made from, before it is made.
+     * The node carries no link count (`count` 0), but in a move between stores.
+     */
+    guard?: (node: Node) => void;
+  };
 
 export type RenameManyOptions = {
   /** Refuse a move onto a taken name, instead of replacing the node there as `rename` does. */

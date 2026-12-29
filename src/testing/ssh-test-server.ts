@@ -14,6 +14,7 @@ import { join, normalize } from '@std/path';
 import {
   type Connection,
   generateKeyPair,
+  type KeyboardAuthContext,
   OPEN_MODE,
   type ParsedKey,
   parseKey,
@@ -39,6 +40,8 @@ export interface SshTestServerOptions {
   root: string;
   /** Accept this password for any user */
   password?: string;
+  /** Take the password as the answer to a keyboard-interactive question only, as many a NAS does */
+  passwordAsked?: boolean;
   /** Offer `posix-rename@openssh.com` over SFTP, as OpenSSH does (default true) */
   posixRename?: boolean;
   /** Answer an exec request; default: echo the command back, exit 0 */
@@ -306,9 +309,13 @@ export async function startSshTestServer(opts: SshTestServerOptions): Promise<Ss
 
     conn.on('authentication', (ctx: ServerAuthContext) => {
       authLog.push(ctx.method);
-      const methods = opts.password ? ['publickey', 'password'] : ['publickey'];
+      const methods = opts.password ? ['publickey', opts.passwordAsked ? 'keyboard-interactive' : 'password'] : ['publickey'];
 
-      if (ctx.method === 'password' && opts.password && (ctx as PwdAuthContext).password === opts.password) {
+      if (ctx.method === 'keyboard-interactive' && opts.password && opts.passwordAsked) {
+        (ctx as KeyboardAuthContext).prompt([{ prompt: 'Password: ', echo: false }], (answers) => answers[0] === opts.password ? ctx.accept() : ctx.reject(methods));
+        return;
+      }
+      if (ctx.method === 'password' && opts.password && !opts.passwordAsked && (ctx as PwdAuthContext).password === opts.password) {
         return ctx.accept();
       }
       if (ctx.method === 'publickey') {

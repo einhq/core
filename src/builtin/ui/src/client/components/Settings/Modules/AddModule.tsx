@@ -15,6 +15,7 @@ import { ModuleAvatar } from '../../Identity/ModuleAvatar.tsx';
 
 /** What is installed of a published module, by which the page says what can be done. */
 type Standing =
+  /** Not in the list of modules: not installed, or for anyone but an administrator perhaps kept to groups they are not in. */
   | { kind: 'absent' }
   | { kind: 'current'; entry: ModuleEntry }
   | { kind: 'behind'; entry: ModuleEntry }
@@ -235,7 +236,7 @@ export function AddModule({ installed, install: current, onStarted, onOpenModule
       )}
 
       {absent.length > 0 && (
-        <Section title='Not installed' count={absent.length}>
+        <Section title={admin ? 'Not installed' : 'Not installed or not available to you'} count={absent.length}>
           <div className='mrx-module-cards'>{absent.map(card)}</div>
         </Section>
       )}

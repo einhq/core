@@ -99,16 +99,16 @@ export type SearchFilters = {
   /**
    * Media created — uploaded or imported — by this user, by uid.
    *
-   * The media page's "My" scope. A node column rather than an attr, which is
-   * why it is a number here and `--creator` there: the command also takes a
-   * username, but the UI already holds the uid from `user-whoami`.
+   * A node column rather than an attr, which is why it is a number here and
+   * `--creator` there: the command also takes a username, but the UI already
+   * holds the uid from `user-whoami`.
    */
   creator?: number;
   /** Only hidden media (`search --hidden`), which shows only while the sign-in shows hidden things. Picked as `@hidden`. */
   hidden?: boolean;
   /**
-   * Directories in unlisted trees to list as well (`search --include-unlisted`): the media page's
-   * "My" scope adds the reader's staged files. It widens what the other filters look through, so
+   * Directories in unlisted trees to list as well (`search --include-unlisted`): the media page
+   * adds the reader's own staged files. It widens what the other filters look through, so
    * it is no filter of its own.
    */
   includeUnlisted?: string[];

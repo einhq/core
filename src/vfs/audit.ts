@@ -29,6 +29,9 @@ export const AUDIT_VALUE_MAX_BYTES = 8192;
 /** The props a write can change on purpose; `changetime`, `modtime` and `count` follow from the write. */
 const AUDITED_PROPS = ['mode', 'uid', 'gid', 'acl', 'tier', 'softlink'] as const;
 
+/** A node's audited props, one it does not have left `undefined`, also where its store reads it as `null`. */
+const auditedProps = (props: Node['props']): Record<string, unknown> => Object.fromEntries(AUDITED_PROPS.map((key) => [key, props[key] ?? undefined]));
+
 const encoder = new TextEncoder();
 
 /** A value as the trail stores it: verbatim, or its size when it is too large to keep. */
@@ -46,12 +49,11 @@ const sameValue = (a: unknown, b: unknown): boolean =>
 const diffValues = (
   before: Record<string, unknown>,
   after: Record<string, unknown>,
-  keys: Iterable<string> = new Set([...Object.keys(before), ...Object.keys(after)]),
 ): Record<string, AuditChange> | undefined => {
   const changes: Record<string, AuditChange> = {};
   let any = false;
 
-  for (const key of keys) {
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (sameValue(before[key], after[key])) continue;
     const change: AuditChange = {};
     if (before[key] !== undefined) change.from = auditValue(before[key]);
@@ -65,7 +67,7 @@ const diffValues = (
 
 /**
  * One record from what a mutation site saw. `create` carries the attrs it set and `delete` the
- * attrs it removed, so the trail alone is enough to see — and to restore — what a node held. An
+ * attrs and props it removed, so the trail alone is enough to see — and to restore — what a node was. An
  * `update` that changed none of them (a setup step re-applying the mode a directory already has)
  * has nothing to say, and gives no record.
  */
@@ -79,9 +81,10 @@ export const auditRecord = (access: Access, input: AuditInput): AuditRecord | un
     attrs = diffValues({}, node.attrs);
   } else if (op === 'delete') {
     attrs = diffValues(node.attrs, {});
+    props = diffValues(auditedProps(node.props), {});
   } else if (op === 'update' && previousNode) {
     attrs = diffValues(previousNode.attrs, node.attrs);
-    props = diffValues(previousNode.props, node.props, AUDITED_PROPS);
+    props = diffValues(auditedProps(previousNode.props), auditedProps(node.props));
     if (!attrs && !props) return undefined;
   }
 
@@ -91,6 +94,7 @@ export const auditRecord = (access: Access, input: AuditInput): AuditRecord | un
     uid: access.uid,
     ...(access.sid ? { sid: access.sid } : {}),
     ...(access.cause ? { cause: access.cause } : {}),
+    ...(access.decision ? { decision: access.decision } : {}),
     op,
     nodeId: node.id,
     nodeType: node.type,
@@ -111,7 +115,9 @@ export const auditMatches = (record: AuditRecord, query: AuditQuery): boolean =>
   if (query.sid !== undefined && record.sid !== query.sid) return false;
   if (query.pipeline !== undefined && (record.sid?.startsWith(PIPELINE_SID_PREFIX) === true) !== query.pipeline) return false;
   if (query.nodeId !== undefined && record.nodeId !== query.nodeId) return false;
+  if (query.nodeIds !== undefined && !query.nodeIds.includes(record.nodeId)) return false;
   if (query.cause !== undefined && record.cause !== query.cause) return false;
+  if (query.decision !== undefined && record.decision !== query.decision) return false;
   if (query.op !== undefined && record.op !== query.op) return false;
   if (query.nodeTypes !== undefined && !query.nodeTypes.includes(record.nodeType)) return false;
   if (query.after !== undefined && record.id <= query.after) return false;

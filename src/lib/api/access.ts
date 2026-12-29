@@ -223,7 +223,7 @@ export type AccessGrant = {
   /**
    * Groups only: how many of the group's admins edit the node through this grant, which lets the
    * group view it; absent when none do, when the whole group edits, or when the administrator owns
-   * the node.
+   * the node, unless it is in a mount for that group (`NodeOwnership.adminsWrite`).
    */
   admins?: number;
   /** Groups only: which group made at boot it is — `everyone` is every signed-in person's. */

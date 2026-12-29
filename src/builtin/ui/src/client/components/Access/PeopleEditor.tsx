@@ -1,10 +1,10 @@
-import { ActionIcon, Button, Group, Select, Stack, Switch, Text, ThemeIcon, Tooltip } from '@mantine/core';
-import { IconLock, IconPlus, IconUserPlus, IconWorld, IconX } from '@tabler/icons-react';
+import { Group, Stack, Switch, Text, ThemeIcon } from '@mantine/core';
+import { IconLock, IconWorld } from '@tabler/icons-react';
 import { useMemo } from 'react';
 import type { AccessInfo } from '@ein/api';
-import { useAccessIds } from '../../hooks/useAccessIds.ts';
-import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withoutGrant, withVisitors, yourGroups } from '../../lib/share.ts';
-import { GrantIdentity, OwnerIdentity } from './AccessIdentity.tsx';
+import { adminsWhoEdit, grantKey, listedGrants, type ShareDraft, visitorsSee, withGrant, withoutGrant, withVisitors } from '../../lib/share.ts';
+import { OwnerIdentity } from './AccessIdentity.tsx';
+import { GranteePicker, GrantRow } from './GranteeList.tsx';
 
 type PeopleEditorProps = {
   draft: ShareDraft;
@@ -26,9 +26,7 @@ type PeopleEditorProps = {
  * row, a grant to the guest's group, where they may browse or that grant is already there.
  */
 export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable, showMembers }: PeopleEditorProps) {
-  const you = useAccessIds();
   const rows = listedGrants(draft);
-  const suggested = yourGroups(info.groups, you).filter((group) => !rows.some((grant) => grant.kind === 'group' && grant.id === group.gid));
 
   // Everyone not listed, the group of everyone with an account first, then groups, then people.
   // Deduplicated by value: two group nodes can carry one gid, which is one grant to the access
@@ -60,8 +58,7 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
     return offered;
   }, [info, rows, owner?.uid]);
 
-  const add = (value: string | null) => {
-    if (!value) return;
+  const add = (value: string) => {
     const [kind, raw] = value.split(':');
     const id = Number(raw);
     if (kind === 'group') {
@@ -81,36 +78,14 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
   return (
     <Stack gap='xs'>
       {editable && (
-        <Select
-          searchable
-          value={null}
-          onChange={add}
-          data={options}
-          placeholder='Add people or groups'
-          nothingFoundMessage='Nobody by that name'
-          leftSection={<IconUserPlus size={16} />}
-          aria-label='Add people or groups'
+        <GranteePicker
+          options={options}
+          groups={info.groups}
+          isListed={(group) => rows.some((grant) => grant.kind === 'group' && grant.id === group.gid)}
+          onAdd={add}
+          label='Add people or groups'
+          nothingFound='Nobody by that name'
         />
-      )}
-
-      {editable && suggested.length > 0 && (
-        <Group gap='xs' role='group' aria-label='Your groups'>
-          {suggested.map((group) => {
-            const name = group.title ?? group.groupname;
-            return (
-              <Button
-                key={group.gid}
-                variant='default'
-                size='compact-sm'
-                leftSection={<IconPlus size={14} />}
-                aria-label={`Add ${name}`}
-                onClick={() => add(`group:${group.gid}`)}
-              >
-                {name}
-              </Button>
-            );
-          })}
-        </Group>
       )}
 
       <Stack gap='sm' mt={editable ? 4 : 0}>
@@ -124,22 +99,13 @@ export function PeopleEditor({ draft, onChange, info, owner, count = 1, editable
           : <Text size='sm' c='dimmed'>{count === 1 ? 'Its owner can always see and change it.' : 'Each keeps its owner, who can always see and change it.'}</Text>}
 
         {rows.map((grant) => (
-          <Group key={grantKey(grant)} gap='sm' wrap='nowrap'>
-            <GrantIdentity grant={grant} showMembers={showMembers} admins={adminsWhoEdit(grant, info.groups, owner?.uid)} />
-            {editable && (
-              <Tooltip label='Remove access' withArrow>
-                <ActionIcon
-                  variant='subtle'
-                  color='gray'
-                  onClick={() => onChange(withoutGrant(draft, grantKey(grant)))}
-                  aria-label={`Remove access for ${grant.title ?? grant.name}`}
-                  style={{ flex: 'none' }}
-                >
-                  <IconX size={16} />
-                </ActionIcon>
-              </Tooltip>
-            )}
-          </Group>
+          <GrantRow
+            key={grantKey(grant)}
+            grant={grant}
+            showMembers={showMembers}
+            admins={adminsWhoEdit(grant, info.groups, owner?.uid)}
+            onRemove={editable ? () => onChange(withoutGrant(draft, grantKey(grant))) : undefined}
+          />
         ))}
 
         {(info.guestBrowsing || visitors) && (

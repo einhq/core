@@ -21,6 +21,13 @@ export type Access = {
   /** Id of the audit record of the write this access acts because of: what set a pipeline run off. */
   cause?: string;
   /**
+   * Id of the decision this access acts for, recorded with every write it makes, so that all a
+   * decision changed can be read and undone together. Granted by code for what a command does
+   * (`Command.forDecision`): a session never holds one, and no command takes one from its caller.
+   * What the caller's own shell functions do in a script such a command runs has it too.
+   */
+  decision?: string;
+  /**
    * Whom the nodes this access creates are recorded as created by, when that is not `uid`: a
    * pipeline step creates what it derives from a node in the name of the person who made that node
    * (ein/core#318). Only an administrator's access creates in someone else's name.
@@ -31,7 +38,7 @@ export type Access = {
   gids: GroupId[];
   /**
    * The groups among `gids` the account is an admin of, as of its sign-in: it writes what such a
-   * group may read, unless the administrator owns it (`verifyAccess`). Absent when it is none's.
+   * group may read, unless the administrator owns it and does not name the group (`verifyAccess`). Absent when it is none's.
    */
   adminGids?: GroupId[];
   /**
@@ -75,7 +82,7 @@ export type Access = {
   umask?: number;
 };
 
-/** What a run's writes are recorded as coming from besides its account: the run, its cause, and in whose name it creates. */
-export type Attribution = Pick<Access, 'sid' | 'cause' | 'creator'>;
+/** What a run's writes are recorded as coming from besides its account: the run, its cause, the decision it carries out, and in whose name it creates. */
+export type Attribution = Pick<Access, 'sid' | 'cause' | 'decision' | 'creator'>;
 
 export type AccessLevel = 'r' | 'w' | 'x';

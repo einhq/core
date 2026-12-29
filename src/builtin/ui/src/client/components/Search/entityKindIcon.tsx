@@ -1,21 +1,8 @@
-import { IconAdjustments, IconAlbum, IconCamera, IconMapPin, IconPlug, IconRoute, IconUser } from '@tabler/icons-react';
+import { IconAdjustments } from '@tabler/icons-react';
+import { kindStyleOf } from '../Icon/kindStyle.ts';
 
-/** The icon for an `ENTITY_KIND_FILTERS` entry, as its collapsed control shows it on a phone. */
+/** The icon of a kind, as a list of kinds shows it; `all` stands for every one of them. */
 export function entityKindIcon(value: string, size = 18) {
-  switch (value) {
-    case 'album':
-      return <IconAlbum size={size} />;
-    case 'person':
-      return <IconUser size={size} />;
-    case 'location':
-      return <IconMapPin size={size} />;
-    case 'camera':
-      return <IconCamera size={size} />;
-    case 'device':
-      return <IconPlug size={size} />;
-    case 'track':
-      return <IconRoute size={size} />;
-    default:
-      return <IconAdjustments size={size} />;
-  }
+  const Icon = value === 'all' ? IconAdjustments : kindStyleOf(value).icon;
+  return <Icon size={size} />;
 }

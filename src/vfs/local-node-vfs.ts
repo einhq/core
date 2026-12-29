@@ -307,6 +307,14 @@ const RELATIVE_LINK_LIMIT = 10_000;
 // Node types whose byte content is streamed on copy
 const CONTENT_COPY_TYPES = new Set<NodeType>(['file', 'embedding']);
 
+/**
+ * The folder a move goes to, of its two parents as resolved: `from` itself when both have its path.
+ * They are not resolved at one moment, so another folder may have been put there in between, and a
+ * move to that one would be recorded as a rename in place. The path is compared, not what the caller
+ * wrote, as a softlink leads to a folder under another name.
+ */
+const sameFolder = (from: NodeEntry, to: NodeEntry): NodeEntry => from.vfs === to.vfs && from.vfsAbsPath === to.vfsAbsPath ? from : to;
+
 /** A `renameMany` move with both parents resolved; `from` and `to` are in the caller's paths, which are what a softlink names. */
 type PlannedMove = {
   index: number;
@@ -316,6 +324,7 @@ type PlannedMove = {
   toName: string;
   from: NodePath;
   to: NodePath;
+  guard?: (node: Node) => void;
   /** A link renamed with the node it leads to (`renameLinks`): no move the caller asked for, so it has no result. */
   ofLink?: true;
 };
@@ -420,6 +429,8 @@ type Mutation = {
     uid?: UserId,
     fromPath?: NodePath,
   ): void;
+  /** Tell that a node was given the further name `path`, or lost it and has others: no event names it. */
+  linkChanged(path: NodePath): void;
   /**
    * Run `work` once the transaction has committed, still under the operation's
    * locks. For registry storage, whose calls take their own pool connection:
@@ -488,6 +499,8 @@ export class LocalNodeVFS implements NodeVFS {
   private contentChanges = new ContentChanges();
   /** Mounted into another VFS, which publishes this one's events under their absolute paths. */
   private mounted = false;
+  /** While mounted in a LocalNodeVFS, passes it the names hard links gave and lost here. */
+  private relayChangedLinks?: (paths: NodePath[]) => Promise<void>;
   /** Writes under way, each settled once its after-commit work is done; `dispose` waits for them. */
   private inFlight = new Set<Promise<unknown>>();
   /** Set by `dispose`: no write starts after it. */
@@ -574,6 +587,11 @@ export class LocalNodeVFS implements NodeVFS {
       });
     };
 
+    const changedLinks: NodePath[] = [];
+    const linkChanged: Mutation['linkChanged'] = (path) => {
+      changedLinks.push(path);
+    };
+
     // Whether a write leaves a trail is the store's call: pg always keeps one,
     // the memory store only when asked (tests), the rest never. Paths are this
     // VFS's own — relative to its mount point; `audit` rebases them on read.
@@ -601,7 +619,7 @@ export class LocalNodeVFS implements NodeVFS {
       const tx = await this.store.beginTransaction();
       let result: T;
       try {
-        result = await operation({ tx, emit, audit, afterCommit, afterUnlock });
+        result = await operation({ tx, emit, linkChanged, audit, afterCommit, afterUnlock });
         if (records.length > 0) await this.store.appendAudit!(records, tx);
         await tx.commit();
       } catch (error) {
@@ -625,7 +643,7 @@ export class LocalNodeVFS implements NodeVFS {
       }
     }
 
-    await this.deliverEvents(events);
+    await this.deliverEvents(events, changedLinks);
     for (const work of unlocked) await work();
 
     return result;
@@ -698,11 +716,13 @@ export class LocalNodeVFS implements NodeVFS {
    *
    * Nothing here may throw: the mutation is already committed, so a failure to
    * announce it cannot be reported as a failure to perform it.
+   *
+   * @param changedLinks The names `Mutation.linkChanged` was told of.
    */
-  private async deliverEvents(events: NodeEvent[]): Promise<void> {
+  private async deliverEvents(events: NodeEvent[], changedLinks: NodePath[]): Promise<void> {
     const held = heldDeliveries.getStore();
     if (held) {
-      held.push(() => this.deliverEvents(events));
+      held.push(() => this.deliverEvents(events, changedLinks));
       return;
     }
 
@@ -719,6 +739,18 @@ export class LocalNodeVFS implements NodeVFS {
         logger.error('event delivery failed', { error, type: event.type, path: event.path });
       }
     }
+
+    if (changedLinks.length > 0) await this.deliverChangedLinks(changedLinks);
+  }
+
+  /** Have the subscriptions whose path passes one of `paths` followed again, here and in the VFS this one is mounted in. */
+  private async deliverChangedLinks(paths: NodePath[]): Promise<void> {
+    try {
+      await this.eventEmitter.linksChanged(paths);
+    } catch (error) {
+      logger.error('changed links not delivered', { error, paths });
+    }
+    await this.relayChangedLinks?.(paths);
   }
 
   // ===== Identity (delegated to backend) =====
@@ -1094,6 +1126,9 @@ export class LocalNodeVFS implements NodeVFS {
           }
         });
         this.mountSubscriptions.set(vfs, subscription);
+        if (vfs instanceof LocalNodeVFS) {
+          vfs.relayChangedLinks = (paths) => this.deliverChangedLinks(paths.map((path) => join(mountPath, path)));
+        }
       }
 
       return;
@@ -1149,6 +1184,7 @@ export class LocalNodeVFS implements NodeVFS {
       this.mountSubscriptions.delete(mount.vfs);
     }
     mount.vfs.setMounted?.(false);
+    if (mount.vfs instanceof LocalNodeVFS) mount.vfs.relayChangedLinks = undefined;
 
     await mount.vfs.dispose();
     this.mountpoints = this.mountpoints.filter((m) => m != mount);
@@ -2257,9 +2293,11 @@ export class LocalNodeVFS implements NodeVFS {
 
   // ===== Path Utilities =====
 
+  /** `path` as the one way to write it, so that two paths to compare are: without `.`, `..` or a slash at its end. */
   protected normalizePath(path: NodePath): NodePath {
     const normalized = normalize(path);
-    return normalized === '.' ? '/' : normalized;
+    if (normalized === '.') return '/';
+    return normalized.length > 1 && normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
   }
 
   async resolvePath(
@@ -3456,7 +3494,12 @@ export class LocalNodeVFS implements NodeVFS {
     opts: UpdateManyOptions<T> = {},
   ): Promise<PromiseSettledResult<Node<T>>[]> {
     return await this.byOwner(access, refs, { ...opts, write: true }, (entry) => this.assertMountWritable(entry), (vfs, entries) => {
-      return vfs === this ? this.updateBatches<T>(access, entries, opts) : vfs.updateMany<T>(access, entries, opts);
+      if (vfs !== this) return vfs.updateMany<T>(access, entries, opts);
+      const { accessFixed } = this.store;
+      if (accessFixed !== undefined && ACCESS_PROPS.some((key) => opts.props?.[key] !== undefined)) {
+        return Promise.resolve(entries.map(() => ({ status: 'rejected', reason: new Error(accessFixed) })));
+      }
+      return this.updateBatches<T>(access, entries, opts);
     });
   }
 
@@ -3482,7 +3525,7 @@ export class LocalNodeVFS implements NodeVFS {
     for (const [vfs, items] of owners) {
       const settled = vfs === this
         ? await this.updateEachBatches<T>(access, items, opts)
-        : await vfs.updateEach<T>(access, items.map(({ entry, change }) => ({ ref: entry, props: change.props, attrs: change.attrs })), opts);
+        : await vfs.updateEach<T>(access, items.map(({ entry, change }) => ({ ref: entry, props: change.props, attrs: change.attrs, guard: change.guard })), opts);
       items.forEach((item, i) => {
         results[item.index] = settled[i];
       });
@@ -3821,6 +3864,7 @@ export class LocalNodeVFS implements NodeVFS {
         if (!node) throw this.entryMissing(entry);
         const props = change.props && storedProps(change.props);
         this.assertUpdatable(access, node, props, change.attrs);
+        change.guard?.(node);
         const own = await this.withTier(mut, node, props, change.attrs);
         this.declareWrite(mut, node.type);
         accepted.push({ id: entry.id, props: own, attrs: change.attrs });
@@ -4004,7 +4048,9 @@ export class LocalNodeVFS implements NodeVFS {
     opts?: NodeResolveOptions & { failIfExists?: boolean },
   ): Promise<Node<T>> {
     const oldParentEntry = await this.resolveEntry(access, oldParentRef, { follow: opts?.follow, write: true });
-    const newParentEntry = await this.resolveEntry(access, newParentRef, { follow: opts?.follow, write: true });
+    const newParentEntry = newParentRef === oldParentRef
+      ? oldParentEntry
+      : sameFolder(oldParentEntry, await this.resolveEntry(access, newParentRef, { follow: opts?.follow, write: true }));
 
     this.assertMountWritable(oldParentEntry);
     this.assertMountWritable(newParentEntry);
@@ -4247,15 +4293,18 @@ export class LocalNodeVFS implements NodeVFS {
     newParentEntry: NodeEntry,
     newName: string,
     failIfExists?: boolean,
+    guard?: (node: Node) => void,
   ): Promise<Node<T>> {
     const oldParent = await oldParentEntry.vfs.get(access, oldParentEntry.vfsAbsPath);
     assertAccess(access, oldParent, 'w');
     assertAccess(access, oldParent, 'x');
 
     const sourcePath = join(oldParentEntry.vfsAbsPath, oldName);
-    const source = await oldParentEntry.vfs.get(access, sourcePath, { follow: false });
+    const sourceEntry = await oldParentEntry.vfs.resolveEntry(access, sourcePath, { follow: false });
+    const source = await oldParentEntry.vfs.get(access, sourceEntry, { follow: false });
     assertAccess(access, source, 'w');
     assertStickyAllows(access, oldParent, source, join(oldParentEntry.absPath || oldParentEntry.vfsAbsPath, oldName));
+    guard?.(source);
 
     // Before the copy: removing the source would refuse only once the copy is made. `mounts` lists
     // the points in the source VFS's own paths, its nested mounts included.
@@ -4274,7 +4323,6 @@ export class LocalNodeVFS implements NodeVFS {
       }
     }
 
-    const sourceEntry = await oldParentEntry.vfs.resolveEntry(access, sourcePath, { follow: false });
     const moved = await this.copy<T>(access, sourceEntry, newParentEntry, newName, { recursive: true, overwrite: true, follow: false });
     await oldParentEntry.vfs.unlink(access, sourcePath, oldParentEntry.vfsAbsPath, { recursive: true, follow: false });
 
@@ -4313,7 +4361,7 @@ export class LocalNodeVFS implements NodeVFS {
       for (const [vfs, group] of mounted) {
         const settled = await vfs.renameMany<T>(
           access,
-          group.map(({ fromParent, fromName, toParent, toName }) => ({ fromParent, fromName, toParent, toName })),
+          group.map(({ fromParent, fromName, toParent, toName, guard }) => ({ fromParent, fromName, toParent, toName, guard })),
           opts,
         );
         group.forEach((move, i) => {
@@ -4321,12 +4369,12 @@ export class LocalNodeVFS implements NodeVFS {
         });
       }
 
-      // Between two stores no edge can move: `rename` copies the tree and removes the source, and
-      // the links follow below.
+      // Between two stores no edge can move: the tree is copied and the source removed, and the
+      // links follow below.
       for (const move of planned) {
         if (move.fromParent.vfs === move.toParent.vfs) continue;
         try {
-          const node = await this.rename<T>(access, move.fromParent, move.fromName, move.toParent, move.toName, { failIfExists: opts.failIfExists });
+          const node = await this.moveAcross<T>(access, move.fromParent, move.fromName, move.toParent, move.toName, opts.failIfExists, move.guard);
           results[move.index] = { status: 'fulfilled', value: { node, relinked: 0 } };
         } catch (reason) {
           results[move.index] = { status: 'rejected', reason };
@@ -4385,7 +4433,7 @@ export class LocalNodeVFS implements NodeVFS {
           const to = this.normalizePath(move.to);
           if (from === '/' || to === '/') throw new NodeInvalidOperationError('cannot move the root');
           const [fromParent, toParent] = await Promise.all([parent(dirname(from)), parent(dirname(to))]);
-          ends = { fromParent, fromName: basename(from), toParent, toName: basename(to) };
+          ends = { fromParent, fromName: basename(from), toParent: sameFolder(fromParent, toParent), toName: basename(to) };
         } else {
           ends = move;
         }
@@ -4398,6 +4446,7 @@ export class LocalNodeVFS implements NodeVFS {
           ...ends,
           from: join(ends.fromParent.absPath || ends.fromParent.vfsAbsPath, ends.fromName),
           to: join(ends.toParent.absPath || ends.toParent.vfsAbsPath, ends.toName),
+          guard: move.guard,
         });
       } catch (reason) {
         results[index] = { status: 'rejected', reason };
@@ -4582,8 +4631,14 @@ export class LocalNodeVFS implements NodeVFS {
     if (already.length > 0) {
       const nodes = await this.readNodes<T>(already.map((entry) => entry.id));
       for (const { move, id } of already) {
-        const node = nodes.get(id);
-        results[move.index] = node ? { status: 'fulfilled', value: { node, relinked: 0, already: true } } : { status: 'rejected', reason: new NodeNotFoundError(move.from) };
+        try {
+          const node = nodes.get(id);
+          if (!node) throw new NodeNotFoundError(move.from);
+          move.guard?.(node);
+          results[move.index] = { status: 'fulfilled', value: { node, relinked: 0, already: true } };
+        } catch (reason) {
+          results[move.index] = { status: 'rejected', reason };
+        }
       }
     }
 
@@ -4674,6 +4729,7 @@ export class LocalNodeVFS implements NodeVFS {
         if (!node) throw new NodeNotFoundError(move.from);
         assertAccess(access, node, 'w');
         assertStickyAllows(access, oldParent, node, move.from);
+        move.guard?.(node);
 
         const newParent = nodes.get(move.toParent.id);
         if (!newParent) throw new NodeNotFoundError(dirname(move.to));
@@ -4960,6 +5016,7 @@ export class LocalNodeVFS implements NodeVFS {
     // no `created` event, so a consumer bound to the container's type is the only
     // one that can see it — which is what makes carrying the parent the useful half.
     mut.emit('child-attached', parentEntry.vfsAbsPath, parent, undefined, access.uid);
+    mut.linkChanged(join(parentEntry.vfsAbsPath, name));
     mut.audit(access, { op: 'link', node: linkedNode, path: join(parentEntry.vfsAbsPath, name) });
 
     return linkedNode;
@@ -5153,9 +5210,10 @@ export class LocalNodeVFS implements NodeVFS {
     });
     const taken = new Map<NodeId, number>();
     for (const item of items) taken.set(item.childId, (taken.get(item.childId) ?? 0) + 1);
+    const linkCounts = await this.linkCountsIn([...taken.keys()]);
     const roots = new Map<NodeId, NodeEntry>();
     for (const item of items) {
-      const count = nodes.get(item.childId)?.props.count ?? 0;
+      const count = linkCounts.get(item.childId) ?? 0;
       if (count > (taken.get(item.childId) ?? 0) || roots.has(item.childId)) continue;
       roots.set(item.childId, { id: item.childId, vfs: this, vfsAbsPath: join(item.parent.vfsAbsPath, item.name), absPath: item.path });
     }
@@ -5263,6 +5321,7 @@ export class LocalNodeVFS implements NodeVFS {
       mut.emit('child-detached', item.parent.vfsAbsPath, item.parentNode, undefined, access.uid);
 
       if (!deleted.has(item.childId) || lastName.get(item.childId) !== item.index) {
+        mut.linkChanged(path);
         mut.audit(access, { op: 'unlink', node: item.node, path });
         continue;
       }
@@ -5374,6 +5433,7 @@ export class LocalNodeVFS implements NodeVFS {
     // addressed by id, not by the path that just went. The store lowered the
     // link count with the edge.
     if (newCount > 0) {
+      mut.linkChanged(join(parentEntry.vfsAbsPath, childInfo.name));
       mut.audit(access, { op: 'unlink', node, path });
       return true;
     }

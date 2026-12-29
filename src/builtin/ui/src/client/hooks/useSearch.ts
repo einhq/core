@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MediaItem } from '../signals/album.ts';
 import type { SearchAppliedFilters, SearchHit } from '@ein/api';
+import { nodeTypeLooks } from '../signals/node-types.ts';
 import { execCommand } from '../signals/shell-client.ts';
+import { factAttrs } from '../lib/kind-facts.ts';
 import { shq } from '../lib/shquote.ts';
 import { mediaItemFrom } from '../lib/media-item.ts';
 import { decodeSearchLayout, type SearchLayoutIndex } from '../lib/search-layout.ts';
@@ -13,7 +15,7 @@ import { type ScrollRoot, usePrependHold } from './usePrependHold.ts';
 export { ENTITY_KINDS, FILE_KINDS, isSearchKind, MEDIA_KIND_FILTERS, MEDIA_KINDS, SEARCH_SORTS } from '../lib/search-filters.ts';
 export type { MediaKindFilter, SearchFilters, SearchKind, SearchRegion, SearchSort } from '../lib/search-filters.ts';
 
-import type { SearchFilters } from '../lib/search-filters.ts';
+import { FILE_KINDS, type SearchFilters } from '../lib/search-filters.ts';
 
 /** One hit from the `search` command (`@ein/api` `SearchHit`), with the page's own context. */
 export type SearchResult = SearchHit & {
@@ -160,8 +162,13 @@ export function buildSearchCommand(
 
   if (filters.query?.trim()) parts.push(shq(filters.query.trim()));
   parts.push('-l', String(limit));
-  // Result cards render `description` (albums, people, locations).
-  parts.push('--fields', 'description');
+  // A file is shown with its description, and a thing as a card: its cover, and what its type's
+  // `facts` say of it.
+  const things = !filters.kinds?.length || filters.kinds.some((kind) => !FILE_KINDS.includes(kind));
+  parts.push('--fields', things ? 'description,cover' : 'description');
+  const looks = nodeTypeLooks.peek();
+  const attrs = things ? factAttrs(filters.kinds?.length ? filters.kinds.flatMap((kind) => looks[kind] ?? []) : Object.values(looks)) : [];
+  if (attrs.length > 0) parts.push('--attrs', attrs.join(','));
   if (filters.kinds?.length) parts.push('--kind', filters.kinds.join(','));
   for (const tag of filters.tags ?? []) parts.push('--tag', shq(tag));
   if (filters.fromYear !== undefined) parts.push('--from', String(filters.fromYear));

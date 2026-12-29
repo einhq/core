@@ -4034,10 +4034,210 @@ html.mrx-railed:not(.mrx-floating) .mrx-to-top {
   overflow-wrap: anywhere;
 }
 
-/* An entity card that opens a route (`EntityCard`'s `href`): its title is the link, and the link's
-   hit area stretches over the whole card, so a right click anywhere on it offers Open link in new
-   tab. The card is a stacking context of its own, so the stretch stays under what is drawn over the
-   card from outside (a game's favourite heart), and the foot's buttons sit over it. */
+/* A card under the pointer (`.mrx-raise`): what stands for it, its picture mostly (`.mrx-raise-part`),
+   lifts off the page with a light edge around it. The card itself stays where it is, so the pointer
+   at its foot does not fall off it. What clips its cards leaves them the room to lift. */
+.mrx-raise-part {
+  transition: transform var(--mrx-dur-base) var(--mrx-ease), box-shadow var(--mrx-dur-base) var(--mrx-ease);
+}
+
+@media (hover: hover) {
+  .mrx-raise:hover .mrx-raise-part,
+  .mrx-raise-part.mrx-raise:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 0 0 2px var(--mrx-raise-edge, rgb(255 255 255 / .85)), 0 14px 24px -6px rgb(0 0 0 / .75);
+  }
+
+  /* One that lifts whole keeps the pointer that was at its foot. */
+  .mrx-raise-part.mrx-raise:hover::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mrx-raise:hover .mrx-raise-part,
+  .mrx-raise-part.mrx-raise:hover {
+    transform: none;
+  }
+}
+
+/* A card of a thing (`EntityCard`): its picture, and its name and a line of facts under it. Its
+   heights are `posterTextHeight`'s (lib/card-layout.ts), which lays a grid of them out unmeasured. */
+.mrx-entity-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  border-radius: 8px;
+}
+
+/* The words of one among other kinds stand on a ground of its kind's colour. */
+.mrx-entity-card[data-ground] {
+  --mrx-raise-edge: var(--mrx-kind-hue);
+  background: color-mix(in oklab, var(--mrx-kind-deep) 34%, var(--mrx-surface-base));
+}
+
+.mrx-entity-card-picture {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--mrx-surface-raised);
+  color: var(--mrx-text-secondary);
+}
+
+.mrx-entity-card[data-ground] .mrx-entity-card-picture {
+  border-radius: 8px 8px 0 0;
+  color: var(--mrx-kind-hue);
+}
+
+/* A face or a sight is above the middle more often than under it. */
+.mrx-entity-card-picture > img,
+.mrx-card-flip > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 32%;
+}
+
+.mrx-entity-card-picture > img[data-whole] {
+  position: relative;
+  object-fit: contain;
+  object-position: center;
+}
+
+.mrx-entity-card-picture > img.mrx-entity-card-blur {
+  position: absolute;
+  inset: 0;
+  filter: blur(16px) brightness(.5) saturate(1.2);
+  scale: 1.3;
+}
+
+.mrx-entity-card-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+}
+
+/* What is offered there, rather than said of the card, is only seen on the card pointed at or in use. */
+@media (hover: hover) {
+  .mrx-entity-card:not(:hover, :focus-within) .mrx-entity-card-corner > [data-offer] {
+    opacity: 0;
+  }
+}
+
+.mrx-entity-card-text {
+  --mrx-card-line: 20px;
+  --mrx-card-facts: 17px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 4px;
+}
+
+.mrx-entity-card[data-ground] .mrx-entity-card-text {
+  padding: 7px 10px 9px;
+}
+
+/* Two lines of name and one of facts, or one and two: whichever, no more than that. */
+.mrx-entity-card-words {
+  flex: none;
+  max-height: calc(2 * var(--mrx-card-line) + 1px + var(--mrx-card-facts));
+  overflow: hidden;
+}
+
+.mrx-entity-card-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: var(--mrx-card-line);
+}
+
+.mrx-entity-card-facts {
+  margin-top: 1px;
+  color: var(--mrx-text-secondary);
+  font-size: 12px;
+  line-height: var(--mrx-card-facts);
+  font-variant-numeric: tabular-nums;
+}
+
+.mrx-entity-card[data-ground] .mrx-entity-card-facts {
+  color: color-mix(in oklab, var(--mrx-kind-hue) 38%, #dfe4ea);
+}
+
+.mrx-entity-card-facts b {
+  font-weight: 600;
+  color: var(--mrx-kind-hue);
+}
+
+/* Facts that go to the next line whole, and out of sight with it where the name has taken both. */
+.mrx-entity-card-whole {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+/* The count stands at the end of the line, and wraps out of sight where it does not fit beside the facts. */
+.mrx-entity-card-facts[data-counted] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 9px;
+  height: var(--mrx-card-facts);
+  overflow: hidden;
+}
+
+.mrx-entity-card-facts[data-counted] > :first-child {
+  flex: 1 1 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mrx-entity-card-badges {
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+@container (max-width: 132px) {
+  .mrx-entity-card-text {
+    --mrx-card-line: 18px;
+    --mrx-card-facts: 16px;
+    padding: 5px 0 6px;
+  }
+
+  .mrx-entity-card[data-ground] .mrx-entity-card-text {
+    padding: 6px 8px 8px;
+  }
+
+  .mrx-entity-card-name {
+    font-size: 13px;
+  }
+
+  .mrx-entity-card-facts {
+    font-size: 11px;
+  }
+}
+
+/* A card that opens a route (`href`): its title is the link, and the link's hit area stretches over
+   the whole card, so a right click anywhere on it offers Open link in new tab. The card is a
+   stacking context of its own, so the stretch stays under what is drawn over the card from outside,
+   and its corner and the foot's buttons sit over it. */
 .mrx-entity-card:has(.mrx-entity-card-link) {
   isolation: isolate;
 }
@@ -4060,12 +4260,561 @@ html.mrx-railed:not(.mrx-floating) .mrx-to-top {
 
 .mrx-entity-card:has(.mrx-entity-card-link:focus-visible) {
   outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
 
 .mrx-entity-card-actions {
   position: relative;
   z-index: 2;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+/* A device's card (`DeviceCard`): its main value as its picture, with the last day of it along the
+   foot, and a dot in the corner for whether it answers. */
+.mrx-device-reading {
+  position: absolute;
+  inset: 0;
+  padding: 11px 12px;
+}
+
+.mrx-device-value {
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--mrx-text-primary);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mrx-device-value::first-letter {
+  text-transform: uppercase;
+}
+
+.mrx-device-value > small {
+  margin-left: 3px;
+  color: var(--mrx-text-secondary);
+  font-size: .55em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.mrx-device-label {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--mrx-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mrx-device-reading > svg:last-child:not(:first-child) {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 34%;
+}
+
+.mrx-device-online {
+  width: 9px;
+  height: 9px;
+  margin: 4px;
+  border-radius: 50%;
+  background: var(--mantine-color-red-6);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / .35);
+}
+
+.mrx-device-online[data-online] {
+  background: var(--mantine-color-green-5);
+}
+
+@container (max-width: 132px) {
+  .mrx-device-reading {
+    padding: 8px 9px;
+  }
+
+  .mrx-device-value {
+    margin-top: 4px;
+    font-size: 22px;
+  }
+}
+
+/* What the pointer flips through as it crosses a card (`CardFlip`): each over the cover, the one it
+   is at in sight, and a bar that says which that is. One still loading leaves the cover showing. */
+.mrx-card-flip {
+  position: absolute;
+  inset: 0;
+}
+
+.mrx-card-flip > img {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
+.mrx-card-flip > img[data-shown] {
+  visibility: visible;
+}
+
+.mrx-card-flip-label {
+  position: absolute;
+  bottom: 14px;
+  left: 8px;
+  color: white;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 4px black, 0 1px 2px black;
+}
+
+.mrx-card-flip-bar {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  left: 7px;
+  display: flex;
+  gap: 2px;
+  height: 3px;
+}
+
+.mrx-card-flip-bar > i {
+  flex: 1;
+  border-radius: 2px;
+  background: rgb(255 255 255 / .42);
+  box-shadow: 0 0 2px rgb(0 0 0 / .5);
+}
+
+.mrx-card-flip-bar > i[data-at] {
+  background: white;
+}
+
+/* A shelf (`Shelf`): a title over a row of cards that runs to the page's edges and scrolls sideways. */
+.mrx-shelf {
+  --mrx-shelf-edge: var(--mantine-spacing-md);
+  --mrx-shelf-card: calc(clamp(104px, 29vw, 150px) * var(--mrx-shelf-size, 1));
+  --mrx-shelf-picture: calc(var(--mrx-shelf-card) / var(--mrx-shelf-aspect, 1));
+}
+
+.mrx-dialog .mrx-shelf {
+  --mrx-shelf-edge: var(--mrx-dialog-pad);
+}
+
+.mrx-shelf + .mrx-shelf {
+  margin-top: 28px;
+}
+
+.mrx-shelf-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 11px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.mrx-shelf-title > svg {
+  flex: none;
+  color: var(--mrx-kind-hue, currentColor);
+}
+
+.mrx-shelf-row {
+  position: relative;
+  margin-inline: calc(var(--mrx-shelf-edge) * -1);
+}
+
+/* Before it nears the screen: as high as its cards will be. */
+.mrx-shelf-far {
+  height: calc(var(--mrx-shelf-picture) + 68px);
+}
+
+.mrx-shelf-far[data-ground] {
+  height: calc(var(--mrx-shelf-picture) + 74px);
+}
+
+.mrx-shelf-cards {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--mrx-shelf-card);
+  justify-content: start;
+  gap: 14px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: var(--mrx-shelf-edge);
+  /* Above and below, the room a card under the pointer lifts into. */
+  padding: 8px var(--mrx-shelf-edge) 12px;
+  margin-block: -8px -12px;
+  scrollbar-width: none;
+}
+
+.mrx-shelf-cards::-webkit-scrollbar {
+  display: none;
+}
+
+.mrx-shelf-cards > * {
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+/* An arrow over each end, level with the middle of the pictures, on a fade into what the shelf
+ * stands on, the dialog it is in or the page, that covers the cards whole, a lifted one too, while the
+ * shelf is pointed at: there is more that way. */
+.mrx-shelf-arrow {
+  --mrx-shelf-ground: var(--mrx-dialog-ground, var(--mrx-surface-base));
+  position: absolute;
+  top: -8px;
+  bottom: -12px;
+  z-index: 3;
+  display: grid;
+  grid-template-rows: var(--mrx-shelf-picture);
+  align-items: center;
+  width: clamp(110px, 10vw, 160px);
+  padding: 8px 20px 0;
+  color: var(--mantine-color-text);
+  opacity: 0;
+  transition: opacity .15s;
+}
+
+.mrx-shelf:hover .mrx-shelf-arrow,
+.mrx-shelf-arrow:focus-visible {
+  opacity: 1;
+}
+
+/* Gliding to the end on its side. */
+.mrx-shelf .mrx-shelf-arrow[data-leaving] {
+  opacity: 0;
+}
+
+.mrx-shelf-arrow > svg {
+  filter: drop-shadow(0 0 6px var(--mrx-shelf-ground));
+  transition: transform .15s;
+}
+
+.mrx-shelf-arrow[data-side='before'] {
+  left: 0;
+  justify-items: start;
+  background: linear-gradient(to right, var(--mrx-shelf-ground) 15%, color-mix(in srgb, var(--mrx-shelf-ground) 85%, transparent) 55%, transparent);
+}
+
+.mrx-shelf-arrow[data-side='after'] {
+  right: 0;
+  justify-items: end;
+  background: linear-gradient(to left, var(--mrx-shelf-ground) 15%, color-mix(in srgb, var(--mrx-shelf-ground) 85%, transparent) 55%, transparent);
+}
+
+.mrx-shelf-arrow:is(:hover, :focus-visible) > svg {
+  transform: scale(1.2);
+}
+
+/* A touch screen swipes instead, and the card cut off at the edge says there is more. */
+@media (hover: none) {
+  .mrx-shelf-arrow {
+    display: none;
+  }
+}
+
+/* A list of names (`NameList`): lines in columns, and what they are grouped by at the left. */
+.mrx-name-lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--mrx-name-column)), 1fr));
+  column-gap: 26px;
+  min-width: 0;
+}
+
+.mrx-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--mrx-hairline) 50%, transparent);
+  color: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+.mrx-name-line:hover {
+  border-color: var(--mrx-kind-hue, var(--mrx-text-secondary));
+}
+
+.mrx-name-line:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mrx-name-kind {
+  flex: none;
+  align-self: center;
+  display: grid;
+  color: var(--mrx-kind-hue);
+}
+
+.mrx-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mrx-name-fact {
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mrx-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrx-name-count {
+  min-width: 26px;
+  color: var(--mrx-text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.mrx-name-group {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  padding-bottom: 14px;
+}
+
+/* It stays under what stays of the page's header while its group goes by. */
+.mrx-name-group-title {
+  position: sticky;
+  top: calc(var(--app-shell-header-offset, 0rem) + var(--mrx-stuck-header-height, 0px) + 12px);
+  align-self: start;
+  display: flex;
+  /* A count with no room beside a long name, as "No date", stands under it. */
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  padding: 5px 12px 5px 0;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrx-name-group-title > b {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mrx-name-group-title > span {
+  color: var(--mrx-text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.mrx-name-peek {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 400;
+  width: 132px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--mrx-surface-raised);
+  box-shadow: 0 12px 28px rgb(0 0 0 / .46), 0 0 0 1px rgb(255 255 255 / .08);
+  pointer-events: none;
+}
+
+.mrx-name-peek > img {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+  object-position: 50% 32%;
+}
+
+@media (max-width: 47.99em) {
+  .mrx-name-line {
+    padding: 9px 0;
+  }
+
+  .mrx-name-group {
+    grid-template-columns: 58px minmax(0, 1fr);
+  }
+
+  .mrx-name-group-title {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  /* A long name goes on two lines, clear of the lines beside it. */
+  .mrx-name-group-title > b {
+    white-space: normal;
+  }
+
+  .mrx-name-group-title > span {
+    line-height: 14px;
+  }
+
+  .mrx-shelf-cards {
+    gap: 10px;
+  }
+}
+
+/* A page of things (`BrowsePage`), and an album, whose tabs take the same class: the tabs keep their width where the box and the choices stand beside
+ * them, which have the rest of the row: the box gives way first, and then the choices fold. */
+.mrx-header-tabs:has(.mrx-browse-tabs):has(> .mrx-header-tabs-controls) .mrx-header-tabs-list {
+  flex: none;
+}
+
+.mrx-header-tabs:has(.mrx-browse-tabs) .mrx-header-tabs-controls {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.mrx-header-tabs:has(.mrx-browse-tabs) .mrx-header-filter-bar {
+  justify-content: flex-end;
+}
+
+/* As high without a box as with one, so the header stands still from one tab to the next. */
+.mrx-entity-header:has(.mrx-browse-tabs) .mrx-header-filter-bar {
+  min-height: 42px;
+}
+
+.mrx-header-tabs:has(.mrx-browse-tabs) .mrx-header-filter-bar-input {
+  flex: 0 1 290px;
+}
+
+.mrx-header-tabs:has(.mrx-browse-tabs) .mrx-header-filter-bar-input[data-wide] {
+  flex: 0 1 520px;
+}
+
+.mrx-header-tabs:has(.mrx-browse-tabs) .mrx-header-filter-bar-controls {
+  margin-left: 0;
+}
+
+/* A heading between parts of a page of things (`BrowseHeading`): as a `Shelf`'s own. */
+.mrx-browse-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 30px 0 11px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.mrx-browse-heading:first-child {
+  margin-top: 0;
+}
+
+/* The kinds a search found (`SearchKinds`), each in its colour, and the labels its answer carries
+   (`LabelFacets`): what narrows it. Under the row of kinds the labels keep to one line. */
+.mrx-search-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.mrx-search-kinds > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px 0 10px;
+  border-radius: 8px;
+  background: var(--mrx-surface-raised);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mrx-search-kinds > button:first-child {
+  padding-left: 13px;
+}
+
+.mrx-search-kinds > button:hover {
+  background: var(--mrx-surface-overlay);
+}
+
+.mrx-search-kinds > button > svg {
+  color: var(--mrx-kind-hue);
+}
+
+.mrx-search-kinds > button > span {
+  color: var(--mrx-text-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrx-search-kinds > button[aria-pressed='true'] {
+  background: var(--mrx-kind-deep, var(--mrx-surface-overlay));
+  color: #fff;
+}
+
+.mrx-search-kinds > button[aria-pressed='true'] > :is(svg, span) {
+  color: inherit;
+}
+
+.mrx-label-facets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  color: var(--mrx-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.mrx-label-facets > svg {
+  flex: none;
+  margin-right: -6px;
+}
+
+.mrx-label-facets > button {
+  font-size: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+}
+
+.mrx-label-facets > button:hover {
+  color: var(--mrx-text-primary);
+}
+
+.mrx-label-facets > button > span {
+  color: var(--mrx-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mrx-search-kinds + .mrx-label-facets {
+  max-height: 20px;
+  overflow: hidden;
+}
+
+.mrx-browse > .mrx-label-facets {
+  margin-bottom: 20px;
+}
+
+@media (max-width: 47.99em) {
+  .mrx-search-kinds,
+  .mrx-label-facets {
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--mantine-spacing-md) * -1);
+    padding-inline: var(--mantine-spacing-md);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mrx-search-kinds > button,
+  .mrx-label-facets > button {
+    flex: none;
+  }
 }
 
 /* The install panel's cards (`AddModule`): as many columns as fit, each card as tall as its row with

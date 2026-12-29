@@ -1,7 +1,9 @@
 /**
  * Where module UI bundles live once `ui-build` has made them, and what the shell reads to
- * find them. Import-free: `ui-build` writes these and the browser reads them.
+ * find them. It imports types alone: `ui-build` writes these and the browser reads them.
  */
+
+import type { NodeTypeFact } from '@ein/api';
 
 /** Built module bundles, one directory per module, beside the manifest. */
 export const UI_CACHE_PATH = '/var/cache/ui';
@@ -19,8 +21,12 @@ export type ModuleRoute = { id: string; path: string };
 /** A node type the Search page finds, and what its choice of what to show is called: `{ kind: 'person', label: 'People' }`. */
 export type SearchableKind = { kind: string; label: string };
 
-/** What the shell calls a node of a type in a sentence, and the pattern of its pages: `{ noun: 'place', pattern: 'location' }`. */
-export type NodeTypeLook = { noun: string; pattern?: string };
+/**
+ * What the shell calls a node of a type in a sentence, the pattern of its pages, and, among other
+ * kinds, the icon and colour that mark it and what is said of it beside its name:
+ * `{ noun: 'recipe', icon: 'chef-hat', color: 'red', facts: [{ minutes: 'totalMinutes' }] }`.
+ */
+export type NodeTypeLook = { noun: string; pattern?: string; icon?: string; color?: string; facts?: NodeTypeFact[]; coverWhole?: boolean };
 
 /** One module in the manifest. */
 export type ModuleUi = {
@@ -38,7 +44,7 @@ export type ModuleUi = {
   open?: Record<string, string | { route: string; types?: string[]; depth?: number; extension?: string } | false>;
   /** Which nodes a share link may open, and how (`mod.json` `ui.shareLinks`): `{ "album": { "shows": "node" } }`; `false` for a folder left out. */
   shareLinks?: Record<string, { shows: 'node' | 'account'; noun?: string; types?: string[]; extension?: string } | false>;
-  /** Its node types, by type (`mod.json` `nodeTypes`): what the shell calls one, and the pattern its dialogs are headed in. */
+  /** Its node types, by type (`mod.json` `nodeTypes`): what the shell calls one, the pattern its dialogs are headed in, and what marks one among other kinds. */
   types?: Record<string, NodeTypeLook>;
   /** Its node types the Search page finds (`mod.json` `nodeTypes` marked `searchable`), in their order. */
   search?: SearchableKind[];

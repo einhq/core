@@ -31,6 +31,8 @@ export type AuditRecord = {
   sid?: string;
   /** Id of the record of the write that set this one off: the write that started its pipeline run. */
   cause?: string;
+  /** Id of the decision the write was made for: every write one decision made has it, those of the commands it ran too. */
+  decision?: string;
   op: AuditOp;
   nodeId: NodeId;
   nodeType: string;
@@ -40,7 +42,10 @@ export type AuditRecord = {
   fromPath?: NodePath;
   /** `update`: every attr whose value changed. An oversized value is replaced by `{ truncated, bytes }`. */
   attrs?: Record<string, AuditChange>;
-  /** `update`: the node props that changed (`mode`, `uid`, `gid`, `acl`, `tier`, `softlink`). */
+  /**
+   * `update`: the node props that changed (`mode`, `uid`, `gid`, `acl`, `tier`, `softlink`).
+   * `delete`: those the node had, as `from`.
+   */
   props?: Record<string, AuditChange>;
 };
 
@@ -64,8 +69,12 @@ export type AuditQuery = {
   /** `false`: no writes of pipeline runs, only what people, imports and services wrote. `true`: only those. */
   pipeline?: boolean;
   nodeId?: NodeId;
+  /** Writes to any of these nodes. None are read for an empty list. */
+  nodeIds?: NodeId[];
   /** Writes set off by the write with this record id. */
   cause?: string;
+  /** Writes made for the decision with this id (`AuditRecord.decision`). */
+  decision?: string;
   /** The path itself and everything below it; for `move` also matches the old path. */
   pathPrefix?: NodePath;
   op?: AuditOp;

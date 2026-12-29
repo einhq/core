@@ -50,6 +50,8 @@ export interface SshConnectOptions {
   hostKeyFingerprint?: string;
   /** Offer password and keyboard-interactive auth (default: when someone can be asked) */
   passwordAuth?: boolean;
+  /** The password, for whoever has it already: tried once after the keys, and nobody is asked for one */
+  password?: string;
   /** Never ask anything, as OpenSSH's BatchMode */
   batchMode?: boolean;
   /** Milliseconds for the TCP connect, handshake and auth, prompts excluded (default 15000) */
@@ -240,11 +242,20 @@ export async function connectSsh(u: SshUser, opts: SshConnectOptions): Promise<C
     if (!identity.publicKey && passphrase) await unlockIdentity(identity, passphrase);
   }
 
-  const passwordAuth = (o.passwordAuth ?? true) && !!ask;
+  const { password } = o;
+  const passwordAuth = password !== undefined || ((o.passwordAuth ?? true) && !!ask);
   const verifier = hostKeyVerifier(u, o, ask);
   const client = new Client();
 
-  if (passwordAuth) {
+  if (password !== undefined) {
+    // A server that takes passwords only this way asks one hidden question
+    let given = false;
+    client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
+      const answers = given ? [] : prompts.map(({ echo }) => echo ? '' : password);
+      given ||= prompts.length > 0;
+      finish(answers);
+    });
+  } else if (passwordAuth) {
     client.on('keyboard-interactive', (_name, instructions, _lang, prompts, finish) => {
       (async () => {
         if (instructions) await u.warn(`${instructions}\n`);
@@ -264,7 +275,7 @@ export async function connectSsh(u: SshUser, opts: SshConnectOptions): Promise<C
       port: o.port,
       username: o.user,
       agent: identities.length ? new IdentityAgent(identities, passphrase) : undefined,
-      password: passwordAuth ? () => ask!(`${o.user}@${o.host}'s password: `, true) : undefined,
+      password: password ?? (passwordAuth ? () => ask!(`${o.user}@${o.host}'s password: `, true) : undefined),
       tryKeyboard: passwordAuth,
       readyTimeout: o.connectTimeout ?? 15000,
       keepaliveInterval: o.keepaliveInterval ?? 0,
@@ -280,4 +291,50 @@ export async function connectSsh(u: SshUser, opts: SshConnectOptions): Promise<C
   }
 
   return client;
+}
+
+/** What `scanHostKey` found. `legacy`: only a connection with `legacyAlgorithms` reaches the server. */
+type ScannedHostKey = { type: string; fingerprint: string; line: string; legacy: boolean };
+
+type ScanOptions = Pick<SshConnectOptions, 'host' | 'port' | 'connectTimeout'>;
+
+/**
+ * The host key a server shows, without signing in to it. SHA-1 algorithms are offered only to a
+ * server that takes none of the others. The key is only as sure as the network between: whoever
+ * trusts it compares its fingerprint with the server's own.
+ */
+export async function scanHostKey(o: ScanOptions): Promise<ScannedHostKey> {
+  try {
+    return await scanWith(o, false);
+  } catch (error) {
+    if (!/no matching/i.test((error as Error).message)) throw error;
+    return await scanWith(o, true);
+  }
+}
+
+async function scanWith(o: ScanOptions, legacy: boolean): Promise<ScannedHostKey> {
+  const port = o.port ?? 22;
+  const client = new Client();
+  let blob: Uint8Array | undefined;
+  try {
+    await client.connect({
+      host: o.host,
+      port,
+      username: 'ein',
+      readyTimeout: o.connectTimeout ?? 15000,
+      hostVerifier: (raw: Uint8Array | string) => {
+        blob = raw as Uint8Array;
+        return false;
+      },
+      algorithms: legacy ? LEGACY_ALGORITHMS : undefined,
+    });
+  } catch (error) {
+    // Refusing the key ends the connection; only without one did it fail
+    if (!blob) throw new SshConnectError(describeError(error, o));
+  } finally {
+    client.end();
+  }
+  if (!blob) throw new SshConnectError(`${o.host}: no host key was shown`);
+  const key = hostKeyFromBlob(blob);
+  return { type: keyLabel(key.type), fingerprint: await fingerprint(key.blob), line: knownHostsLine(o.host, port, key), legacy };
 }

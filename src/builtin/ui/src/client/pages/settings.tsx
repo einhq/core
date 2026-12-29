@@ -1,5 +1,5 @@
 import { Alert, Container, Stack, Tabs, Text } from '@mantine/core';
-import { IconAdjustments, IconAlertTriangle, IconPuzzle, IconShieldLock, IconUser, IconUsersGroup } from '@tabler/icons-react';
+import { IconAdjustments, IconAlertTriangle, IconPuzzle, IconServer2, IconShieldLock, IconUser, IconUsersGroup } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
 import { useSearchParams } from 'react-router-dom';
 import { EntityDetailHeader, PageLoader, SettingsForm } from '@ein/ui/components';
@@ -7,19 +7,20 @@ import { useAccessIds, useConfig } from '@ein/ui/hooks';
 import { panelsOf } from '@ein/ui/signals';
 import { AccountDefaults } from '../components/Settings/Accounts/AccountDefaults.tsx';
 import { AccountsTab } from '../components/Settings/Accounts/AccountsTab.tsx';
+import { MountsTab } from '../components/Settings/Mounts/MountsTab.tsx';
 import { ModulesTab } from '../components/Settings/Modules/ModulesTab.tsx';
 
-const TABS = ['system', 'users', 'groups', 'permissions', 'modules'] as const;
+const TABS = ['system', 'users', 'groups', 'permissions', 'mounts', 'modules'] as const;
 type SettingsTab = typeof TABS[number];
 
 /** The tabs only an administrator is shown; Groups is also a group's admin's, with their own groups. */
-const ADMIN_TABS: ReadonlySet<SettingsTab> = new Set(['system', 'users', 'groups', 'permissions']);
+const ADMIN_TABS: ReadonlySet<SettingsTab> = new Set(['system', 'users', 'groups', 'permissions', 'mounts']);
 
 const isTab = (value: string | null): value is SettingsTab => value !== null && (TABS as readonly string[]).includes(value);
 
 /**
  * How the installation is configured: its settings, its users and groups, the permissions new
- * accounts and anything shared start with, and the modules it is made of. The System tab starts
+ * accounts and anything shared start with, the folders of other machines mounted in it, and the modules it is made of. The System tab starts
  * with the settings views core and the modules give (`settings.views` panels), each setting up one
  * thing, before every setting by category.
  *
@@ -60,6 +61,7 @@ export default function SettingsPage() {
             {isAdmin && <Tabs.Tab value='users' leftSection={<IconUser size={16} />}>Users</Tabs.Tab>}
             {shown('groups') && <Tabs.Tab value='groups' leftSection={<IconUsersGroup size={16} />}>Groups</Tabs.Tab>}
             {isAdmin && <Tabs.Tab value='permissions' leftSection={<IconShieldLock size={16} />}>Permissions</Tabs.Tab>}
+            {isAdmin && <Tabs.Tab value='mounts' leftSection={<IconServer2 size={16} />}>Mounts</Tabs.Tab>}
             <Tabs.Tab value='modules' leftSection={<IconPuzzle size={16} />}>Modules</Tabs.Tab>
           </Tabs.List>
         }
@@ -97,6 +99,12 @@ export default function SettingsPage() {
         {isAdmin && (
           <Tabs.Panel value='permissions'>
             <AccountDefaults config={config} />
+          </Tabs.Panel>
+        )}
+
+        {isAdmin && (
+          <Tabs.Panel value='mounts'>
+            <MountsTab />
           </Tabs.Panel>
         )}
 

@@ -49,6 +49,8 @@ export type { SectionPoint, SectionSelection } from './section-selection.ts';
 export { TO_TOP_EVENT } from './scroll-to-top.ts';
 export type { GeoBounds, PositionPoint, PositionShape } from '../components/Map/types.ts';
 export * from './count-of.ts';
+export { compareNames, initialOf } from './name-order.ts';
+export { factAttrs, factText } from './kind-facts.ts';
 export {
   NO_UPLOADS,
   type UploadCounts,
@@ -78,3 +80,8 @@ export {
 export { NODE_SOCKET_CLOSE } from '@ein/api';
 // A `position` setting's value, `lat, lng, zoom`, read and written, for a module's page that takes one.
 export { formatMapPosition, type MapPosition, parseMapPosition } from '@ein/api';
+// What a player's own controls are made with, beside the kit's `VideoPlayer`.
+export { chapterIndex, chapterSeek } from './chapters.ts';
+export { timeAtClientX } from './media-timeline.ts';
+export { volumeIcon } from './player-settings.ts';
+export { type StoryboardSheet, storyboardTile } from './storyboard.ts';

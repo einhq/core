@@ -120,6 +120,30 @@ export const closeFullscreen = (): void => {
 };
 
 /**
+ * A full-screen route that has stepped aside: still running, out of sight and out of reach, while the
+ * page is used. A film in picture-in-picture is one, whose stream and place its route keeps. Null when
+ * there is none. It is no part of the URL: a reload ends it.
+ */
+export const asidePath = signal<string | null>(null);
+
+/** Put the full-screen route aside and go back to the page it opened over. */
+export const stepAside = (): void => {
+  if (fullscreenPath.peek() === null) return;
+  asidePath.value = fullscreenPath.peek();
+  closeFullscreen();
+};
+
+/** Show the route that stepped aside again, over the page as it is now. */
+export const comeBack = (): void => {
+  if (asidePath.peek() !== null) openFullscreen(asidePath.peek()!);
+};
+
+/** End the route that stepped aside. */
+export const endAside = (): void => {
+  asidePath.value = null;
+};
+
+/**
  * Open a location as the page from the full-screen route, as an entry of its own over it: Back
  * from a person the lightbox linked to returns to the lightbox on the picture it was left on.
  */

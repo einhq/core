@@ -8,7 +8,7 @@ import { type GroupAttrs, isGroupNode } from '../../../../vfs/types/group.ts';
 import { isUserNode, type UserAttrs } from '../../../../vfs/types/user.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInSettings, warnings } from './rename.ts';
+import { groupMoves, makeMoves, newNameProblem, renameInModuleGroups, renameInModules, renameInMounts, renameInSettings, warnings } from './rename.ts';
 import { endSessionsOf } from './sessions.ts';
 import { GROUPS_PATH, USERS_PATH } from '../../../../lib/paths.ts';
 
@@ -61,6 +61,7 @@ export const userRename = async (cmd: Command): CmdReturn => {
     const settings = await renameInSettings(cmd, warn, 'user', from, to);
     if (own) settings.push(...await renameInSettings(cmd, warn, 'group', from, to));
     const modules = own ? await renameInModuleGroups(cmd, from, to) : [];
+    if (own) await renameInMounts(cmd, from, to);
     // The group first, so that what the account's name is kept in is where the group's new name says.
     const withGroup = own ? await renameInModules(cmd, warn, 'group', from, to) : undefined;
     const followed = (await renameInModules(cmd, warn, 'user', from, to)).filter((command) => withGroup?.includes(command) ?? true);

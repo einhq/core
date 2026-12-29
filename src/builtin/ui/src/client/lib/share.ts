@@ -129,7 +129,8 @@ const ADMIN_UID = 0;
 
 /**
  * Who edits through a group's grant beyond what it says: the group's admins, where it lets the
- * group view and the administrator does not own the node (`ownerUid`, unknown for several nodes).
+ * group view and the administrator does not own the node (`ownerUid`, unknown for several nodes), or
+ * owns it and the stored grant counts them all the same, as in a mount.
  * Their names from `groups` as `access-info` lists them, or, where it lists none, how many the stored
  * grant counts; undefined when nobody does.
  */
@@ -138,7 +139,7 @@ export const adminsWhoEdit = (
   groups: Pick<AccessInfo, 'groups'>['groups'],
   ownerUid?: number,
 ): { names: string[] } | { count: number } | undefined => {
-  if (grant.kind !== 'group' || grant.level !== 'view' || ownerUid === ADMIN_UID) return undefined;
+  if (grant.kind !== 'group' || grant.level !== 'view' || (ownerUid === ADMIN_UID && !grant.admins)) return undefined;
   const admins = groups.find((group) => group.gid === grant.id)?.admins ?? [];
   if (admins.length > 0) return { names: admins.map((admin) => admin.title ?? admin.username) };
   return grant.admins ? { count: grant.admins } : undefined;
@@ -160,6 +161,20 @@ const LEVEL_ORDER: GrantLevel[] = ['none', 'view', 'edit'];
 
 const higher = (a: GrantLevel, b: GrantLevel): GrantLevel => (LEVEL_ORDER.indexOf(a) >= LEVEL_ORDER.indexOf(b) ? a : b);
 
+/** Give the Users group, everyone with an account, access; `groups` as `access-info` lists them. */
+const withUsers = (draft: ShareDraft, groups: AccessInfo['groups'], level: GrantLevel): ShareDraft => {
+  const users = groups.find((group) => group.gid === USERS_GID);
+  return withGrant(draft, {
+    kind: 'group',
+    id: USERS_GID,
+    name: users?.groupname ?? String(USERS_GID),
+    ...(users?.title ? { title: users.title } : {}),
+    ...(users ? { members: users.members } : {}),
+    role: 'everyone',
+    level,
+  });
+};
+
 /**
  * The draft a dialog opens on: what is stored, with whatever the other bits give shown as the
  * Users group's grant. The other bits are the system's, and on content they reach the accounts,
@@ -174,16 +189,7 @@ export const openingDraft = (info: Pick<AccessInfo, 'mode' | 'grants' | 'groups'
   const held = info.grants.find((grant) => grant.kind === 'group' && grant.id === USERS_GID && grant.level !== 'none');
   if (held) return withGrantLevel(cleared, grantKey(held), higher(held.level, others));
 
-  const users = info.groups.find((group) => group.gid === USERS_GID);
-  return withGrant(cleared, {
-    kind: 'group',
-    id: USERS_GID,
-    name: users?.groupname ?? String(USERS_GID),
-    ...(users?.title ? { title: users.title } : {}),
-    ...(users ? { members: users.members } : {}),
-    role: 'everyone',
-    level: others,
-  });
+  return withUsers(cleared, info.groups, others);
 };
 
 /** Whether visitors who are not signed in may see it: a grant to the guest's group. */
@@ -211,6 +217,9 @@ export const privateDraft = (draft: ShareDraft): ShareDraft => ({
   mode: withEveryoneLevel((draft.mode & OWNER_BITS) === 0 ? draft.mode | OWNER_BITS : draft.mode, 'none'),
   grants: draft.grants.flatMap((grant) => (grant.source === 'primary' ? [{ ...grant, level: 'none' as const }] : [])),
 });
+
+/** Everyone with an account views it: the Users group's grant alone, so no other group, person or visitor is listed. */
+export const allDraft = (draft: ShareDraft, groups: AccessInfo['groups']): ShareDraft => withUsers(privateDraft(draft), groups, 'view');
 
 /**
  * The hidden bit (the server's `MODE_HIDDEN`, EIN-2119): a node with it is seen only by a sign-in

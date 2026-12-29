@@ -1,10 +1,11 @@
 import { signal } from '@preact/signals-react';
 import { uiRuntime } from '@ui/shared';
-import type { ModuleRoute, ModuleUi, NodeTypeLook, SearchableKind, UiManifest } from '@ui/ui-cache';
+import type { ModuleRoute, ModuleUi, SearchableKind, UiManifest } from '@ui/ui-cache';
 import { UI_MANIFEST_PATH } from '@ui/ui-cache';
 import { loadAccessIds } from '../hooks/useAccessIds.ts';
 import { ModuleLoadError } from '../lib/module-load-error.ts';
 import { loadStylesheet, routeComponent, takeBundle } from './module-swap.ts';
+import { CORE_TYPES, nodeTypeLooks } from './node-types.ts';
 import { notePageManifest } from './ui-update.ts';
 import { DEV_PATH } from '@ein/paths';
 import { type DataRouter, type Location, matchPath, matchRoutes, type NavigationType, type RouteObject, type To } from 'react-router-dom';
@@ -111,26 +112,6 @@ export const shareLinkOf = (type: string, path: string): ShareLinkKind | undefin
 
 /** How a share link opens what is about to be made in `folder`, which has no name to have an extension yet. */
 export const shareLinkOfNew = (type: string, folder: string): ShareLinkKind | undefined => entryFor(shareLinkKinds.value, type, `${folder}/new`, false)?.value;
-
-/** Core's own node types the shell names in a sentence, and the patterns of their pages. */
-const CORE_TYPES: Record<string, NodeTypeLook> = {
-  directory: { noun: 'folder', pattern: 'system' },
-  file: { noun: 'file', pattern: 'media' },
-  device: { noun: 'device', pattern: 'device' },
-  track: { noun: 'track', pattern: 'track' },
-};
-
-/**
- * What the shell calls a node of each type, and the pattern of its pages, from every module's
- * `nodeTypes` over core's own. Filled when the manifest is read.
- */
-export const nodeTypeLooks = signal<Record<string, NodeTypeLook>>(CORE_TYPES);
-
-/** What a sentence calls a node of `type`: "item" for a type neither core nor an installed module names. */
-export const nounOf = (type: string): string => nodeTypeLooks.value[type]?.noun ?? 'item';
-
-/** The pattern of `type`'s pages, as its module names it, or undefined. */
-export const patternOf = (type: string): string | undefined => nodeTypeLooks.value[type]?.pattern;
 
 /** Endpoints a device's page opens for: what a device under `/dev` holds. */
 const ENDPOINT_TYPES = new Set(['log', 'track', 'control', 'stream']);

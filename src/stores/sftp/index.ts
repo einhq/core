@@ -8,12 +8,13 @@
  * Every node is owned by the mount's uid/gid, whatever user owns it on the
  * server — remote numeric ids mean nothing here, and taken as they are they
  * would hand a file to whichever EiN user happens to share the number. The
- * permission bits come from the server.
+ * permission bits come from the server, unless the mount says itself who may
+ * read and write (`access`).
  */
 
 import * as posix from '@std/path/posix';
 import { getMimeFromExt } from '../../lib/media/mod.ts';
-import { Ownership, UserId } from '../../lib/mode/mod.ts';
+import type { GroupId, ModeACL, Ownership, UserId } from '../../lib/mode/mod.ts';
 import { canPosixRename, type SftpAttrs, type SftpConnection, sftpKind, sftpTimeMs } from '../../lib/ssh/mod.ts';
 import { NodeAlreadyExistsError, NodeNotFoundError } from '../../vfs/errors.ts';
 import {
@@ -43,10 +44,22 @@ const PERMISSION_DENIED = 3;
 /** Round trips issued at once when a listing needs one per entry */
 const CONCURRENCY = 8;
 
+/**
+ * Who may use a mount: the groups that may read everything in it, those among them whose admins may
+ * change it as well (`groups`), and those that may change it whole (`write`).
+ */
+export type SftpAccess = { groups: GroupId[]; read: GroupId[]; write: GroupId[] };
+
 type SftpStoreConfig = NodeStoreConfig & {
   /** Owner of every node in the mount */
   uid: number;
   gid: number;
+  /**
+   * Who may use the mount beside its owner and the administrator, whatever the
+   * permission bits on the server are. Those are then left as they are: a new
+   * entry gets what the server gives it, and `updateNode` changes no mode.
+   */
+  access?: SftpAccess;
   /**
    * Mount without waiting for the server (as at boot): the first connection is
    * tried in the background, and until one succeeds every operation fails with
@@ -78,6 +91,15 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
+/** Access list entries for `access`, on a directory or a file; writing includes reading. */
+function grants({ groups, read, write }: SftpAccess, kind: 'directory' | 'file'): ModeACL[] {
+  const pass = kind === 'directory' ? 0o1 : 0;
+  return [
+    ...[...new Set([...groups, ...read])].filter((gid) => !write.includes(gid)).map((gid) => ({ gid, mode: 0o4 | pass })),
+    ...write.map((gid) => ({ gid, mode: 0o6 | pass })),
+  ];
+}
+
 export class SftpStore implements NodeStore {
   readonly name = 'sftp';
   readonly type = 'dynamic' as const;
@@ -91,6 +113,10 @@ export class SftpStore implements NodeStore {
   get rootId(): NodeId {
     if (!this._rootId) throw new Error('sftp store not initialized');
     return this._rootId;
+  }
+
+  get accessFixed(): string | undefined {
+    return this.config.access && 'who may read and write here is set on the mount, by its groups, read and write options';
   }
 
   get source(): string {
@@ -183,6 +209,22 @@ export class SftpStore implements NodeStore {
     }
   }
 
+  /** Who may do what with an entry. A link has the server's bits: its target decides. */
+  private ownership(attrs: SftpAttrs): Ownership {
+    const { uid, gid, access } = this.config;
+    const kind = sftpKind(attrs);
+    if (!access || kind === 'link') return { mode: attrs.mode ?? 0o644, uid, gid };
+    // The type bits stay, as in a mode from the server
+    const type = (attrs.mode ?? 0) & ~0o7777;
+    return {
+      mode: type | (kind === 'directory' ? 0o700 : 0o600),
+      uid,
+      gid,
+      acl: grants(access, kind === 'directory' ? 'directory' : 'file'),
+      ...(access.groups.length > 0 ? { adminsWrite: access.groups } : {}),
+    };
+  }
+
   private async toNode<T extends NodeAttrs = NodeAttrs>(path: string, attrs: SftpAttrs): Promise<Node<T>> {
     const kind = sftpKind(attrs);
     const type: NodeType = kind === 'directory' ? NODE_TYPE_DIRECTORY : kind === 'link' ? NODE_TYPE_SOFTLINK : NODE_TYPE_FILE;
@@ -196,15 +238,13 @@ export class SftpStore implements NodeStore {
       nodeAttrs.mimetype = await getMimeFromExt(path);
     }
 
-    const { uid, gid } = this.config;
+    const { uid } = this.config;
     const mtime = sftpTimeMs(attrs.mtime) ?? Date.now();
     return {
       id: encodePathId(path),
       type,
       props: {
-        mode: attrs.mode ?? 0o644,
-        uid,
-        gid,
+        ...this.ownership(attrs),
         // SFTP v3 knows no creation time
         birthtime: { uid, timestamp: mtime },
         changetime: { uid, timestamp: mtime },
@@ -286,11 +326,10 @@ export class SftpStore implements NodeStore {
   /** One LSTAT per id not already answered by a listing; an id that is not there is absent. */
   async getOwnership(ids: NodeId[], _tx?: Transaction): Promise<Map<NodeId, Ownership>> {
     const result = new Map<NodeId, Ownership>();
-    const { uid, gid } = this.config;
     await mapLimit([...new Set(ids)], CONCURRENCY, async (id) => {
       const path = decodePathId(id);
       const attrs = path === null ? undefined : await this.lstat(path, id).catch(() => undefined);
-      if (attrs) result.set(id, { mode: attrs.mode ?? 0o644, uid, gid });
+      if (attrs) result.set(id, this.ownership(attrs));
     });
     return result;
   }
@@ -343,17 +382,19 @@ export class SftpStore implements NodeStore {
 
     const sftp = await this.conn.get();
     const remote = this.conn.remote(path);
+    // Where the mount decides the access, the mode asked for is EiN's and says nothing of the server's
+    const own = this.config.access !== undefined;
     const mode = props.mode !== undefined ? props.mode & 0o7777 : undefined;
 
     switch (type) {
       case NODE_TYPE_DIRECTORY:
-        await sftp.mkdir(remote, { mode: mode ?? 0o755 });
+        await sftp.mkdir(remote, own ? undefined : { mode: mode ?? 0o755 });
         break;
       case NODE_TYPE_FILE:
         // Exclusive: someone else creating it at the same moment is a clash.
         // The VFS's default mode has execute bits (0770, for directories'
         // sake); a file on the server should not become executable by it.
-        await sftp.close(await sftp.open(remote, 'wx', { mode: (mode ?? 0o644) & 0o666 }));
+        await sftp.close(await sftp.open(remote, 'wx', own ? undefined : { mode: (mode ?? 0o644) & 0o666 }));
         break;
       case NODE_TYPE_SOFTLINK:
         if (!props.softlink) throw new Error('softlink requires a target path in props.softlink');
@@ -380,7 +421,7 @@ export class SftpStore implements NodeStore {
     const remote = this.conn.remote(path);
     const isLink = sftpKind(attrs) === 'link';
 
-    if (props?.mode !== undefined && !isLink) {
+    if (props?.mode !== undefined && !isLink && !this.config.access) {
       await sftp.chmod(remote, props.mode & 0o7777);
     }
     if (props?.softlink !== undefined && isLink) {

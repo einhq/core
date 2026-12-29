@@ -8,9 +8,10 @@
  * ordering, day grouping and paging without the browser sorting anything.
  *
  * The materialized members are kept, so the pages after the first and the album's facets do not
- * list the container and resolve every link again. A kept set is per viewer and `PATH`, holds at
+ * list the container and resolve every link again. A kept set is per viewer, `PATH` and settings, holds at
  * most `CACHE_SIZE` containers, and is dropped when the VFS announces a write that can change it
- * (see `touches`), and after `CACHE_MS` at most, which covers a write it never announced.
+ * (see `touches`), and after `CACHE_MS` at most, which covers a write it never announced. Only what
+ * no caller's shell decides is kept (`answersForAll`).
  *
  * Two kinds of container, told apart by a command's name. A node of a type some module gives a
  * `members-<type>` command for has rules core does not know — an album's imported `files/` child,
@@ -24,8 +25,10 @@ import type { NodeId } from '../../vfs/node.ts';
 import type { ModuleVFS } from '../../vfs/node-vfs.ts';
 import type { NodeEvent } from '../../vfs/types.ts';
 import type { Command } from '../../client/mod.ts';
+import type { Command as CoreCommand } from '../../managers/exec/command.ts';
 import { ADMIN_ACCESS } from '../access/constants.ts';
-import { type Candidate, hydrateTimes, orderByTime } from './sources.ts';
+import { answersForAll, passedOnKey, runForAll } from './run-for-all.ts';
+import { type Candidate, hydrateTimes, orderByTime, runnerKey } from './sources.ts';
 import { lookupCommandPath } from '../../managers/shell/command-lookup.ts';
 import type { ContainerListing, ContainerMember } from '../containers/types.ts';
 import { isOriginalMedia } from '../media/original.ts';
@@ -97,22 +100,26 @@ const directoryMedia = async (cmd: Command, path: string): Promise<{ candidates:
   return { candidates, truncated };
 };
 
+/** The command that lists a container's members: its name, and where it is when its answer may be kept for others. */
+type MembersCommand = { name: string; sharedPath?: string };
+
 /**
  * The command that lists a node of `type`'s members — `members-<type>`, when a module has one on
- * `PATH` — or undefined for a plain directory. The lookup is memoised and dropped whenever a module
- * is set up or removed, so asking it per search costs nothing.
+ * `PATH` — or undefined for a plain directory.
  */
-const membersCommandFor = async (cmd: Command, type: string): Promise<string | undefined> => {
+const membersCommandFor = async (cmd: CoreCommand, type: string): Promise<MembersCommand | undefined> => {
   const name = `members-${type}`;
-  return await lookupCommandPath(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', name) ? name : undefined;
+  const path = await lookupCommandPath(cmd.sys.vfs, cmd.access, cmd.env.PATH ?? '', name);
+  if (!path) return undefined;
+  return await answersForAll(cmd, path) ? { name, sharedPath: path } : { name };
 };
 
 /** Ask the module's command who a container's members are. */
-const commandMembers = async (cmd: Command, command: string, path: string): Promise<ContainerListing> => {
-  const ran = await cmd.execute(`JSON_OUTPUT=1 ${command} ${shq(path)}`);
-  if (ran.code !== 0) throw new Error(`${command}: ${`${ran.stderr ?? ''}`.trim() || `exit ${ran.code}`}`);
+const commandMembers = async (cmd: CoreCommand, { name, sharedPath }: MembersCommand, path: string): Promise<ContainerListing> => {
+  const ran = sharedPath === undefined ? await cmd.execute(`JSON_OUTPUT=1 ${name} ${shq(path)}`) : await runForAll(cmd, sharedPath, shq(path));
+  if (ran.code !== 0) throw new Error(`${name}: ${`${ran.stderr ?? ''}`.trim() || `exit ${ran.code}`}`);
   const listing = JSON.parse(`${ran.stdout ?? ''}`) as ContainerListing;
-  if (!Array.isArray(listing?.members)) throw new Error(`${command}: answered without members`);
+  if (!Array.isArray(listing?.members)) throw new Error(`${name}: answered without members`);
   return listing;
 };
 
@@ -155,16 +162,8 @@ type Members = {
 
 const NO_MEMBERS: Members = { candidates: [], truncated: false };
 
-/** Read who `path`'s members are and load them. */
-const readMembers = async (cmd: Command, path: string): Promise<Members> => {
-  let type: string | undefined;
-  try {
-    type = (await cmd.sys.vfs.get(cmd.access, path)).type;
-  } catch {
-    return NO_MEMBERS;
-  }
-
-  const command = await membersCommandFor(cmd, type);
+/** Read who `path`'s members are, as `command` or the directory says, and load them. */
+const readMembers = async (cmd: CoreCommand, path: string, command: MembersCommand | undefined): Promise<Members> => {
   if (!command) {
     const { candidates, truncated } = await directoryMedia(cmd, path);
     await hydrateTimes(cmd, candidates);
@@ -204,7 +203,7 @@ type Kept = {
 type Cache = {
   /** Resolves to whether the VFS announces its writes; only then is anything kept. */
   watched: Promise<boolean>;
-  /** By viewer, `PATH` and container; a Map's order is the recency. */
+  /** By viewer, `PATH`, settings and container; a Map's order is the recency. */
   kept: Map<string, Kept>;
 };
 
@@ -246,32 +245,33 @@ const cacheFor = (vfs: ModuleVFS): Cache => {
 };
 
 /** `readMembers`, from what is kept when it still holds. */
-const members = async (cmd: Command, path: string): Promise<Members> => {
+const members = async (cmd: CoreCommand, path: string): Promise<Members> => {
   const cache = cacheFor(cmd.sys.vfs);
-  if (!await cache.watched) return await readMembers(cmd, path);
-
-  const { uid, gid, gids, adminGids, admin, elevated, seesHidden, link, showAs } = cmd.access;
-  const key = JSON.stringify([
-    uid,
-    gid,
-    [...gids].sort(),
-    [...adminGids ?? []].sort(),
-    admin === true,
-    elevated === true,
-    seesHidden === true,
-    link?.id ?? null,
-    showAs ?? null,
-    cmd.env.PATH ?? '',
-    path,
-  ]);
-  const found = cache.kept.get(key);
-  if (found && Date.now() - found.at <= CACHE_MS) {
+  const watched = await cache.watched;
+  const key = JSON.stringify([runnerKey(cmd), passedOnKey(cmd), path]);
+  const keptMembers = (): Promise<Members> | undefined => {
+    const found = cache.kept.get(key);
+    if (!found || Date.now() - found.at > CACHE_MS) return undefined;
     cache.kept.delete(key);
     cache.kept.set(key, found);
-    return await found.members;
-  }
+    return found.members;
+  };
+  const kept = keptMembers();
+  if (kept) return await kept;
 
-  const entry: Kept = { container: path, members: readMembers(cmd, path), at: Date.now() };
+  let type: string;
+  try {
+    type = (await cmd.sys.vfs.get(cmd.access, path)).type;
+  } catch {
+    return NO_MEMBERS;
+  }
+  const command = await membersCommandFor(cmd, type);
+  if (!watched || (command && command.sharedPath === undefined)) return await readMembers(cmd, path, command);
+  // Another search may have begun reading it meanwhile.
+  const begun = keptMembers();
+  if (begun) return await begun;
+
+  const entry: Kept = { container: path, members: readMembers(cmd, path, command), at: Date.now() };
   cache.kept.delete(key);
   cache.kept.set(key, entry);
   while (cache.kept.size > CACHE_SIZE) cache.kept.delete(cache.kept.keys().next().value!);
@@ -290,7 +290,7 @@ const members = async (cmd: Command, path: string): Promise<Members> => {
  * Candidates come back with their node loaded. They may be shared with the next search of the
  * same container, so a caller copies one before changing it.
  */
-export const containerMedia = async (cmd: Command, path: string, dir: 'asc' | 'desc' = 'desc'): Promise<ContainerMediaResult> => {
+export const containerMedia = async (cmd: CoreCommand, path: string, dir: 'asc' | 'desc' = 'desc'): Promise<ContainerMediaResult> => {
   const { candidates, listing, truncated } = await members(cmd, path);
   const ordered = orderByTime(candidates, dir);
   if (!listing) return { candidates: ordered, allCandidates: ordered, frontByMemberPath: new Map(ordered.map((candidate) => [candidate.path, candidate])), truncated };
@@ -301,7 +301,7 @@ export const containerMedia = async (cmd: Command, path: string, dir: 'asc' | 'd
  * Who `path`'s members are, as `members` answers: its type's `members-<type>` command's listing,
  * or for a plain directory its media and the media its softlinks point at, unordered.
  */
-export const containerListing = async (cmd: Command, path: string): Promise<ContainerListing> => {
+export const containerListing = async (cmd: CoreCommand, path: string): Promise<ContainerListing> => {
   const type = (await cmd.sys.vfs.get(cmd.access, path)).type;
   const command = await membersCommandFor(cmd, type);
   if (command) return await commandMembers(cmd, command, path);

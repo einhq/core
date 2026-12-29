@@ -270,6 +270,26 @@ kit has no pattern for, the dialog takes the mixed one.
 { "type": "location", "label": "Location", "noun": "place", "pattern": "location", "category": "content", "description": "…" }
 ```
 
+On the Search page, where kinds stand side by side, a type's nodes are told from the others by its
+`icon` (a [Tabler](https://tabler.io/icons) icon's name) and its `color` (one of Mantine's palette:
+the ground its cards' names stand on). `facts` is what is said of one beside its name, read off its
+attrs, a nested one dotted; the first that the node has is said:
+
+| fact                                          | says                    |
+| --------------------------------------------- | ----------------------- |
+| `{ "when": "timeStart", "until": "timeEnd" }` | 12–14 Jun 1998          |
+| `{ "born": "born", "died": "died" }`          | 1931 – 2004, or b. 1983 |
+| `{ "minutes": "totalMinutes" }`               | 1 h 10 min              |
+| `{ "text": "city" }`                          | what the attr holds     |
+
+The page asks the search for those attrs with each hit (`search --fields cover --attrs …`), so a
+module has no code of its own for its cards there. `coverWhole` has a cover drawn whole, over itself
+blurred, instead of filling the card: for box art, which comes in every shape.
+
+```json
+{ "type": "recipe", "label": "Recipe", "icon": "chef-hat", "color": "red", "facts": [{ "minutes": "totalMinutes" }], "category": "content", "description": "…" }
+```
+
 ## The archive
 
 ### `roots`
@@ -423,7 +443,8 @@ A node type with members of its own rules needs no field either. `search --under
 `members <node>` run `members-<type>` for the node's type when a command of that name is on `PATH`,
 and list the node as a directory otherwise. Archive's `members-album` is why an album's imported
 `files/` layout, linked members and stacks of similar photos come out right. It answers
-`JSON_OUTPUT=1 members-<type> <path>` with a `ContainerListing` (`@ein/client`).
+`JSON_OUTPUT=1 members-<type> <path>` with a `ContainerListing` (`@ein/client`). A `#!ts` one runs
+out of the caller's shell, since what it answers is kept for others, as a search provider's below.
 
 Nor does a kind of subject. `search --subject <kind>:<ref>` runs `subject-<kind>` when a command of
 that name is on `PATH`: `JSON_OUTPUT=1 subject-<kind> <ref>...` answers a `SubjectListing`
@@ -448,7 +469,10 @@ unlisted trees included, and whether it can rank by a picture — is a provider,
 anything else is left out. A search then asks the providers whose kinds it wants
 `<command> '<words>' -l <limit>` (or, for `search --like`, those answering `like`,
 `<command> --like <path> -l <limit>`), with `--not-within <dir>` once per unlisted tree to those
-answering `notWithin`; each answers
+answering `notWithin`. What core's and a module's `#!ts` commands find is shared for up to a minute, until
+a node changes, by callers who read the same and have the same `PATH` and settings, so they run in `/`
+without the caller's functions, aliases and variables: of those, only the settings (`CFG_…`) and
+`SEARCH_TRACE` reach them. Any other provider runs in the caller's shell, at each search. Each answers
 a `SearchProviderResponse` (`@ein/api`): one row per hit and channel — what the hit was found by,
 `name`, `picture`, `transcript` and so on — with a score on that channel's own scale and at most
 `<limit>` rows per channel. `search` ranks each channel across the providers and fuses the ranks.

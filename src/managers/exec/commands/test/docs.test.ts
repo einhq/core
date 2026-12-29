@@ -141,8 +141,13 @@ Deno.test('checkReference: malformed descriptions warn, a non-array is an error'
       { type: 'x', label: 'X', description: 'An x.', category: 'weird' },
       { type: 'y', label: 'Y', description: 'A y.', category: 'content', noun: '' },
       { type: 'z', label: 'Z', description: 'A z.', category: 'content', pattern: 7 },
+      { type: 'v', label: 'V', description: 'A v.', category: 'content', icon: '' },
+      { type: 'w', label: 'W', description: 'A w.', category: 'content', color: 'mauve' },
+      { type: 'u', label: 'U', description: 'A u.', category: 'content', icon: 'chef-hat', color: 'red', facts: [{ when: 'a.b', until: 'c' }, { text: 'd' }] },
+      { type: 't', label: 'T', description: 'A t.', category: 'content', facts: [{ minutes: 'a', until: 'b' }] },
+      { type: 's', label: 'S', description: 'An s.', category: 'content', facts: 'born' },
     ],
     environment: [{ key: 'bad key', kind: 'option', description: 'd' }, { key: 'OK', kind: 'nowhere', description: 'd' }],
   } as unknown as ModuleManifest);
-  assertEquals(warned.warnings.length, 5);
+  assertEquals(warned.warnings.length, 9);
 });

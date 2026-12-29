@@ -75,6 +75,21 @@ Deno.test('mounted VFS events reach the queues with absolute paths', async (t) =
       assertEquals(seen, ['/tmp/inner/watched']);
     });
 
+    await t.step('a hard link removed and made inside the mounts is told to who has a path through it open', async () => {
+      await vfs.create(ADMIN_ACCESS, 'directory', '/tmp/inner', 'folder');
+      await vfs.create(ADMIN_ACCESS, 'directory', '/tmp/inner/folder', 'open');
+      const link = () => vfs.link(ADMIN_ACCESS, '/tmp/inner/folder', '/tmp/inner', 'second');
+      await link();
+      let told = 0;
+      const filter = { pathPrefix: '/tmp/inner/second/open', followLinks: true };
+      const sub = await vfs.subscribe!(() => ADMIN_ACCESS, () => {}, filter, () => void told++);
+      await vfs.unlink(ADMIN_ACCESS, '/tmp/inner/second', '/tmp/inner');
+      assertEquals(told, 1);
+      await link();
+      assertEquals(told, 2);
+      await sub.unsubscribe();
+    });
+
     await t.step('a mount with publish: false stays off the queues, even nested, but not off subscribers', async () => {
       await vfs.create(ADMIN_ACCESS, 'directory', '/', 'mirror');
       await vfs.mount(ADMIN_ACCESS, '/mirror', await memoryVfs(), { publish: false });

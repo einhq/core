@@ -97,6 +97,17 @@ export async function mediaCoverImage(target: string, role = 'thumb', fallbackRo
 const FACE_CROP_PATH = /^(.*)\/regions\/[^/]+\/image\.avif$/;
 
 /**
+ * The cover at a path, as a listing names one (`cover`), with nothing asked of the server: its
+ * `grid` rendition, and the original while the crawl has not made it one. A face crop has no
+ * renditions and is small as it is.
+ */
+export function coverAt(path: string | undefined): CoverImage | undefined {
+  if (!path) return undefined;
+  const name = FACE_CROP_PATH.test(path) ? undefined : renditionName('grid');
+  return name ? { url: `${fileUrl(path)}/thumbnails/${name}`, fallbackUrl: fileUrl(path) } : { url: fileUrl(path) };
+}
+
+/**
  * The explicit cover of a node, or undefined when it has none.
  *
  * `sourcePhoto` swaps a face-crop cover for the photo it was cut from. An avatar or a card

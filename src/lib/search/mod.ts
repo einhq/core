@@ -22,12 +22,13 @@ import { basename, resolve as resolvePath } from '@std/path';
 import { periodBoundsUtc } from '../capture-time/mod.ts';
 import { SYSTEM_TIME_ZONE } from '../datetime/mod.ts';
 import { parseArgs } from '../args/mod.ts';
+import { type CoverOwner, coverPaths } from '../cover/mod.ts';
 import { COVER_LINK_NAME, TAGS_ROOT, TEMP_PATH, USERS_PATH } from '../paths.ts';
 import { readFormerUsers } from '../auth/former-users.ts';
 import { shq } from '../shell-quote/mod.ts';
 import { isPinned, nodeOwnership } from '../access/verify-access.ts';
-import { type AggregateBucket, assertValidAttrRef, type AttrCondition, attrRefOf, type ParentLink } from '../../vfs/query.ts';
-import { matchesCondition } from '../../vfs/query-eval.ts';
+import { type AggregateBucket, assertValidAttrRef, type AttrCondition, attrRefOf, type NodeQueryOrder, type ParentLink } from '../../vfs/query.ts';
+import { matchesCondition, projectAttrValue } from '../../vfs/query-eval.ts';
 import type { Node, NodeId, NodeType } from '../../vfs/node.ts';
 import { isHiddenMode, type UserId } from '../mode/mod.ts';
 import { NODE_TYPE_DEVICE } from '../../vfs/types/device.ts';
@@ -70,13 +71,14 @@ import {
   runnerKey,
   taggedPaths,
   tagSource,
-  textSource,
   timelineSource,
   writeIdFile,
 } from './sources.ts';
+import { textSource } from './text-source.ts';
 import { expandSubjectHits, hydrateSubjectCandidates, isSubjectKind, meetsMatch, resolveSubjects, type Subject, subjectOf, subjectsOfMedia } from './subjects.ts';
 import { CONTAINER_SCAN_LIMIT, containerMedia } from './containers.ts';
 import { buildLayoutResponse, type LayoutIndexItem, type LayoutMediaKind } from './layout.ts';
+import { spreadOver, spreadOverDays } from './spread.ts';
 import { isUnlistedPath, unlistedExcept, unlistedRoots, unlistedWithin } from './unlisted.ts';
 import type { SearchHit } from '../api/search.ts';
 import type { GroupTally, SearchFacetsResponse, SearchGroupsResponse, SearchResponse } from '../api/search.ts';
@@ -262,6 +264,8 @@ const VALUE_FLAGS = [
   'above',
   'max-scan',
   'fields',
+  'attrs',
+  'spread',
   'type',
   'subject',
   'subject-name',
@@ -992,7 +996,7 @@ export const search = async (cmd: Command): CmdReturn => {
     string: VALUE_FLAGS,
     // Without `collect`, @std/cli keeps only the LAST occurrence of a repeated
     // flag — so `--tag a --tag b` would silently mean just `b`.
-    collect: ['tag', 'kind', 'fields', 'subject', 'subject-name', 'missing', 'has', 'include-unlisted'],
+    collect: ['tag', 'kind', 'fields', 'attrs', 'subject', 'subject-name', 'missing', 'has', 'include-unlisted'],
     boolean: ['facets', 'layout', 'include-stacked', 'undated', 'hidden'],
     alias: { l: 'limit' },
   });
@@ -1020,6 +1024,33 @@ export const search = async (cmd: Command): CmdReturn => {
   const wantDescription = fields.includes('description');
   const wantChannels = fields.includes('channels');
   const wantDerivatives = fields.includes('derivatives');
+  const wantCover = fields.includes('cover');
+
+  // The attrs of each hit to answer with, by the names they are asked by.
+  const attrsAsked = new Map(
+    [...new Set(asArray(flags.attrs).flatMap((names) => names.split(',')).map((name) => name.trim()).filter(Boolean))].map((name) => [name, attrRefOf(name)]),
+  );
+  for (const [name, ref] of attrsAsked) {
+    try {
+      assertValidAttrRef(ref);
+    } catch {
+      await cmd.writeError(`search: --attrs '${name}' is not an attr name (letters, digits and _, a dot between nested ones)\n`);
+      return 1;
+    }
+  }
+
+  const spread = flags.spread === undefined ? undefined : Number(flags.spread);
+  if (spread !== undefined) {
+    if (!Number.isInteger(spread) || spread < 1 || spread > MAX_LIMIT) {
+      await cmd.writeError(`search: --spread takes how many, 1 to ${MAX_LIMIT}\n`);
+      return 1;
+    }
+    const paged = (['cursor', 'at', 'above', 'facets', 'group-by', 'layout'] as const).filter((flag) => flags[flag]);
+    if (paged.length > 0) {
+      await cmd.writeError(`search: --spread is of the whole answer; not with --${paged[0]}\n`);
+      return 1;
+    }
+  }
 
   // Kinds
   const kinds: Kind[] = [];
@@ -1462,8 +1493,9 @@ export const search = async (cmd: Command): CmdReturn => {
   /** A text provider had more than it answered, so the ranked set is a prefix of the real one. */
   let textCapped = false;
   let drivingSubjectGroup: SubjectGroup | undefined;
-  /** What the timeline driver pages over, for `--facets` to count in the store instead. */
+  /** What the timeline driver pages over, for `--facets` to count in the store instead, and its order. */
   let timelineQuery: FacetAggregate | undefined;
+  let timelineOrder: NodeQueryOrder | undefined;
   /** The rows above a seek, read upward from its bound — set only for a seeked timeline page. */
   let lead: CandidateSource | undefined;
   const cursor = flags.cursor;
@@ -1610,7 +1642,7 @@ export const search = async (cmd: Command): CmdReturn => {
     const withinPath = withinIds && ranksWithin.length > 0 ? await writeIdFile(cmd, withinIds) : undefined;
     try {
       const question = like ? `--like ${shq(like)}` : shq(query);
-      const text = await textSource(cmd, question, providers.map(({ name }) => name), textLimit, start, listOrder, {
+      const text = await textSource(cmd, question, providers, textLimit, start, listOrder, {
         // Searching a person's name should find the pictures they are *in*, not
         // only their person node — which is what "search faces too" means in
         // practice, since a face is how a person is attached to a picture.
@@ -1760,6 +1792,7 @@ export const search = async (cmd: Command): CmdReturn => {
       notWithin: unlisted,
       where: order && !includeUnordered ? [...where, { ref: order.ref, op: 'exists' }] : where,
     };
+    timelineOrder = order;
   }
 
   if (above !== undefined && driverSatisfies !== 'timeline') {
@@ -1932,6 +1965,18 @@ export const search = async (cmd: Command): CmdReturn => {
     return 0;
   }
 
+  /**
+   * Reads the nodes a batch still lacks in one round trip. Loading them one at a time inside
+   * `passes()` would cost a `vfs.get` each, which re-walks the path and re-aggregates the node's
+   * children.
+   */
+  const preload = async (candidates: Candidate[]): Promise<void> => {
+    const bare = candidates.filter((candidate) => !candidate.node && candidate.id);
+    if (bare.length === 0) return;
+    const nodes = await cmd.sys.vfs.getNodesByIds(cmd.access, bare.map((candidate) => candidate.id!));
+    for (const candidate of bare) candidate.node = nodes.get(candidate.id!);
+  };
+
   // ===== Refill loop =====
   const seen = new Set<string>();
   const emitted = new Set<string>();
@@ -1962,16 +2007,7 @@ export const search = async (cmd: Command): CmdReturn => {
       }
       scanned += got.length;
 
-      // Preload the whole batch in one round trip. Loading nodes one at a time
-      // inside `passes()` would cost a `vfs.get` each, which re-walks the path
-      // and re-aggregates the node's children.
-      const preloadIds = got.filter((c) => !c.node && c.id).map((c) => c.id!);
-      if (preloadIds.length > 0) {
-        const nodes = await cmd.sys.vfs.getNodesByIds(cmd.access, preloadIds);
-        for (const candidate of got) {
-          if (!candidate.node && candidate.id) candidate.node = nodes.get(candidate.id);
-        }
-      }
+      await preload(got);
 
       for (const candidate of got) {
         if (rows.length >= want) break;
@@ -1991,7 +2027,31 @@ export const search = async (cmd: Command): CmdReturn => {
     return { rows, truncated, exhausted, lastConsumed };
   };
 
-  const filled = await fill(driver, limit);
+  /** `--spread`: over a list in memory by position, over the store's by its days. */
+  const spreadPage = async (count: number, sources: { items: readonly Candidate[] } | { query: FacetAggregate; order: NodeQueryOrder }): Promise<Candidate[]> => {
+    if ('items' in sources) return await spreadOver(sources.items, count, passes, preload);
+    const { query: { kinds: _kinds, ...counted }, order } = sources;
+    const buckets = await cmd.sys.vfs.aggregate(cmd.access, { ...counted, group: [{ ref: TAKEN_AT, prefixLength: DAY_PREFIX }] });
+    const days = buckets.map(({ key, count }) => ({ day: key[0], count })).sort((a, b) => a.day < b.day ? -1 : 1);
+    if (order.dir === 'desc') days.reverse();
+    const parts = await Promise.all(
+      spreadOverDays(days, count).map(({ day, take }) =>
+        fill(timelineSource(cmd, { ...counted, where: [...counted.where, ...timeConditions(parseDateBound(day), exclusiveUpperBound(day))], order }), take)
+      ),
+    );
+    return parts.flatMap((part) => part.rows);
+  };
+
+  if (spread !== undefined && !driver.items && !(timelineQuery && timelineOrder?.ref === TAKEN_AT_UTC)) {
+    await cmd.writeError('search: --spread is over a container, a subject, a label or a time order\n');
+    return 1;
+  }
+  const filled = spread === undefined ? await fill(driver, limit) : {
+    rows: await spreadPage(spread, driver.items ? { items: driver.items } : { query: timelineQuery!, order: timelineOrder! }),
+    truncated: false,
+    exhausted: true,
+    lastConsumed: undefined,
+  };
   let page = filled.rows;
   let truncated = filled.truncated;
   const { exhausted, lastConsumed } = filled;
@@ -2029,6 +2089,8 @@ export const search = async (cmd: Command): CmdReturn => {
 
   // ===== Enrich =====
   const results: SearchHit[] = [];
+  /** What may have a cover, and the hit it is said on: a file is a picture itself, or has none. */
+  const coverOwners = new Map<CoverOwner, SearchHit>();
   for (const candidate of page) {
     const node = await loadNode(cmd, candidate);
     if (!node) continue;
@@ -2065,6 +2127,11 @@ export const search = async (cmd: Command): CmdReturn => {
     if (wantDescription && typeof node.attrs.description === 'string') {
       hit.description = node.attrs.description;
     }
+    if (attrsAsked.size > 0) {
+      const held = [...attrsAsked].map(([name, ref]) => [name, projectAttrValue(node.attrs, ref)]).filter(([, value]) => value !== undefined);
+      if (held.length > 0) hit.attrs = Object.fromEntries(held);
+    }
+    if (wantCover && node.type !== FILE_NODE_TYPE) coverOwners.set({ path: candidate.path, id: node.id }, hit);
 
     // Free from the attrs, or already resolved by the region predicate. Only a
     // node without the point in its attrs falls back to a child read.
@@ -2076,6 +2143,14 @@ export const search = async (cmd: Command): CmdReturn => {
     }
 
     results.push(hit);
+  }
+
+  if (coverOwners.size > 0) {
+    const covers = await coverPaths(cmd.sys.vfs, cmd.access, [...coverOwners.keys()]);
+    for (const [{ path }, hit] of coverOwners) {
+      const cover = covers.get(path);
+      if (cover) hit.cover = cover;
+    }
   }
 
   // ===== Sort =====
@@ -2148,6 +2223,8 @@ export const search = async (cmd: Command): CmdReturn => {
     const when = hit.takenAt ? hit.takenAt.slice(0, 10) : '          ';
     await cmd.writeLn(`${score}%  ${when}  ${(hit.kind ?? hit.type).padEnd(8)}  ${hit.path}`);
     if (hit.description) await cmd.writeLn(`         ${hit.description}`);
+    if (hit.cover) await cmd.writeLn(`         cover ${hit.cover}`);
+    for (const [name, value] of Object.entries(hit.attrs ?? {})) await cmd.writeLn(`         ${name} ${typeof value === 'object' ? JSON.stringify(value) : value}`);
     if (hit.channels) await cmd.writeLn(`         ${Object.entries(hit.channels).map(([channel, rank]) => `${channel} #${rank}`).join(', ')}`);
   }
   if (truncated) {
@@ -2265,7 +2342,19 @@ search.spec = {
       name: 'fields',
       type: 'string' as const,
       description:
-        "extra fields to include: description, channels (a text hit's rank in each channel that found it), derivatives (with --layout: whether each file has renditions yet)",
+        "extra fields to include: description, cover (the path of an album's, a person's or another thing's cover picture), channels (a text hit's rank in each channel that found it), derivatives (with --layout: whether each file has renditions yet)",
+    },
+    {
+      name: 'attrs',
+      type: 'string' as const,
+      description: 'attrs of each match to include, comma-separated, a nested one dotted (born,died or autoAlbum.timeStart)',
+      repeatable: true,
+    },
+    {
+      name: 'spread',
+      type: 'number' as const,
+      description:
+        "that many matches spread evenly over the whole answer, in its order, instead of its first page: a long album or a camera's years at a glance. Over a container, a subject, a label or a time order",
     },
   ],
   examples: [
@@ -2281,6 +2370,8 @@ search.spec = {
     'search --within /home/anna/staging/files --undated --facets',
     'search --within /home/anna/staging/files --missing duplicate.deferred',
     'search --has labels=sea --kind photo',
+    'search --under /archive/albums/Exempelalbum --kind photo,video --sort time --spread 10',
+    'search Exempel --kind person --fields cover --attrs born,died',
   ],
   returns:
     'a page of matching media, each with its path, name and date; with --group-by the albums (or other containers) holding the matches, or the people in them, instead, counted and dated; with --facets per-year, per-kind and per-label counts.',

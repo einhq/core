@@ -35,7 +35,27 @@ export type NodeTypeDoc = {
   noun?: string;
   /** The pattern (`HatPattern`) of the type's pages, which a dialog about one of its nodes is headed in — `album`. */
   pattern?: string;
+  /** What marks one where kinds are mixed, as on the Search page: a Tabler icon's name — `chef-hat`. */
+  icon?: string;
+  /** The colour it is told from the other kinds by there, one of Mantine's palette — `red`; gray when not given. */
+  color?: string;
+  /** What is said of one beside its name there: the first of these its attrs have. */
+  facts?: NodeTypeFact[];
+  /** Its cover is drawn whole there rather than filling its card: for box art, which is cut to no shape. */
+  coverWhole?: boolean;
 };
+
+/**
+ * One thing to say of a node, by the attrs it is read off, a nested one dotted
+ * (`autoAlbum.timeStart`): when it was, whose years those are, how many minutes it takes, or what
+ * the attr holds as it is.
+ *
+ * - `{ "when": "timeStart", "until": "timeEnd" }` — "12–14 Jun 1998"
+ * - `{ "born": "born", "died": "died" }` — "1931 – 2004", "b. 1983"; a year its `<attr>Qualifier` calls `about` is "~1931"
+ * - `{ "minutes": "totalMinutes" }` — "1 h 10 min"
+ * - `{ "text": "city" }`
+ */
+export type NodeTypeFact = { when: string; until?: string } | { born: string; died?: string } | { minutes: string } | { text: string };
 
 /**
  * How a variable reaches whatever reads it.

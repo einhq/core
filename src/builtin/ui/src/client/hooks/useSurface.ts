@@ -16,6 +16,11 @@ export type Surface = {
    * From full screen it takes the surface's location in history.
    */
   openPage: (to: string) => void;
+  /** Whether it has stepped aside: it runs on, out of sight, while the page is used. */
+  aside: boolean;
+  /** Step aside, and show again. Full screen alone can. */
+  stepAside?: () => void;
+  comeBack?: () => void;
 };
 
 /** Set by the dialog, the drawer and the full-screen surface around their router; absent on the page. */
@@ -30,5 +35,6 @@ export function useSurface(): Surface {
     // A page opened by its URL has nothing to go back to in this app: home instead.
     close: () => (history.length > 1 ? navigate(-1) : navigate('/')),
     openPage: (to) => navigate(to),
+    aside: false,
   };
 }

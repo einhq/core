@@ -16,6 +16,16 @@ Deno.test('anyone else signed in writes where the others bit allows it', () => {
   assertEquals(verifyAccess({ uid: 1003, gid: 1003, gids: [1003] }, { uid: 0, gid: 0, mode: 0o777 }, 'w'), true);
 });
 
+Deno.test("a group's admin writes what the administrator owns only where it names the group and lets it read", () => {
+  const admin = { uid: 1003, gid: 1003, gids: [1003, 5000, 6000], adminGids: [5000, 6000] };
+  const mounted = { uid: 0, gid: 0, mode: 0o700, acl: [{ gid: 5000, mode: 0o5 }, { gid: 6000, mode: 0o5 }] };
+  assertEquals(verifyAccess(admin, mounted, 'w'), false);
+  assertEquals(verifyAccess(admin, { ...mounted, adminsWrite: [5000] }, 'w'), true);
+  assertEquals(verifyAccess({ ...admin, adminGids: [6000] }, { ...mounted, adminsWrite: [5000] }, 'w'), false);
+  assertEquals(verifyAccess(admin, { ...mounted, acl: [], adminsWrite: [5000] }, 'w'), false);
+  assertEquals(verifyAccess({ ...admin, showAs: 5000 }, { ...mounted, adminsWrite: [5000] }, 'w'), false);
+});
+
 const LINK = LINK_UID_BASE + 1;
 const album = { uid: 0, gid: 0, mode: 0o700, acl: [{ uid: LINK, mode: 0o7 }] };
 const visitor = (expiresAt?: number) => ({ uid: LINK, gid: LINK, gids: [], link: { id: 'k1', ...(expiresAt !== undefined ? { expiresAt } : {}) } });
@@ -43,6 +53,10 @@ Deno.test("a stored access keeps the link a link's principal acts as, in no grou
   assertEquals(storedAccess({ uid: LINK, gid: LINK, gids: [], link: { id: 'k1', expiresAt: 'soon' } }).link, { id: 'k1' });
   // A link's uid without its link is not a link's principal.
   assertEquals(storedAccess({ uid: LINK, gid: LINK, gids: [] }).uid, GUEST_UID);
+});
+
+Deno.test('a stored access holds no decision, whatever is stored', () => {
+  assertEquals(storedAccess({ uid: 1003, gid: 1003, gids: [1003], sid: 's', decision: '01ARZ3NDEKTSV4RRFFQ69G5FAV' }), { uid: 1003, gid: 1003, gids: [1003], sid: 's' });
 });
 
 // A link that shows things as account 1003, a member of group 7300.

@@ -137,6 +137,9 @@ const ACCESS_LOG_PURGE_BATCH = 5000;
 /** The audit trail's hypertable chunk: a node's history is one probe per chunk. */
 const AUDIT_CHUNK = '7 days';
 
+/** How much later than its writes a decision's id may be, by a clock set back meanwhile. */
+const DECISION_CLOCK_SLACK_MS = 3_600_000;
+
 /** The function that reads a `uuid`-kept ULID's time: the audit trail's partitioning function. */
 const ULID_TIME_FN = 'ein_ulid_time';
 
@@ -446,6 +449,7 @@ export class PgStore implements NodeStore {
       { name: 'access-list repeats merged', run: (conn) => this.mergeAclRepeats(conn) },
       { name: 'statistics on the hidden bit', run: (conn) => this.addHiddenStatistics(conn) },
       { name: 'index of lost files', run: (conn) => this.createAttrIndexes(conn, LOST_ATTR_INDEXES) },
+      { name: 'decision of an audit record', run: (conn) => this.addAuditDecision(conn) },
     ];
   }
 
@@ -882,6 +886,15 @@ export class PgStore implements NodeStore {
     await conn.query(`CREATE INDEX IF NOT EXISTS ${this.auditTable}_people_idx ON ${this.auditTable} (id) WHERE ${NOT_PIPELINE_SQL}`);
     // A session's or SSH connection's writes (`audit --sid`), which the access log leads to.
     await conn.query(`CREATE INDEX IF NOT EXISTS ${this.auditTable}_sid_idx ON ${this.auditTable} (sid, id) WHERE sid IS NOT NULL AND ${NOT_PIPELINE_SQL}`);
+  }
+
+  /**
+   * The decision a write was made for (`AuditRecord.decision`), with an index of the few records that
+   * have one. A compressed chunk gains the column as it is, without being written again.
+   */
+  private async addAuditDecision(conn: PoolClient): Promise<void> {
+    await conn.query(`ALTER TABLE ${this.auditTable} ADD COLUMN IF NOT EXISTS decision uuid`);
+    await conn.query(`CREATE INDEX IF NOT EXISTS ${this.auditTable}_decision_idx ON ${this.auditTable} (decision, id) WHERE decision IS NOT NULL`);
   }
 
   /**
@@ -2886,6 +2899,7 @@ export class PgStore implements NodeStore {
       uid: r.uid,
       sid: r.sid ?? null,
       cause: r.cause ? ulidToUuid(r.cause) : null,
+      decision: r.decision ? ulidToUuid(r.decision) : null,
       op: r.op,
       node_id: ulidToUuid(r.nodeId),
       node_type: r.nodeType,
@@ -2897,10 +2911,10 @@ export class PgStore implements NodeStore {
 
     await this.runParameterized({
       text: `
-        INSERT INTO ${this.auditTable} (id, uid, sid, cause, op, node_id, node_type, path, from_path, attrs, props)
-        SELECT id, uid, sid, cause, op, node_id, node_type, path, from_path, attrs, props
+        INSERT INTO ${this.auditTable} (id, uid, sid, cause, decision, op, node_id, node_type, path, from_path, attrs, props)
+        SELECT id, uid, sid, cause, decision, op, node_id, node_type, path, from_path, attrs, props
         FROM jsonb_to_recordset($1::jsonb) AS r(
-          id uuid, uid integer, sid text, cause uuid, op text, node_id uuid,
+          id uuid, uid integer, sid text, cause uuid, decision uuid, op text, node_id uuid,
           node_type text, path text, from_path text, attrs jsonb, props jsonb
         )
       `,
@@ -2930,7 +2944,14 @@ export class PgStore implements NodeStore {
     // Spelled as the predicate of `people_idx` is, so the planner can use it: a parameter would hide the match.
     if (query.pipeline !== undefined) where.push(`${query.pipeline ? 'NOT ' : ''}${NOT_PIPELINE_SQL}`);
     if (query.nodeId !== undefined) where.push(`node_id = ${param(ulidToUuid(query.nodeId))}`);
+    if (query.nodeIds !== undefined) where.push(`node_id = ANY(${param(query.nodeIds.map(ulidToUuid))}::uuid[])`);
     if (query.cause !== undefined) where.push(`cause = ${param(ulidToUuid(query.cause))}`);
+    if (query.decision !== undefined) {
+      const decision = ulidToUuid(query.decision);
+      where.push(`decision = ${param(decision)}`);
+      // Nothing is written for a decision before it is made, so the chunks before it are never opened.
+      where.push(`id >= ${param(uuidAtTime(uuidTime(decision) - DECISION_CLOCK_SLACK_MS))}::uuid`);
+    }
     if (query.op !== undefined) where.push(`op = ${param(query.op)}`);
     if (query.nodeTypes !== undefined) where.push(`node_type = ANY(${param(query.nodeTypes)}::text[])`);
     // A forward read is a range of the primary key, which the order below walks.
@@ -2945,7 +2966,7 @@ export class PgStore implements NodeStore {
 
     return {
       text: `
-        SELECT id::text, uid, sid, cause::text, op, node_id::text, node_type, path, from_path, attrs, props
+        SELECT id::text, uid, sid, cause::text, decision::text, op, node_id::text, node_type, path, from_path, attrs, props
         FROM ${this.auditTable}
         ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY id ${query.after !== undefined ? 'ASC' : 'DESC'}
@@ -2964,6 +2985,7 @@ export class PgStore implements NodeStore {
       uid: row.uid as UserId,
       ...(row.sid ? { sid: row.sid as string } : {}),
       ...(row.cause ? { cause: uuidToUlid(row.cause as string) } : {}),
+      ...(row.decision ? { decision: uuidToUlid(row.decision as string) } : {}),
       op: row.op as AuditRecord['op'],
       nodeId: uuidToUlid(row.node_id as string) as NodeId,
       nodeType: row.node_type as string,

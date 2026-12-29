@@ -124,6 +124,19 @@ export class VfsEventEmitter {
     await Promise.all(promises);
   }
 
+  /**
+   * Follow again the paths that pass one of `paths`: names a node was given beside those it had, or
+   * lost while it kept others. The event of such a write carries the parent alone, so it says
+   * neither which name it was nor that one was a hard link's.
+   */
+  async linksChanged(paths: NodePath[]): Promise<void> {
+    const promises: Promise<void>[] = [];
+    for (const sub of this.subscriptions.values()) {
+      if (this.passes(sub, paths) && await this.followLinks(sub)) promises.push(this.handle(sub, () => sub.onElsewhere?.()));
+    }
+    await Promise.all(promises);
+  }
+
   /** Run what a subscriber gave, logging what it throws: the write behind the event has been made. */
   private async handle(sub: Subscription, run: () => void | Promise<void>): Promise<void> {
     try {
@@ -152,13 +165,16 @@ export class VfsEventEmitter {
   }
 
   /** Whether the event may make the subscription's path lead elsewhere: a softlink on it changed, or a node on it came, went or was moved. */
-  private changesWalk(event: NodeEvent, { walked, walks }: Subscription): boolean {
-    if (!walked && walks === 0) return false;
+  private changesWalk(event: NodeEvent, sub: Subscription): boolean {
     const inPlace = event.type !== 'created' && event.type !== 'deleted' && event.type !== 'moved';
     if (inPlace && !event.node.props.softlink && !event.previousNode?.props.softlink) return false;
-    // The first walk is under way and may have passed what changed already.
-    if (!walked) return true;
-    return walked.paths.some((path) => isPathWithin(path, event.path) || (event.fromPath !== undefined && isPathWithin(path, event.fromPath)));
+    return this.passes(sub, event.fromPath === undefined ? [event.path] : [event.path, event.fromPath]);
+  }
+
+  /** Whether following the subscription's path passes one of `paths`, or may have: its first walk is still under way. */
+  private passes({ walked, walks }: Subscription, paths: NodePath[]): boolean {
+    if (!walked) return walks > 0;
+    return walked.paths.some((path) => paths.some((changed) => isPathWithin(path, changed)));
   }
 
   /**

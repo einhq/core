@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { withParam } from '../lib/url-param.ts';
 
 /**
  * A piece of view state kept in the URL's `?<key>=`, so a reload or a shared link shows the same.
@@ -25,12 +26,7 @@ export function useUrlParam(key: string): [string, (value: string) => void] {
   const setValue = useCallback((next: string) => {
     setLocal(next);
     written.current = next;
-    setParams((current) => {
-      const updated = new URLSearchParams(current);
-      if (next) updated.set(key, next);
-      else updated.delete(key);
-      return updated;
-    }, { replace: true, preventScrollReset: true });
+    setParams((current) => withParam(current, key, next), { replace: true, preventScrollReset: true });
   }, [key, setParams]);
 
   return [value, setValue];

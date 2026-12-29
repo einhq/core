@@ -21,6 +21,15 @@ const DEFAULT_TIME_LOCALE = 'sv-SE';
  */
 export const timeLocale = signal(DEFAULT_TIME_LOCALE);
 
+/** `CFG_LANGUAGE`'s default, for a browser whose settings did not load. */
+const DEFAULT_NAME_LANGUAGE = 'en';
+
+/**
+ * The language names are put in order in: the archive's (`CFG_LANGUAGE`), as the listings that come
+ * in order are. Read through `compareNames` and `initialOf` in `@ein/ui/lib`.
+ */
+export const nameLanguage = signal(DEFAULT_NAME_LANGUAGE);
+
 /** `CFG_MAP_CENTER`'s default, for a browser whose settings did not load. */
 const DEFAULT_MAP_HOME: MapPosition = { lat: 51.5074, lng: -0.1278, zoom: 11 };
 
@@ -46,6 +55,7 @@ export async function loadUserConfig(): Promise<void> {
     userConfig.value = Object.fromEntries((entries ?? []).filter((entry) => entry.scope === 'user').map((entry) => [entry.key, entry.value]));
     const system = entries?.find((entry) => entry.key === 'CFG_TIME_LOCALE')?.value;
     timeLocale.value = [userConfig.value.CFG_USER_TIME_LOCALE, system].find(knownLocale) ?? DEFAULT_TIME_LOCALE;
+    nameLanguage.value = [entries?.find((entry) => entry.key === 'CFG_LANGUAGE')?.value].find(knownLocale) ?? DEFAULT_NAME_LANGUAGE;
     const systemMap = entries?.find((entry) => entry.key === 'CFG_MAP_CENTER')?.value ?? '';
     mapHome.value = parseMapPosition(userConfig.value.CFG_USER_MAP_CENTER ?? '') ?? parseMapPosition(systemMap) ?? DEFAULT_MAP_HOME;
   } catch {
@@ -53,6 +63,7 @@ export async function loadUserConfig(): Promise<void> {
     // consumer has a default, which is what an empty map gives them.
     userConfig.value = {};
     timeLocale.value = DEFAULT_TIME_LOCALE;
+    nameLanguage.value = DEFAULT_NAME_LANGUAGE;
     mapHome.value = DEFAULT_MAP_HOME;
   }
 }

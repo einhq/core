@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { MouseEvent } from 'react';
 import { CARD_HEIGHT, CARD_WIDTH, type FamilyNode } from '../../lib/family-layout.ts';
+import { lifeSpan } from '../../lib/life-span.ts';
 import { openRoute } from '../../signals/module-ui.ts';
 import { CoverAvatar } from '../Cover/CoverAvatar.tsx';
 
@@ -13,26 +14,6 @@ const BULGE_WIDTH = 34;
 
 /** Which way a card's family is expanded: towards its parents or its children. */
 export type FamilyDirection = 'up' | 'down';
-
-/** A date's year as a card has room for it: `~1948` about then, `<1948` before, `>1948` after, else `1948`. */
-const year = (date: string | undefined, qualifier: string | undefined): string | undefined => {
-  const y = date?.slice(0, 4);
-  if (!y) return undefined;
-  if (qualifier === 'about') return `~${y}`;
-  if (qualifier === 'before') return `<${y}`;
-  if (qualifier === 'after') return `>${y}`;
-  return y;
-};
-
-/** `1948 – 2011`, `b. 1948`, `d. 2011`, or nothing; an uncertain year as `year` shows it. */
-export function lifeSpan(node: Pick<FamilyNode, 'born' | 'died' | 'bornQualifier' | 'diedQualifier'>): string | undefined {
-  const born = year(node.born, node.bornQualifier);
-  const died = year(node.died, node.diedQualifier);
-  if (born && died) return `${born} – ${died}`;
-  if (born) return `b. ${born}`;
-  if (died) return `d. ${died}`;
-  return undefined;
-}
 
 export type FamilyTreeCardProps = {
   node: FamilyNode;

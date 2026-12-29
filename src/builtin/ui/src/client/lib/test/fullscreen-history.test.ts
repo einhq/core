@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 import { createMemoryRouter } from 'react-router-dom';
 import { registerShellRouting } from '../../signals/module-ui.ts';
-import { closeFullscreen, openFullscreen } from '../../signals/surface.ts';
+import { asidePath, closeFullscreen, comeBack, endAside, fullscreenPath, openFullscreen, stepAside } from '../../signals/surface.ts';
 
 /** The page's router over a grid, handed to the shell as the entry does. */
 const pageAt = (entry: string) => {
@@ -62,6 +62,26 @@ Deno.test('full screen opened by a link has no entry to step from: a step replac
     closeFullscreen();
     assertEquals(here(router), '/albums/x');
   } finally {
+    router.dispose();
+  }
+});
+
+Deno.test('full screen steps aside to the page it opened over, and comes back over the page as it is then', async () => {
+  const router = pageAt('/albums/x');
+  try {
+    openFullscreen('/movies/play?path=a');
+    const back = settled(router);
+    stepAside();
+    assertEquals([fullscreenPath.value, asidePath.value], [null, '/movies/play?path=a']);
+    await back;
+    assertEquals(here(router), '/albums/x');
+
+    void router.navigate('/albums/y');
+    comeBack();
+    assertEquals(fullscreenPath.value, '/movies/play?path=a');
+    assertEquals(here(router), '/albums/y?fullscreen=%2Fmovies%2Fplay%3Fpath%3Da');
+  } finally {
+    endAside();
     router.dispose();
   }
 });

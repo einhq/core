@@ -1,7 +1,7 @@
 import { Button } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { useNodeAccess } from '../../hooks/useNodeAccess.ts';
-import { patternOf } from '../../signals/module-ui.ts';
+import { patternOf } from '../../signals/node-types.ts';
 import type { ShareLinkOptions } from '../../signals/share.ts';
 import { isHatPattern } from '../EntityDetail/HatField.tsx';
 import { Dialog, DialogActions } from '../Surface/Dialog.tsx';

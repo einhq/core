@@ -83,6 +83,26 @@ pgTest('PgStore audit trail', async (t) => {
       assertEquals((await vfs.audit(ADMIN_ACCESS, { id: cause.id })).map((r) => r.path), ['/myXalbum/other']);
     });
 
+    await t.step('round-trips a decision, and finds its records, made by a clock a little behind it too', async () => {
+      const decision = ulid(Date.now() + 60_000);
+      await vfs.create({ ...ANNA, decision }, 'directory', '/myXalbum/other', 'decided');
+
+      const [record, ...rest] = await vfs.audit(ADMIN_ACCESS, { decision });
+      assertEquals([record.path, record.decision, rest], ['/myXalbum/other/decided', decision, []]);
+      await vfs.unlink({ ...ANNA, decision }, '/myXalbum/other/decided', '/myXalbum/other');
+      const [deleted] = await vfs.audit(ADMIN_ACCESS, { decision });
+      assertEquals([deleted.op, deleted.props?.uid], ['delete', { from: ANNA.uid }]);
+      // It had no access list, softlink or tier to say.
+      assertEquals(Object.keys(deleted.props ?? {}).toSorted(), ['gid', 'mode', 'uid']);
+    });
+
+    await t.step('reads the writes to many nodes together, and none for an empty list', async () => {
+      const paths = ['/my_album', '/myXalbum'];
+      const nodeIds = await Promise.all(paths.map(async (path) => (await vfs.get(ADMIN_ACCESS, path)).id));
+      assertEquals((await vfs.audit(ADMIN_ACCESS, { nodeIds })).map((r) => r.path), paths.toReversed());
+      assertEquals(await vfs.audit(ADMIN_ACCESS, { nodeIds: [] }), []);
+    });
+
     await t.step('a rolled-back transaction takes its records with it', async () => {
       const before = await vfs.audit(ADMIN_ACCESS, { limit: 1000 });
       const node = await vfs.get(ADMIN_ACCESS, '/myXalbum/other');
@@ -190,7 +210,7 @@ pgTest('PgStore audit trail reads forward on its primary key over a million reco
       assertEquals(records.map((r) => r.id), records.map((r) => r.id).toSorted());
     });
 
-    await t.step('compressed, answers a node, a forward read and a time range as before', async () => {
+    await t.step('compressed, answers a node, many nodes, a forward read and a time range as before', async () => {
       const before = await vfs.audit(ADMIN_ACCESS, query);
       await ctx.pool.query(`SELECT compress_chunk(c) FROM show_chunks($1::regclass) c`, [table]);
       const { rows } = await ctx.pool.query(`SELECT count(*)::int AS n FROM timescaledb_information.chunks WHERE hypertable_name = $1 AND NOT is_compressed`, [table]);
@@ -199,6 +219,9 @@ pgTest('PgStore audit trail reads forward on its primary key over a million reco
       assertEquals(await vfs.audit(ADMIN_ACCESS, query), before);
       const nodeId = idOf(0, 424_242);
       assertEquals((await vfs.audit(ADMIN_ACCESS, { nodeId })).map((r) => [r.nodeId, r.timestamp]), [[nodeId, (1700000000 + 424_242) * 1000]]);
+      const nodeIds = Array.from({ length: 500 }, (_, i) => idOf(0, (i + 1) * 1999));
+      const together = await vfs.audit(ADMIN_ACCESS, { nodeIds, limit: 1000 });
+      assertEquals(together.map((r) => r.nodeId), nodeIds.toReversed());
       const since = (1700000000 + 500_000) * 1000;
       const hour = await vfs.audit(ADMIN_ACCESS, { since, until: since + 3_600_000, limit: 5000 });
       assertEquals(hour.length, 3600);

@@ -24,8 +24,13 @@ export const unmount = async (cmd: Command): CmdReturn => {
   }
 
   try {
-    await cmd.sys.vfs.unmount(cmd.access, path, { readmount });
-    if (flags.save) await updateFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`, path, undefined);
+    const forget = () => updateFstab(cmd.sys.vfs, cmd.access, `${cmd.env.ETC_PATH}/fstab`, path, undefined);
+    const mounted = (await cmd.sys.vfs.mounts(cmd.access)).some((m) => m.point.absPath === path);
+    // One that is saved and not mounted is forgotten; with nothing to forget, unmounting says what is wrong
+    if (mounted || !flags.save || !await forget()) {
+      await cmd.sys.vfs.unmount(cmd.access, path, { readmount });
+      if (flags.save) await forget();
+    }
 
     if (cmd.json) {
       await cmd.writeJSON({ ok: true });
@@ -54,6 +59,6 @@ unmount.spec = {
     },
   ],
   flags: [
-    { name: 'save', type: 'bool' as const, description: 'also remove the mount from /etc/fstab' },
+    { name: 'save', type: 'bool' as const, description: 'also remove the mount from /etc/fstab, mounted or not' },
   ],
 };

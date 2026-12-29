@@ -12,11 +12,18 @@ import { connectSsh, DEFAULT_IDENTITIES, formatTarget, parseSshTarget, readText,
 import type { SshCopyIdResult } from '../../../../lib/api/ssh.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
+import { passwordReader } from '../auth/password-stdin.ts';
 import { applySshOption, checkSshAllowed, connectOptions, hostSettings, parsePort, type SshConfigOptions, sshUserFromCommand } from './options.ts';
 
 interface CopyIdArgs {
   config: SshConfigOptions;
+  /** -F: the config file instead of ~/.ssh/config */
+  configFile?: string;
   identity?: string;
+  /** As given: `-` for one on stdin */
+  password?: string;
+  hostkey?: string;
+  legacy: boolean;
   force: boolean;
   dryRun: boolean;
   host: string;
@@ -24,7 +31,10 @@ interface CopyIdArgs {
 
 function parseCopyIdArgs(args: string[]): CopyIdArgs {
   const config: SshConfigOptions = {};
+  const long: { password?: string; hostkey?: string } = {};
+  let configFile: string | undefined;
   let identity: string | undefined;
+  let legacy = false;
   let force = false;
   let dryRun = false;
   let host: string | undefined;
@@ -36,6 +46,17 @@ function parseCopyIdArgs(args: string[]): CopyIdArgs {
       host = arg;
       continue;
     }
+    const [, name, given] = /^--(password|hostkey)(?:=(.*))?$/s.exec(arg) ?? [];
+    if (name) {
+      const v = given ?? args[++i];
+      if (v === undefined) throw new Error(`option requires an argument -- ${name}`);
+      long[name as keyof typeof long] = v;
+      continue;
+    }
+    if (arg === '--legacy') {
+      legacy = true;
+      continue;
+    }
     const letter = arg[1];
     const attached = arg.length > 2 ? arg.slice(2) : undefined;
     const value = () => {
@@ -45,6 +66,7 @@ function parseCopyIdArgs(args: string[]): CopyIdArgs {
     };
     if (letter === 'i') identity = value();
     else if (letter === 'p') config.port = parsePort(value());
+    else if (letter === 'F') configFile = value();
     else if (letter === 'o') applySshOption(config, value());
     else if (letter === 'f') force = true;
     else if (letter === 'n') dryRun = true;
@@ -52,7 +74,7 @@ function parseCopyIdArgs(args: string[]): CopyIdArgs {
   }
 
   if (!host) throw new Error('missing host');
-  return { config, identity, force, dryRun, host };
+  return { config, configFile, identity, ...long, legacy, force, dryRun, host };
 }
 
 /** The `type base64` part of an authorized_keys or .pub line, options and comment ignored */
@@ -66,7 +88,11 @@ export const sshCopyId = async (cmd: Command): CmdReturn => {
   try {
     args = parseCopyIdArgs(cmd.args);
   } catch (error) {
-    await cmd.writeError(`ssh-copy-id: ${(error as Error).message}\nusage: ssh-copy-id [-f] [-n] [-i identity.pub] [-p port] [-o option] [user@]host\n`);
+    await cmd.writeError(
+      `ssh-copy-id: ${
+        (error as Error).message
+      }\nusage: ssh-copy-id [-f] [-n] [-i identity.pub] [-p port] [-F configfile] [-o option] [--password=-] [--hostkey SHA256:…] [--legacy] [user@]host\n`,
+    );
     return 1;
   }
 
@@ -103,11 +129,11 @@ export const sshCopyId = async (cmd: Command): CmdReturn => {
     return 1;
   }
 
-  await cmd.writeError(`ssh-copy-id: INFO: Source of key(s) to be installed: "${pubPath}"\n`);
+  if (!cmd.json) await cmd.writeError(`ssh-copy-id: INFO: Source of key(s) to be installed: "${pubPath}"\n`);
 
   let config: SshConfigOptions;
   try {
-    config = await hostSettings(cmd, target.host, { ...args.config, user: target.user ?? args.config.user });
+    config = await hostSettings(cmd, target.host, { ...args.config, user: target.user ?? args.config.user }, args.configFile);
   } catch (error) {
     await cmd.writeError(`ssh-copy-id: ${(error as Error).message}\n`);
     return 1;
@@ -118,7 +144,12 @@ export const sshCopyId = async (cmd: Command): CmdReturn => {
   let client: Client | undefined;
   try {
     // The key is not installed yet, so this is usually a password login
-    client = await connectSsh(sshUserFromCommand(cmd), connectOptions(target.host, config, abort.signal));
+    client = await connectSsh(sshUserFromCommand(cmd), {
+      ...connectOptions(target.host, config, abort.signal),
+      password: await passwordReader(cmd)(args.password),
+      hostKeyFingerprint: args.hostkey,
+      legacyAlgorithms: args.legacy,
+    });
     const sftp = await client.sftp();
 
     const dotSsh = '.ssh';
@@ -145,8 +176,8 @@ export const sshCopyId = async (cmd: Command): CmdReturn => {
     const wanted = keyIdentity(pubLine)!;
     const present = existing.split('\n').some((line) => keyIdentity(line) === wanted);
     if (present && !args.force) {
-      await cmd.writeError('ssh-copy-id: WARNING: All keys were skipped because they already exist on the remote system.\n');
       if (cmd.json) await cmd.writeJSON({ ok: true, added: 0 } satisfies SshCopyIdResult);
+      else await cmd.writeError('ssh-copy-id: WARNING: All keys were skipped because they already exist on the remote system.\n');
       return 0;
     }
 
@@ -202,6 +233,10 @@ sshCopyId.spec = {
     { name: 'i', type: 'path' as const, description: 'public key file (default: first of ~/.ssh/id_ed25519.pub, id_ecdsa.pub, id_rsa.pub)' },
     { name: 'p', type: 'number' as const, description: 'port (default 22)' },
     { name: 'o', type: 'string' as const, repeatable: true, description: 'ssh option, e.g. StrictHostKeyChecking=accept-new' },
+    { name: 'F', type: 'path' as const, description: 'config file (default ~/.ssh/config; none: no file)' },
+    { name: 'password', type: 'string' as const, description: "the remote user's password, instead of asking for it; - reads it from stdin" },
+    { name: 'hostkey', type: 'string' as const, description: 'accept exactly this host key (SHA256:…), whatever known_hosts says' },
+    { name: 'legacy', type: 'bool' as const, description: 'also offer SHA-1 algorithms, for a server too old for others' },
     { name: 'f', type: 'bool' as const, description: 'add the key even if it is already there' },
     { name: 'n', type: 'bool' as const, description: 'only show what would be added', dryRun: true },
   ],

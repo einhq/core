@@ -76,6 +76,9 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
             plural: 'Gizmos',
             noun: 'gizmo',
             pattern: 'album',
+            icon: 'bolt',
+            color: 'red',
+            facts: [{ text: 'maker' }],
             description: 'A gadget.',
           },
           { type: 'part', label: 'Part', category: 'content', root: '/archive/parts', description: 'Not searched for.' },
@@ -124,8 +127,12 @@ Deno.test({ name: 'ui-build', sanitizeResources: false, sanitizeOps: false }, as
       assertEquals(manifest!.search, [{ kind: 'device', label: 'Devices' }]);
     });
 
-    await t.step('names every node type, by its noun or its label, with its pattern', () => {
-      assertEquals(manifest!.modules.uifix.types, { thing: { noun: 'thing' }, gadget: { noun: 'gizmo', pattern: 'album' }, part: { noun: 'part' } });
+    await t.step('names every node type, by its noun or its label, with what it is drawn and told by', () => {
+      assertEquals(manifest!.modules.uifix.types, {
+        thing: { noun: 'thing' },
+        gadget: { noun: 'gizmo', pattern: 'album', icon: 'bolt', color: 'red', facts: [{ text: 'maker' }] },
+        part: { noun: 'part' },
+      });
     });
 
     await t.step('its CSS modules carry the module name', async () => {

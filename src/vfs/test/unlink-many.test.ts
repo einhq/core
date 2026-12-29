@@ -117,6 +117,19 @@ Deno.test('VFS unlinkMany', async (t) => {
       assertEquals(await vfs.exists(ADMIN_ACCESS, '/mixed/full/child'), true);
     });
 
+    await t.step('recursive keeps what a folder holds while it has another name', async () => {
+      await mkdirp(vfs, ADMIN_ACCESS, '/named/inner');
+      await mkdirp(vfs, ADMIN_ACCESS, '/tree');
+      await vfs.link(ADMIN_ACCESS, '/named', '/tree', 'h');
+      await vfs.link(ADMIN_ACCESS, '/named', '/tree', 'i');
+
+      assertEquals((await vfs.unlinkMany(ADMIN_ACCESS, ['/tree/h'], { recursive: true })).map(value), [false]);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/named/inner'), true);
+
+      assertEquals((await vfs.unlinkMany(ADMIN_ACCESS, ['/tree/i', '/named'], { recursive: true })).map(value), [false, true]);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/named'), false);
+    });
+
     await t.step('recursive empties the subtrees of a chunk together', async () => {
       await mkdirp(vfs, ADMIN_ACCESS, '/entries');
       await vfs.createTree(
