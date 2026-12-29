@@ -31,8 +31,17 @@ export const KEYS_FOLDER = `${homePath('admin')}/.ssh`;
 /** The private keys among the `names` in `folder`: those with their public half beside them. */
 export const keysAmong = (folder: string, names: readonly string[]): string[] => names.filter((name) => names.includes(`${name}.pub`)).map((name) => `${folder}/${name}`);
 
-/** A key's name, and its folder when it is not where the keys of mounts are made. */
-export const keyLabel = (path: string): string => parentPath(path) === KEYS_FOLDER ? baseName(path) : `${baseName(path)} (${parentPath(path)})`;
+/** A key's name and `type`, and its folder when it is not where the keys of mounts are made. */
+export const keyLabel = (path: string, type?: string): string =>
+  [baseName(path), ...(type ? [type] : []), ...(parentPath(path) === KEYS_FOLDER ? [] : [parentPath(path)])].join(' · ');
+
+export type NewKeyType = 'ed25519' | 'rsa';
+
+/** The type of key to make for `server`: one that has only SHA-1 algorithms knows none but RSA of those EiN makes. */
+export const newKeyTypeFor = (server: TrustedServer | undefined): NewKeyType => server?.legacy ? 'rsa' : 'ed25519';
+
+/** The command that makes a key pair without a passphrase, which nobody is there to type. */
+export const newKeyCommand = (path: string, type: NewKeyType): string => `ssh-keygen -q -t ${type} -N '' -C mounts@ein -f ${shq(path)}`;
 
 /** A server whose host key is trusted, and with it SHA-1 algorithms when it has nothing else. */
 export type TrustedServer = { host: string; port: string; hostkey: string; legacy: boolean };

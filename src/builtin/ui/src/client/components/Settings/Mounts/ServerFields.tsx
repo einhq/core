@@ -3,11 +3,12 @@ import { IconAlertTriangle, IconPlugConnected, IconShieldCheck } from '@tabler/i
 import { useState } from 'react';
 import type { SftpListing, SshHostKey } from '@ein/api';
 import { describeNodeError } from '../../../lib/access.ts';
-import { connectionProblem, foldersCommand, isRefusal, isServer, type MountForm, scanCommand, type TrustedServer } from '../../../lib/mounts.ts';
+import { connectionProblem, foldersCommand, isRefusal, isServer, type MountForm, newKeyTypeFor, scanCommand, type TrustedServer } from '../../../lib/mounts.ts';
 import { execCommand } from '../../../signals/shell-client.ts';
 import { Done } from '../Accounts/PanelParts.tsx';
 import { KeyInstaller } from './KeyInstaller.tsx';
 import { KeyPicker } from './KeyPicker.tsx';
+import { useMountKeys } from './useMountKeys.ts';
 
 type ServerFieldsProps = {
   form: MountForm;
@@ -33,6 +34,7 @@ type ServerFieldsProps = {
  * When the server does not take the key, `KeyInstaller` puts it there.
  */
 export function ServerFields({ form, onChange, usedKeys, trusted, onTrust, connected, onConnected, disabled, busy, onBusy }: ServerFieldsProps) {
+  const keys = useMountKeys(usedKeys);
   const [shown, setShown] = useState<SshHostKey | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** The server did not take the key; `installed` when it was put there just before. */
@@ -114,7 +116,7 @@ export function ServerFields({ form, onChange, usedKeys, trusted, onTrust, conne
           <TextInput label='Port' inputMode='numeric' w={90} {...text('port')} />
         </Group>
         <TextInput label='Account on the server' placeholder='anna' required {...text('user')} />
-        <KeyPicker value={form.key} used={usedKeys} disabled={off} onChange={(key) => change({ key })} />
+        <KeyPicker keys={keys} value={form.key} newType={newKeyTypeFor(known)} disabled={off} onChange={(key) => change({ key })} />
 
         {shown && (
           <Paper withBorder p='md' radius='md' role='group' aria-label='Host key'>
@@ -146,10 +148,17 @@ export function ServerFields({ form, onChange, usedKeys, trusted, onTrust, conne
           <KeyInstaller
             form={form}
             server={known}
+            keyType={keys.types.get(form.key)}
             installed={refused.installed}
             disabled={off}
             onBusy={onBusy}
             onInstalled={() => attempt(() => signIn(known, true))}
+            onMakeRsa={() =>
+              attempt(async () => {
+                onChange({ key: await keys.make('rsa') });
+                // The server cannot know a key made just now, so it is not asked.
+                setRefused({ installed: false });
+              })}
           />
         )}
         {error && <Alert color='red' icon={<IconAlertTriangle size={16} />} style={{ whiteSpace: 'pre-wrap' }}>{error}</Alert>}

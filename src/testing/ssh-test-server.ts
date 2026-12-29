@@ -34,7 +34,7 @@ export interface ExecResult {
 }
 
 export interface SshTestServerOptions {
-  /** Offer only what OpenSSH had before 2012: SHA-1 for the key exchange, the RSA host key and the MAC */
+  /** Know only what OpenSSH did before 2011: SHA-1 for the key exchange, the RSA host key and the MAC, and RSA keys of accounts */
   legacy?: boolean;
   /** Directory served over SFTP; its `.ssh/authorized_keys` decides key auth */
   root: string;
@@ -321,7 +321,7 @@ export async function startSshTestServer(opts: SshTestServerOptions): Promise<Ss
       if (ctx.method === 'publickey') {
         const pk = ctx as PKAuthContext;
         (async () => {
-          const keys = await authorizedKeys(opts.root);
+          const keys = (await authorizedKeys(opts.root)).filter(({ type }) => !opts.legacy || type === 'ssh-rsa');
           const key = keys.find((k) => {
             const blob = k.getPublicSSH();
             return blob && blob.length === pk.key.data.length && blob.every((b, i) => b === pk.key.data[i]);

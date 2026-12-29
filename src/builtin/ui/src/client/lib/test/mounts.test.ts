@@ -12,6 +12,8 @@ import {
   keyLabel,
   keysAmong,
   NEW_MOUNT,
+  newKeyCommand,
+  newKeyTypeFor,
   optionsOf,
   trustedOf,
   withGroup,
@@ -98,7 +100,13 @@ Deno.test('the key is put on the trusted server only, with the password on stdin
 Deno.test('a key is told from one of the same name in another folder', () => {
   assertEquals(keysAmong('/home/anna/.ssh', ['known_hosts', 'mounts', 'mounts.pub', 'old.pub']), ['/home/anna/.ssh/mounts']);
   assertEquals(keyLabel('/home/admin/.ssh/mounts'), 'mounts');
-  assertEquals(keyLabel('/home/anna/.ssh/mounts'), 'mounts (/home/anna/.ssh)');
+  assertEquals(keyLabel('/home/admin/.ssh/mounts', 'RSA'), 'mounts · RSA');
+  assertEquals(keyLabel('/home/anna/.ssh/mounts', 'ED25519'), 'mounts · ED25519 · /home/anna/.ssh');
+});
+
+Deno.test('a server with only SHA-1 algorithms gets an RSA key, any other an ed25519 one', () => {
+  assertEquals([newKeyTypeFor(undefined), newKeyTypeFor(SERVER), newKeyTypeFor({ ...SERVER, legacy: true })], ['ed25519', 'ed25519', 'rsa']);
+  assertStringIncludes(newKeyCommand('/home/admin/.ssh/mounts', 'rsa'), '-t rsa');
 });
 
 Deno.test('what cannot be connected to or mounted is said', () => {

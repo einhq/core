@@ -10,24 +10,31 @@ import { execCommand } from '../../../signals/shell-client.ts';
 type KeyInstallerProps = {
   form: MountForm;
   server: TrustedServer;
+  /** The chosen key's type, such as `ED25519`; undefined when it cannot be told. */
+  keyType?: string;
   /** The key was put there just before, and is still not taken. */
   installed: boolean;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
   onInstalled: () => Promise<void>;
+  /** Makes an RSA key and chooses it instead. */
+  onMakeRsa: () => Promise<void>;
 };
 
 /**
  * Puts the key on a server that does not take it yet: with the account's password, which goes to
  * the server once and is kept nowhere, or by hand, with the line to add shown. The server's host
- * key is trusted by now, so the password reaches no other machine.
+ * key is trusted by now, so the password reaches no other machine. An old server knows no key but
+ * RSA, so for another type an RSA key is offered instead.
  */
-export function KeyInstaller({ form, server, installed, disabled, onBusy, onInstalled }: KeyInstallerProps) {
+export function KeyInstaller({ form, server, keyType, installed, disabled, onBusy, onInstalled, onMakeRsa }: KeyInstallerProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [byHand, setByHand] = useState(false);
   const [line, setLine] = useState('');
   const user = form.user.trim();
+  const notRsa = keyType !== undefined && keyType !== 'RSA';
+  const makeRsa = <Button leftSection={<IconKey size={16} />} disabled={disabled} onClick={() => void onMakeRsa()}>Make an RSA key</Button>;
 
   useEffect(() => {
     let current = true;
@@ -59,14 +66,30 @@ export function KeyInstaller({ form, server, installed, disabled, onBusy, onInst
       <Alert color='yellow' icon={<IconAlertTriangle size={16} />}>The server is there, but does not let {user} in. Choose a key above, or make one, and test again.</Alert>
     );
   }
+  if (notRsa && server.legacy) {
+    return (
+      <Paper withBorder p='md' radius='md' role='group' aria-label='A key the server knows'>
+        <Stack gap='sm' align='flex-start'>
+          <Alert color='yellow' p='xs' icon={<IconAlertTriangle size={16} />}>
+            The server does not take this key, and is too old to know its type, {keyType}. It needs an RSA key: make one, or choose one above and test again.
+          </Alert>
+          {makeRsa}
+        </Stack>
+      </Paper>
+    );
+  }
   return (
     <Paper withBorder p='md' radius='md' role='group' aria-label='Put the key on the server'>
       <Stack gap='sm'>
         {installed
           ? (
-            <Alert color='yellow' p='xs' icon={<IconAlertTriangle size={16} />}>
-              The key is on the server, but is still not taken. The server may not allow keys, or others may write in {user}'s home there, which SSH servers refuse.
-            </Alert>
+            <>
+              <Alert color='yellow' p='xs' icon={<IconAlertTriangle size={16} />}>
+                The key is on the server, but is still not taken. {notRsa && `The server may be too old for ${keyType} keys, which an RSA key gets around. `}
+                The server may not allow keys, or others may write in {user}'s home there, which SSH servers refuse.
+              </Alert>
+              {notRsa && <Group>{makeRsa}</Group>}
+            </>
           )
           : (
             <>

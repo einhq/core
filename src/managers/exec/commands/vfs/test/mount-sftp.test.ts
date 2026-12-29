@@ -236,7 +236,7 @@ Deno.test({
       assertStringIncludes(await code('unmount --save /mnt/changing'), 'code=1');
     });
 
-    await t.step('a server with only SHA-1 algorithms takes the legacy option', async () => {
+    await t.step('a server with only SHA-1 algorithms takes the legacy option and an RSA key', async () => {
       const old = await startSshTestServer({ root, legacy: true });
       try {
         const oldKey = await fingerprint(old.hostKey);
@@ -244,9 +244,12 @@ Deno.test({
         assertEquals([scanned.fingerprint, scanned.legacy], [oldKey, true]);
         const ls = `sftp-ls -P ${old.port} --hostkey ${oldKey}`;
         assertStringIncludes(text(await admin!.exec(`${ls} 127.0.0.1:share 2>&1; true`, { json: false })), 'No matching key exchange algorithm');
-        assertStringIncludes(text(await admin!.exec(`${ls} --legacy 127.0.0.1:share`, { json: false })), 'album/');
+        assertStringIncludes(text(await admin!.exec(`${ls} --legacy 127.0.0.1:share 2>&1; true`, { json: false })), 'Permission denied');
+        await admin!.exec("ssh-keygen -q -t rsa -N '' -f /home/admin/.ssh/old");
+        await Deno.writeTextFile(join(root, '.ssh', 'authorized_keys'), text(await admin!.exec('cat /home/admin/.ssh/old.pub', { json: false })), { append: true });
+        assertStringIncludes(text(await admin!.exec(`${ls} --legacy -i /home/admin/.ssh/old 127.0.0.1:share`, { json: false })), 'album/');
 
-        const oldOpts = `host=127.0.0.1,port=${old.port},path=share,hostkey=${oldKey}`;
+        const oldOpts = `host=127.0.0.1,port=${old.port},path=share,hostkey=${oldKey},key=/home/admin/.ssh/old`;
         const refused = await admin!.exec(`mount /mnt/old sftp "${oldOpts}" 2>&1; echo "code=$?"`, { json: false });
         assertStringIncludes(text(refused), 'No matching key exchange algorithm');
         assertStringIncludes(text(refused), 'code=1');
