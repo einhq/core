@@ -38,6 +38,8 @@ export type EntityDetailHeaderProps = {
   meta?: ReactNode;
   /** What can be done to what the page shows, in the header's corner (`PageActions`). */
   actions?: PageActions;
+  /** Buttons of the page's own drawing in the header's corner, before those of `actions`: what modules put there. They leave with the header as it scrolls. */
+  corner?: ReactNode;
   /**
    * How the page's list is narrowed and ordered: under the title, or at the right end of `tabs`'
    * row. On a phone they are under the title, tabs or not, and once the header has scrolled away —
@@ -133,6 +135,7 @@ export function EntityDetailHeader({
   subtitle,
   meta,
   actions,
+  corner,
   controls,
   top,
   edge,
@@ -209,7 +212,7 @@ export function EntityDetailHeader({
       data-has-edge={edge ? true : undefined}
       data-has-tabs={tabs ? true : undefined}
       data-has-avatar={avatar ? true : undefined}
-      data-has-actions={hasActions || undefined}
+      data-has-actions={hasActions || Boolean(corner) || undefined}
       data-has-backdrop={backdrop ? true : undefined}
       data-float-controls={floating || undefined}
       data-row={row}
@@ -230,10 +233,11 @@ export function EntityDetailHeader({
       {pattern && overCover && !split && <HatField key={`cover:${fieldKey}`} pattern={pattern} kind='cover' backdrop={read?.luminance} />}
       {pattern && overCover && split && <HatField key={`wedge:${fieldKey}`} pattern={pattern} kind='wedge' />}
       {backdrop && <Box className='mrx-entity-header-backdrop' aria-hidden>{backdrop}</Box>}
-      {hasActions && (
-        <Box className='mrx-entity-header-actions'>
-          <CornerActions groups={groups} />
-        </Box>
+      {(hasActions || corner) && (
+        <Group className='mrx-entity-header-actions' gap='xs' wrap='nowrap'>
+          {corner}
+          {hasActions && <CornerActions groups={groups} />}
+        </Group>
       )}
       {startShown && (
         <Box ref={startRef} className='mrx-entity-header-start'>

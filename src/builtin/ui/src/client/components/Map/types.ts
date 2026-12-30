@@ -22,7 +22,8 @@ export type PositionShape = PositionPoint & {
 
 /**
  * A short label in its own colours, as a line's badge: `color` is the writing, `border` the frame
- * (`background` unless given), `dot` the dot on the spot under it (`border` unless given).
+ * (`background` unless given), `dot` the dot on the spot under it (`border` unless given), and
+ * `image` the URL of a small square picture before the text, made larger without smoothing.
  */
 export type MapMarkerTag = {
   text: string;
@@ -30,6 +31,7 @@ export type MapMarkerTag = {
   color: string;
   border?: string;
   dot?: string;
+  image?: string;
 };
 
 export type MapMarkerSpec = {

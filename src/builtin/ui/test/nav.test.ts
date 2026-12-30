@@ -372,6 +372,23 @@ Deno.test('ui-nav: a panel keeps its when, an overlay may take it away, and one 
   assertEquals(everywhere.panels.find((panel) => panel.id === 'archive.trips')?.when, undefined);
 });
 
+Deno.test('ui-nav: a panel keeps its count and choices, and one where either is not text is left out', () => {
+  const tab = { slot: 'devices.tabs', label: 'Found', route: '/found' };
+  const devices: NamedLayer = {
+    source: 'devices',
+    layer: {
+      panels: [
+        { id: 'devices.found', ...tab, count: 'devices-found', choices: '/found-choices' },
+        { id: 'devices.odd', ...tab, count: 3 as never },
+        { id: 'devices.empty', ...tab, choices: '' },
+      ],
+    },
+  };
+  const nav = resolveNav([devices], [], user);
+  assertEquals(nav.panels.map((panel) => [panel.id, panel.count, panel.choices]), [['devices.found', 'devices-found', '/found-choices']]);
+  assertEquals(nav.warnings, ['devices.odd: count is not text', 'devices.empty: choices is not text']);
+});
+
 Deno.test('ui-nav: a panel says whose fragment gives it, never an overlay, and keeps its description', () => {
   const assistant: NamedLayer = {
     source: 'assistant',

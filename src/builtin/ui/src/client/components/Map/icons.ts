@@ -123,9 +123,12 @@ export function tagIcon(tag: MapMarkerTag): L.DivIcon {
     `font:700 11px/13px sans-serif;text-align:center;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.45)`;
   const dot = `position:absolute;left:-7px;top:-7px;width:14px;height:14px;box-sizing:border-box;border-radius:50%;` +
     `background:${tag.dot ?? border};border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.45)`;
+  const image = tag.image
+    ? `<img src="${escapeHtml(tag.image)}" alt="" style="width:16px;height:16px;margin-right:4px;vertical-align:middle;image-rendering:pixelated"/>`
+    : '';
   return L.divIcon({
     className: '',
-    html: `<div style="${dot}"></div><div style="${badge}">${escapeHtml(tag.text)}</div>`,
+    html: `<div style="${dot}"></div><div style="${badge}">${image}${escapeHtml(tag.text)}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
     tooltipAnchor: [0, -30],

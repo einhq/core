@@ -152,7 +152,8 @@ type TopbarEntry = {
  * `{path}`), a way to begin under the home page's
  * empty News (`home.start`), a tile on the About dialog (`about.services`), a tab of a device's page
  * after its own (`device.tabs`, whose route gets the device's path, `/dev/<device>`, for `{path}`),
- * a button in the Devices page's header beside its filters (`devices.header`), the route that
+ * a button in the corner of the Devices page's header (`devices.header`), a tab of the Devices page
+ * after its own (`devices.tabs`), the route that
  * takes files shared to EiN from another app, opened in the dialog with them (`share.receive`, the
  * first one only, which takes them with `takeSharedFiles`), something floating over every page and the lightbox, under a dialog (`shell.float`, which places
  * what it draws itself), a settings view, which sets up one thing with the settings it takes and
@@ -177,6 +178,14 @@ export type PanelEntry = {
    * other slots ignore it.
    */
   when?: { has?: string; live?: boolean; driver?: string };
+  /**
+   * A command whose JSON answer's `count` says how many wait there: the tab is shown while there are
+   * any, or while it is the open one, and the header says how many. `devices.tabs` asks it; the
+   * other slots ignore it.
+   */
+  count?: string;
+  /** A route drawn at the right end of the tabs' row while the tab is open: how it is narrowed and ordered (`devices.tabs`). */
+  choices?: string;
   order?: number;
   admin?: boolean;
   signedIn?: boolean;
@@ -461,6 +470,13 @@ export const resolveNav = (fragments: NamedLayer[], overlays: NamedLayer[], read
       }
       if (kind === 'panels' && entry.when !== undefined && !isWhen(entry.when)) {
         warnings.push(`${entry.id}: when is not { has: <node type>, live: <true or false>, driver: <driver> }`);
+        return false;
+      }
+      const unusable = kind === 'panels'
+        ? ['count', 'choices'].filter((field) => entry[field] !== undefined && (typeof entry[field] !== 'string' || entry[field] === ''))
+        : [];
+      if (unusable.length > 0) {
+        warnings.push(`${entry.id}: ${unusable.join(', ')} is not text`);
         return false;
       }
       if (

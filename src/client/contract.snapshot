@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.83
+MODULE_API_VERSION 0.16.85
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -61,8 +61,8 @@ src/builtin/ui/src/client/components/mod.ts EndpointTile 83de8a4c1a88 0|91ede0e2
 src/builtin/ui/src/client/components/mod.ts EndpointTileProps 8439d948870b accent=bc6c4d7bff63,device=dc9837b78932,deviceClass=72f9156d826f,endpoint=42067e0413c9,hint=24a649a7fad6,onChanged=bd31d5cad125,onHistory=d9310ea22ebf
 src/builtin/ui/src/client/components/mod.ts EntityCard d2f4e5912763 @signature=99852784014a,actions=005ff511c0f1,aside=2fb70c7ea098,badges=c02f3d7fe751,corner=088f57a8dfeb,count=6df73e5061be,cover=676f9066e56e,coverArt=cac94e1866c7,coverFallbackUrl=ba0e53afc5d7,coverUrl=d2446c6c560b,coverWhole=43c735de66b9,description=1eca5f329f27,flip=1c15a77e6bb6,hoverText=543735f56512,href=e46bf065e547,icon=e19ec288ae0e,kind=9ad24a8ea093,labels=b28629cde56d,linkState=673864593f66,onClick=cba05844a02b,ref=511ba5f88038,timeEnd=1a3dee97ab1f,timeStart=cb48594b2603,title=ba1f3813786d,type=5633b7080062
 src/builtin/ui/src/client/components/mod.ts EntityCardProps 77de636f02b1 actions=4a9846562f25,aside=13c7c49e6130,badges=c9971ae80b8e,corner=55acc63be32c,count=5f7a2d24acdb,cover=0d491af9ce27,coverArt=13334900f2fd,coverFallbackUrl=f68d34af019e,coverUrl=eb10bba52e9f,coverWhole=851561cf3167,description=644be3c4d4da,flip=6ec89800daf0,hoverText=0067139bb7e6,href=a3e00f828693,icon=222dd4ce501e,kind=2391e1624d2d,labels=f3fc6f89a365,linkState=7e2101e11d51,onClick=5ff6a038515f,ref=efc9f2baf0e6,timeEnd=d9349e5d58b6,timeStart=03ab81ef701d,title=f6007128d157,type=78a1710d1c03
-src/builtin/ui/src/client/components/mod.ts EntityDetailHeader fbddddb26493 @signature=f2a3a0e7519f,actions=005ff511c0f1,backdrop=75d2e08758d9,controls=a1e5bc118cc8,coverArt=cac94e1866c7,coverColor=0f72f706e353,coverSize=92109be7d02a,edge=94e28ed49dda,eyebrow=d6a363cb099b,fallback=1b3561dec407,flowContent=c44e1bfe7cb9,meta=4364a6154847,name=f4920a31bbd9,path=aa6112178522,pattern=1c45d7add5c6,subtitle=568353181efa,tabs=a5db0838bf7e,title=ba1f3813786d,top=2bcc37807c03
-src/builtin/ui/src/client/components/mod.ts EntityDetailHeaderProps 751142b1d000 actions=8b88fa08a68a,backdrop=66bf7051c035,controls=f206ea35bb76,coverArt=13334900f2fd,coverColor=0dd63ca9d1e1,coverSize=92d3d62857cd,edge=57521e6cb074,eyebrow=8b6573ec6050,fallback=6468dba14234,flowContent=883cfbbea9bf,meta=919c90ace420,name=c67d65ad40bc,path=c29ab32b39f5,pattern=09e5d5fae91d,subtitle=c355e83f8803,tabs=4f6cab28e36f,title=d76b713758f6,top=dd400ed1eaf6
+src/builtin/ui/src/client/components/mod.ts EntityDetailHeader ee49202cc0b9 @signature=f2a3a0e7519f,actions=005ff511c0f1,backdrop=75d2e08758d9,controls=a1e5bc118cc8,corner=088f57a8dfeb,coverArt=cac94e1866c7,coverColor=0f72f706e353,coverSize=92109be7d02a,edge=94e28ed49dda,eyebrow=d6a363cb099b,fallback=1b3561dec407,flowContent=c44e1bfe7cb9,meta=4364a6154847,name=f4920a31bbd9,path=aa6112178522,pattern=1c45d7add5c6,subtitle=568353181efa,tabs=a5db0838bf7e,title=ba1f3813786d,top=2bcc37807c03
+src/builtin/ui/src/client/components/mod.ts EntityDetailHeaderProps 57f8ec8d50dc actions=8b88fa08a68a,backdrop=66bf7051c035,controls=f206ea35bb76,corner=55acc63be32c,coverArt=13334900f2fd,coverColor=0dd63ca9d1e1,coverSize=92d3d62857cd,edge=57521e6cb074,eyebrow=8b6573ec6050,fallback=6468dba14234,flowContent=883cfbbea9bf,meta=919c90ace420,name=c67d65ad40bc,path=c29ab32b39f5,pattern=09e5d5fae91d,subtitle=c355e83f8803,tabs=4f6cab28e36f,title=d76b713758f6,top=dd400ed1eaf6
 src/builtin/ui/src/client/components/mod.ts EnvironmentReference d2adf16b4e60
 src/builtin/ui/src/client/components/mod.ts ExploreRow 40e9de491874 @signature=0c8ff7c06470,children=f8549eefbbf8
 src/builtin/ui/src/client/components/mod.ts ExploreSection b9d16150d86a @signature=68af475426bf,children=f8549eefbbf8,icon=e19ec288ae0e,title=ba1f3813786d,to=719a16ee34d7
@@ -133,7 +133,7 @@ src/builtin/ui/src/client/components/mod.ts MapLayerContext 0a752fffac0f
 src/builtin/ui/src/client/components/mod.ts MapLayerReport d1effd7b6b32 busy=a211ace690a4,extent=8ed1f3b6c66b,note=87a559490028
 src/builtin/ui/src/client/components/mod.ts MapLayerSettings efc6d600acb3
 src/builtin/ui/src/client/components/mod.ts MapMarkerSpec 5d0f9760dac3 active=cf50bf19155a,badge=43669645ec53,below=541e2d7a734f,color=1238f431f506,id=752fa5797ebe,label=995d88c00ff2,lat=ab04728f0de4,lng=7ef8fe750a12,onClick=5ff6a038515f,onHover=da70ae37fb27,pinNumber=56c03aa9c1f2,tag=acec84478fd5,thumbnailUrl=9928bcd52030
-src/builtin/ui/src/client/components/mod.ts MapMarkerTag 71ceb3bbc96a background=df122ac01cfe,border=f25ca21769b2,color=a71a40934adf,dot=70b726011c3c,text=d5eca4c0c5b1
+src/builtin/ui/src/client/components/mod.ts MapMarkerTag 3774542bd517 background=df122ac01cfe,border=f25ca21769b2,color=a71a40934adf,dot=70b726011c3c,image=0725b2bfeda8,text=d5eca4c0c5b1
 src/builtin/ui/src/client/components/mod.ts MapMarkers a502cade56e7 @signature=3cebde7a5c31,glide=4afd88237b22,markers=93813d565bfe
 src/builtin/ui/src/client/components/mod.ts MapMarkersProps dd1f4867ce33 glide=fbda767c88e1,markers=6de68d59dec4
 src/builtin/ui/src/client/components/mod.ts MapPicker 1d672ea4a726 @signature=00ce9ff542ff,layers=ded83a698413,notes=daea19d13a58,on=de538002eb1f,onLayersChange=8effd170d554,onStyleChange=e8e5cffce694,style=5dcc17338766,styles=1b3d54a3002d
@@ -141,11 +141,14 @@ src/builtin/ui/src/client/components/mod.ts MapShape cf5647bc3b0b @signature=101
 src/builtin/ui/src/client/components/mod.ts MapShapeEditor 2c83c17f04cb @signature=070853945bad,mode=741eebeefdf8,onChange=9f54af0b3372,value=9c19b817e1d4
 src/builtin/ui/src/client/components/mod.ts MapShapeEditorProps 18bc078d0ca9 mode=ebbc426dc6fe,onChange=d64cf3fd6beb,value=007c60dfcd7a
 src/builtin/ui/src/client/components/mod.ts MapShapeProps 0b04d1848ad3 color=1238f431f506,fit=811db48a83a6,shape=2d561cc53eeb
+src/builtin/ui/src/client/components/mod.ts MapTilePlace c89341bf98a0 x=d0b937254e19,y=9df0ea69c6d9,z=fb7075c62c1a
+src/builtin/ui/src/client/components/mod.ts MapTileSet 8288df2a7fe9 @signature=176a75265f3b,load=efaa55404b31,maxNativeZoom=429559ee723f,maxZoom=1adabe180d62,minZoom=bd8299aacfeb,pixelated=a1f0dc1c5662,stale=c7000fab9d0b
+src/builtin/ui/src/client/components/mod.ts MapTileSetProps 560de7ed2e2c load=1b7149a5e9e6,maxNativeZoom=9c12cf430411,maxZoom=1d2041d93334,minZoom=7fad21a0791a,pixelated=c41652f8b0ea,stale=87d901e26b46
 src/builtin/ui/src/client/components/mod.ts MapTrackSpec 2552de922faa color=1238f431f506,fade=63d0d7f226a7,faint=fa0a58c891f6,id=752fa5797ebe,label=995d88c00ff2,opacity=16cdd8eb3e10,points=a1e39655b8c4
 src/builtin/ui/src/client/components/mod.ts MapTracks 37d7c3f2edf9 @signature=1fcae32afe9d,fit=c52cca61a230,follow=53f80b5d83de,tracks=66a87d6cbb55
 src/builtin/ui/src/client/components/mod.ts MapTracksProps d0be718fcecf fit=811db48a83a6,follow=0e2746401d99,tracks=4d615d33e78a
 src/builtin/ui/src/client/components/mod.ts MapView 499782aef43b @signature=63947a3f1a59,bounds=d75a319bb661,center=8d95320f9e92,children=f8549eefbbf8,controls=cfa8e8a547ff,defaultLayers=a8cda727bbac,fit=c52cca61a230,layerSettings=36a166b7abc3,layers=ded83a698413,mapStyle=19c2e6519e22,onClick=cba05844a02b,onEnlargedChange=0b224bf2983a,onLayersChange=8effd170d554,onMapStyleChange=b44bf8015161,onMoveEnd=dca04917469d,style=5dcc17338766,title=ba1f3813786d,zoom=02225d9982f8
-src/builtin/ui/src/client/components/mod.ts MapViewProps 7af091c428b8 bounds=e68a8ed96ded,center=8ee41b2aa6aa,children=6415c6b05203,controls=f97ed3466418,defaultLayers=2fece8a68857,fit=811db48a83a6,layerSettings=24e2e94d13b7,layers=f8277856a6cf,mapStyle=f618035e4450,onClick=5a79b83a407d,onEnlargedChange=5bbc57648c23,onLayersChange=4ccd55fa0523,onMapStyleChange=fb48bcb1500e,onMoveEnd=e252bf7d8b9b,style=625c0e59d262,title=22df3e6ba489,zoom=5bf926d1ae31
+src/builtin/ui/src/client/components/mod.ts MapViewProps 05ac6ff50f86 bounds=e68a8ed96ded,center=8ee41b2aa6aa,children=6415c6b05203,controls=f97ed3466418,defaultLayers=2fece8a68857,fit=811db48a83a6,layerSettings=24e2e94d13b7,layers=f8277856a6cf,mapStyle=1121ca4f8786,onClick=5a79b83a407d,onEnlargedChange=5bbc57648c23,onLayersChange=4ccd55fa0523,onMapStyleChange=fb48bcb1500e,onMoveEnd=e252bf7d8b9b,style=625c0e59d262,title=22df3e6ba489,zoom=5bf926d1ae31
 src/builtin/ui/src/client/components/mod.ts MapViewport 101a48851386 bounds=524ed7d79d61,zoom=6b5199a70b3c
 src/builtin/ui/src/client/components/mod.ts Markdown fec6c6ad27a2 @signature=38088c47cbb4,breaks=2862426f30d6,className=757c8b67b7a0,content=8ac8fea942e2,headingIds=197160a1d4a8,image=f4d3d09d90cd,link=232b5800650e,renderImage=03ae3eeecd96
 src/builtin/ui/src/client/components/mod.ts MarkdownEditor 0bea8ea7063e @signature=14740d58b620,autoFocus=f0bb1e20a9c2,description=1eca5f329f27,label=52f9b8b83044,minRows=a96f39d722ad,onChange=9f54af0b3372,placeholder=6b504f866977,required=75f38a32e652,value=9c19b817e1d4
@@ -463,7 +466,7 @@ src/builtin/ui/src/client/hooks/mod.ts usePipelineStatus bff411651351 0|336e2b46
 src/builtin/ui/src/client/hooks/mod.ts usePipelines d2adf16b4e60
 src/builtin/ui/src/client/hooks/mod.ts usePlayPauseKey 932d61bb3fb9
 src/builtin/ui/src/client/hooks/mod.ts usePlayerFullscreen 17bc0d1e72dd
-src/builtin/ui/src/client/hooks/mod.ts usePolledCommand 8d8868829960
+src/builtin/ui/src/client/hooks/mod.ts usePolledCommand 405ed528fa92
 src/builtin/ui/src/client/hooks/mod.ts usePrependHold ebda82c19296 0|e2e9e83e047a=e2e9e83e047a,1|6586740ed67c=6586740ed67c,@signature=3e61c7a70ff7
 src/builtin/ui/src/client/hooks/mod.ts useSearch d54123404a68 0|4a656dc0aca2=4a656dc0aca2,@signature=cd37f5162f04
 src/builtin/ui/src/client/hooks/mod.ts useSearchBox 3abcfc216626 @signature=98c5fa9c4f8a,apply=af4c2a935e10,filters=0e12378283f6,natural=305178060502
@@ -824,7 +827,7 @@ src/builtin/ui/src/client/signals/mod.ts NodesCurrent 9ab89226aeac entry=7bcd575
 src/builtin/ui/src/client/signals/mod.ts OfflineError 5346abbc7f1e
 src/builtin/ui/src/client/signals/mod.ts PageShown 70c9ded138a3
 src/builtin/ui/src/client/signals/mod.ts PageSubject 28390179b148 about=b5f22c8fba0d,node=b830128a9876,title=22df3e6ba489
-src/builtin/ui/src/client/signals/mod.ts PanelEntry b4d3b400aa9f admin=e5caa4ef7900,app=89b81e632347,description=644be3c4d4da,icon=91a07d7cb04f,id=752fa5797ebe,label=af04505f402e,order=9df61d05787c,route=66a673b16b8a,signedIn=b687c9e9fe67,slot=b9888f6a27db,source=f0a45da73b3e,when=e19c4b898413,writes=b9f6af3816af
+src/builtin/ui/src/client/signals/mod.ts PanelEntry 9f40b45ef476 admin=e5caa4ef7900,app=89b81e632347,choices=9eff82226456,count=21f9cd72d241,description=644be3c4d4da,icon=91a07d7cb04f,id=752fa5797ebe,label=af04505f402e,order=9df61d05787c,route=66a673b16b8a,signedIn=b687c9e9fe67,slot=b9888f6a27db,source=f0a45da73b3e,when=e19c4b898413,writes=b9f6af3816af
 src/builtin/ui/src/client/signals/mod.ts PickerOutcome 2d4dd14b085d
 src/builtin/ui/src/client/signals/mod.ts ProgressToast b1aaaa56b54f dismiss=48f9ecc338f5,finish=f20029c25eac,id=1a4af43267b0,update=9d0708e28e20
 src/builtin/ui/src/client/signals/mod.ts ResolvedSection fa18816c6585 id=752fa5797ebe,items=e820f855742f,label=995d88c00ff2
@@ -885,7 +888,7 @@ src/builtin/ui/src/client/signals/mod.ts drawerWidth 0a752fffac0f
 src/builtin/ui/src/client/signals/mod.ts elevate eac20ab02ee3 0|336e2b46aff6=336e2b46aff6,@signature=941bcdef6825
 src/builtin/ui/src/client/signals/mod.ts endAside df01802e180a
 src/builtin/ui/src/client/signals/mod.ts endLightbox 257a04a3df95 0|c06d55bc013d=c06d55bc013d,@signature=9d17700382b0
-src/builtin/ui/src/client/signals/mod.ts execCommand 1440dc26068d
+src/builtin/ui/src/client/signals/mod.ts execCommand 353807bdd267
 src/builtin/ui/src/client/signals/mod.ts execFrameCommand af91dead7347
 src/builtin/ui/src/client/signals/mod.ts execScript f24d96188b4d 0|336e2b46aff6=336e2b46aff6,@signature=a958246754ac
 src/builtin/ui/src/client/signals/mod.ts focusNodesPane 32d2afe1f504 0|badb793e217b=badb793e217b,@signature=b27fc63f755f

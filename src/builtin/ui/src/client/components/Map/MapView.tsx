@@ -63,9 +63,10 @@ export type MapViewProps = {
    * The style, by its id among the navigation's map styles (`ui.map`, `ui.satellite`). Absent, the
    * map keeps its own, starting on the reader's (`CFG_USER_MAP_STYLE`) or else the first. A pick in
    * the picker is reported through `onMapStyleChange`, and a page that feeds it back finds that
-   * style already showing.
+   * style already showing. `null` is none: the page draws the ground itself (`MapTileSet`), and the
+   * style picker is not shown.
    */
-  mapStyle?: string;
+  mapStyle?: string | null;
   onMapStyleChange?: (id: string) => void;
   /**
    * The layers drawn over the style, by id among the navigation's map layers. Absent, the map keeps
@@ -213,7 +214,7 @@ export function MapView(
   const offered = mapLayers();
   const [ownStyle, setOwnStyle] = useState<string>();
   const [ownLayers, setOwnLayers] = useState<string[]>(defaultLayers ?? []);
-  const styleId = mapStyle ?? ownStyle ?? defaultMapStyle();
+  const styleId = mapStyle === null ? undefined : mapStyle ?? ownStyle ?? defaultMapStyle();
   const shown = layers ?? ownLayers;
   const drawn = offered.filter((layer) => shown.includes(layer.id));
 
@@ -227,7 +228,7 @@ export function MapView(
   };
 
   /** The map enlarged over the page: where it looked, with what, when the button was pressed. */
-  const [enlarged, setEnlarged] = useState<{ center: PositionPoint; zoom: number; style?: string; layers: string[] } | null>(null);
+  const [enlarged, setEnlarged] = useState<{ center: PositionPoint; zoom: number; style?: string | null; layers: string[] } | null>(null);
   const enlargedChanged = useRef(onEnlargedChange);
   enlargedChanged.current = onEnlargedChange;
   const isEnlarged = enlarged !== null;
@@ -279,11 +280,11 @@ export function MapView(
   const styleRef = useRef<{ id: string; group: L.LayerGroup } | null>(null);
   useEffect(() => {
     if (!map) return;
-    const def = styles.find((each) => each.id === styleId) ?? styles[0];
+    const def = mapStyle === null ? undefined : styles.find((each) => each.id === styleId) ?? styles[0];
     if (styleRef.current?.id === def?.id) return;
     styleRef.current?.group.remove();
     styleRef.current = def ? { id: def.id, group: L.layerGroup(def.tiles.map((tiles) => L.tileLayer(tiles.url, tiles.options as L.TileLayerOptions))).addTo(map) } : null;
-  }, [map, styleId, styles]);
+  }, [map, mapStyle === null, styleId, styles]);
 
   useEffect(() => {
     if (!map || bounds) return;
@@ -326,12 +327,15 @@ export function MapView(
     };
   }, [map]);
 
-  const pickerStyles = controls.style ? styles : [];
+  const pickerStyles = controls.style && mapStyle !== null ? styles : [];
   const pickerLayers = controls.layers ? offered : [];
 
   return (
     <div style={{ position: 'relative', height: '100%', minHeight: 200, ...style }}>
-      <div ref={containerRef} style={{ position: 'absolute', inset: 0, cursor: style?.cursor }} />
+      <div
+        ref={containerRef}
+        style={{ position: 'absolute', inset: 0, cursor: style?.cursor, background: mapStyle === null ? 'var(--mrx-surface-base)' : undefined }}
+      />
       {map && (
         <MapContext.Provider value={map}>
           <Stack className='mrx-map-corner' gap='xs' style={{ zIndex: MAP_CONTROL_Z }}>
@@ -351,7 +355,7 @@ export function MapView(
                 <ActionIcon
                   className='mrx-map-button'
                   aria-label='Enlarge the map'
-                  onClick={() => setEnlarged({ center: map.getCenter(), zoom: map.getZoom(), style: styleId, layers: shown })}
+                  onClick={() => setEnlarged({ center: map.getCenter(), zoom: map.getZoom(), style: mapStyle === null ? null : styleId, layers: shown })}
                 >
                   <TablerIcon name='maximize' size={22} />
                 </ActionIcon>
@@ -395,7 +399,7 @@ export function MapView(
 function EnlargedMap({ center, zoom, initialStyle, initialLayers, layerSettings, children }: {
   center: PositionPoint;
   zoom: number;
-  initialStyle?: string;
+  initialStyle?: string | null;
   initialLayers: string[];
   layerSettings?: Record<string, MapLayerSettings>;
   children?: ReactNode;

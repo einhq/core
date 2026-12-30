@@ -387,10 +387,11 @@ const sendRequest = async <T>(payload: Record<string, unknown>): Promise<T> => (
  *
  * @param command The command to execute
  * @param opts.signal Aborting it hangs the command up on the server and rejects with an `AbortError`
+ * @param opts.keep Whether a read's answer is kept (true): false for one that is only of use now, or too large among the others
  * @param opts.stdin What the command reads as its stdin: text it takes as `-` (`comment add <path> --body -`); such a command is never kept
  * @returns Promise resolving to the command output (parsed as JSON)
  */
-export async function execCommand<T>(command: string, opts: { signal?: AbortSignal; stdin?: string } = {}): Promise<T> {
+export async function execCommand<T>(command: string, opts: { signal?: AbortSignal; stdin?: string; keep?: boolean } = {}): Promise<T> {
   return await exec<T>(command, opts, true);
 }
 
@@ -402,7 +403,7 @@ export async function execFrameCommand<T>(command: string, opts: { signal?: Abor
   return await exec<T>(command, opts, false);
 }
 
-const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: string }, aged: boolean): Promise<T> => {
+const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: string; keep?: boolean }, aged: boolean): Promise<T> => {
   for (let tries = 0; tries < 2 && !shellUnreachable.peek(); tries++) {
     try {
       await ensureConnected();
@@ -410,7 +411,7 @@ const exec = async <T>(command: string, opts: { signal?: AbortSignal; stdin?: st
         { type: 'exec', command, ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}) },
         { signal: opts.signal, cancel: (id) => ({ type: 'exec.cancel', params: [id] }) },
       );
-      if (answer.read && opts.stdin === undefined) saveAnswer(command, answer.data, answer.size);
+      if (answer.read && opts.stdin === undefined && opts.keep !== false) saveAnswer(command, answer.data, answer.size);
       return answer.data as T;
     } catch (error) {
       if (!(error instanceof ShellUnreachableError)) throw error;

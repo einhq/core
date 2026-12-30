@@ -7,6 +7,7 @@ export * from './MapControl.tsx';
 export * from './MapPicker.tsx';
 export * from './MapView.tsx';
 export * from './MapShape.tsx';
+export * from './MapTileSet.tsx';
 export * from './MapTracks.tsx';
 export * from './MapMarkers.tsx';
 export * from './MapShapeEditor.tsx';

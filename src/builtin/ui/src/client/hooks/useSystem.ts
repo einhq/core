@@ -9,7 +9,8 @@ const POLL_MS = 10_000;
  * answer. `nextIn`, when given, makes the wait from the answer instead: an answer kept by the server
  * for a while can say when it is next new, so the card asks just then rather than at its own pace and
  * gets an answer as old as the server keeps one, not up to twice that. Where `nextIn` says nothing,
- * as for a failed run, the wait is `everyMs`.
+ * as for a failed run, the wait is `everyMs`. With `keep` false the answers are not kept for when EiN
+ * is out of reach, as for a command line that is another each time.
  *
  * For numbers that change on a clock with no node event behind them — host metrics, disk,
  * services — so there is nothing to subscribe to. The system dashboard runs one of these per
@@ -27,6 +28,7 @@ export function usePolledCommand<T>(
   enabled = true,
   everyMs = POLL_MS,
   nextIn?: (answer: T) => number | undefined,
+  keep = true,
 ) {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +50,7 @@ export function usePolledCommand<T>(
     inFlight.current = true;
     let answer: T | undefined;
     try {
-      answer = await execCommand<T>(command);
+      answer = await execCommand<T>(command, { keep });
       setData(answer);
       setError(null);
     } catch (err) {
@@ -61,7 +63,7 @@ export function usePolledCommand<T>(
     // rather than at the next ask.
     if (wanted.current.enabled && wanted.current.command !== command) await latest.current();
     return answer;
-  }, [command]);
+  }, [command, keep]);
   const refetch = useCallback(async () => {
     await ask();
   }, [ask]);

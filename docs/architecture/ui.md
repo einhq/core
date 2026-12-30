@@ -190,8 +190,10 @@ and follows the node on screen with `useShownNode` — the picture in the lightb
 (`/dev/<device>`) for `{path}` (archive's Trips); `app.backup`, on the EiN app's App page, where the phone's photo
 backup sends, chosen through `window.EinApp`'s `backupSet`, which the kit lends (`@ein/ui/lib`; archive's staging
 category for the phone); `share.receive`, the route opened in the dialog with files another app shared to EiN, the first
-panel only (archive's, which uploads them into the default staging category; see Shared files below); `devices.header`, a button in the Devices page's header
-beside its filters, which draws nothing while it has nothing to say (devices' hosts found on the network); `settings.views`, a
+panel only (archive's, which uploads them into the default staging category; see Shared files below); `devices.header`, a button in the corner of the Devices
+page's header (devices' Browser display); `devices.tabs`, a tab of the Devices page after List, whose `count` is a command
+answering `{ count }`, the tab being there while that is over 0 or the tab is open, and whose `choices` is a route drawn at
+the right end of the tabs' row (devices' hosts found on the network); `settings.views`, a
 settings view that sets up one thing with the settings it takes (core's Language and time, Sign-in and Module sources, the
 assistant's language model, devices' MQTT broker and restreamer, ems's media service and transcription, media's
 processing levels), listed under Set up before the categories on Settings → System and before the parameters on its
@@ -213,7 +215,10 @@ on over it. A style is a stack of tile sets drawn bottom first, each a URL templ
 street map, the dark canvas and the satellite imagery (`ui.map`, `ui.dark-map`, `ui.satellite`); a
 module adds one the same way, its tiles served from its own folder as `/file/usr/modules/<module>/…`
 (seacharts' charts), and an overlay can hide one or add a tile server of its own. A map that names no
-style shows the reader's `CFG_USER_MAP_STYLE`, else the first in order (`defaultMapStyle()`).
+style shows the reader's `CFG_USER_MAP_STYLE`, else the first in order (`defaultMapStyle()`). A page
+whose map is of no place on Earth, or whose tiles no server has, takes no style (`mapStyle={null}`)
+and draws the ground with `MapTileSet`, which asks the page for each tile and draws those again that
+it says are old.
 
 A layer is what a map draws over its style: tile sets laid over it (`tiles`, the shell's sea marks),
 or a module's route drawn inside the map (`route`, `/map-layers/<module>/<name>`), which `MapView`
