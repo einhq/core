@@ -1,4 +1,5 @@
-# session-reaper — keep /var/sessions bounded, and turn off share links that expired.
+# session-reaper — keep /var/sessions bounded, and turn off share links that open
+# nothing any more.
 #
 # Collects sessions whose cookie has lapsed and the ttys of processes that are
 # gone. The first pass is also the boot sweep: `service start-all` runs this
@@ -12,7 +13,8 @@
 # its last request, and nothing cares whether it lingers for another hour.
 #
 # A held share link stops granting at its expiry on its own; `share-link reap`
-# takes the expired ones' entries off the nodes and their records away.
+# takes the entries of the expired ones, and of those whose node was deleted for
+# good, off the nodes and their records away.
 echo session-reaper: starting
 while true; do
   session-reap --max 1000

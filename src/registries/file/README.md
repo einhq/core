@@ -31,6 +31,11 @@ IDs starting with `/` are treated as absolute paths relative to the root.
 - `replace()` of a bucketed file notes in `.ein-replacing`, before the content is in place, that it is new, and
   returns what removes that note, for the caller to call once the content is recorded. It costs two more
   syncs of the disk.
+- `link()` gives an id that has no file yet the file at a path as a further name, where both are on one filesystem.
+- A handle's `sync()` has the disk itself take the content, the file's name and its bucket's (`disk-sync.ts`), off
+  the event loop; after `replace()`, which syncs the content, `syncName()` does so for the names. An upload is answered
+  after that. Closing a new file does not sync it, and both do nothing in a registry told that its content may be
+  lost (`mayBeLost`, the volatile tier's).
 - `noteWrite()` notes a bucketed file that is about to be opened for writing in the same way, by an empty file
   in `.ein-replacing` whose name says which. It is not synced and costs some 0.1 ms.
 - `init()` finishes the copies a stop or an error cut short, and removes what else a stop left. `finished()`

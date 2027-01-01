@@ -163,7 +163,7 @@ Deno.test('VFS updateMany', async (t) => {
       await vfs.create(ADMIN_ACCESS, 'file', '/', 'tiered.txt', { props: { tier: 'db' } });
 
       const [same] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'db', mode: 0o600 } });
-      const [moved] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'disk' } });
+      const [moved] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'safe' } });
 
       assertEquals(modeOf(value(same)), 0o600);
       assertInstanceOf(reason(moved), NodeTierImmutableError);

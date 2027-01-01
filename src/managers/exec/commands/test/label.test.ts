@@ -43,6 +43,13 @@ Deno.test({
       await cmd.shouldFail('stat /tags');
     });
 
+    await t.step('the root is labelled by a link named root', async () => {
+      await cmd.shouldSucceed('label add / everything');
+      assertEquals(await client.execJson<string[]>(`ls ${TAGS_ROOT}/everything`), ['root']);
+      await cmd.shouldSucceed('label remove / everything');
+      assertEquals(await client.execJson<string[]>(`ls ${TAGS_ROOT}/everything`), []);
+    });
+
     await t.step('same name from different dirs gets a suffixed link', async () => {
       await cmd.shouldSucceed('label add /scratch/y/photo.txt vacation');
 

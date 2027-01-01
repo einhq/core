@@ -6,6 +6,7 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import type { Content } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { DiskFileHandle } from './disk-file-handle.ts';
+import { syncNames } from './disk-sync.ts';
 import { copied, type Replaced, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
 import { FileRegistryIf, FileStat, FileStatX, Settle, WriteNote } from './types.ts';
 
@@ -18,6 +19,8 @@ type DiskFileRegistryConfig = {
    * clears what a stop left there, for the mounts too.
    */
   storePath?: string | null;
+  /** The content may be lost, as what EiN can make again may: a handle's `sync` then does nothing. */
+  mayBeLost?: boolean;
 };
 
 /** The folder under a store's root where the new content of files collects before it takes their place. */
@@ -128,7 +131,7 @@ export class DiskFileRegistry implements FileRegistryIf {
     const abspath = this.getAbspath(id);
     await copied(abspath);
 
-    const rh = new DiskFileHandle(id, opts, mode || 'r', this, abspath);
+    const rh = new DiskFileHandle(id, opts, mode || 'r', this, abspath, this.config.mayBeLost);
     await rh.init();
     if (mode?.startsWith('w')) await superseded(abspath);
 
@@ -142,7 +145,8 @@ export class DiskFileRegistry implements FileRegistryIf {
    * into it, since a rename would leave them the old content; so has one in a folder EiN may not
    * write in, or whose owner EiN may not give a file to. The copy is made from content held whole, once the
    * file has room for it, and one that a stop or an error cuts short is finished by `init`; without a store to
-   * hold it in, it is written as it comes. A file removed meanwhile stays removed.
+   * hold it in, it is written as it comes. A file removed meanwhile stays removed. The new content is on the
+   * disk itself when this returns, and its name once {@link syncName} has been called.
    * @returns for a bucketed file, what to call once its new content is recorded: a note of it is on the
    * disk before the content is in place, and stays until then
    */
@@ -167,6 +171,15 @@ export class DiskFileRegistry implements FileRegistryIf {
     if (byId) return settle;
     // What a mount's file holds is recorded nowhere
     await settle();
+  }
+
+  async syncName(id: string): Promise<void> {
+    if (this.config.mayBeLost) return;
+    const path = await Deno.realPath(this.getAbspath(id)).catch((error) => {
+      if (error instanceof Deno.errors.NotFound) return undefined;
+      throw error;
+    });
+    if (path !== undefined) await syncNames(path);
   }
 
   async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote | void> {
@@ -231,6 +244,13 @@ export class DiskFileRegistry implements FileRegistryIf {
       file.close();
     }
     return {};
+  }
+
+  async link(id: string, path: string): Promise<boolean> {
+    if (!(await Deno.lstat(path)).isFile) return false;
+    const abspath = this.getAbspath(id);
+    await Deno.mkdir(dirname(abspath), { recursive: true });
+    return await Deno.link(path, abspath).then(() => true, () => false);
   }
 
   /** Checks whether a file with the given id exists on disk. */

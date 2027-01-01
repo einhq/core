@@ -42,7 +42,7 @@ const sample = (): TopData => ({
   host: { sampled: true, device: 'ripley', lag: { p99Ms: 4.2, maxMs: 120, series: [] } },
   disk: {
     tiers: [
-      { tier: 'disk', path: '/files', device: '/dev/a', totalBytes: 2000 * GiB, freeBytes: 900 * GiB, usedPercent: 55, daysUntilFull: 200 },
+      { tier: 'safe', path: '/files', device: '/dev/a', totalBytes: 2000 * GiB, freeBytes: 900 * GiB, usedPercent: 55, daysUntilFull: 200 },
       { tier: 'volatile', path: '/vol', device: '/dev/b', totalBytes: 500 * GiB, freeBytes: 20 * GiB, usedPercent: 96, daysUntilFull: 3 },
     ],
     databaseBytes: 40 * GiB,
@@ -190,7 +190,7 @@ Deno.test('top frame', async (t) => {
     const [disk] = data.disk!.tiers;
     data.disk!.tiers = [disk, { ...disk, tier: 'volatile', path: '/files-volatile' }];
     const text = renderTop(data, view(), { rows: 50, cols: 160 }, { keys: true, now: NOW }).rows.map(toText).join('\n');
-    assert(text.includes('disk/volatile '), text);
+    assert(text.includes('safe/volatile '), text);
     assertEquals(text.split('900 GB free').length - 1, 1, 'one number, said once');
   });
 

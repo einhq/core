@@ -42,8 +42,8 @@ export async function createMemoryTestVfs(
   const log = new MemoryLogRegistry({ router: routerManager });
   const dataVfs = new LocalNodeVFS(store, routerManager, {
     file: new TieredFileRegistry({
-      disk: options.fileRoot ? new DiskFileRegistry({ rootPath: options.fileRoot }) : new MemoryFileRegistry(),
-      volatile: options.volatileRoot ? new DiskFileRegistry({ rootPath: options.volatileRoot }) : undefined,
+      safe: options.fileRoot ? new DiskFileRegistry({ rootPath: options.fileRoot }) : new MemoryFileRegistry(),
+      volatile: options.volatileRoot ? new DiskFileRegistry({ rootPath: options.volatileRoot, mayBeLost: true }) : undefined,
       db: new MemoryBlobRegistry(),
     }),
     embedding: new MemoryEmbeddingRegistry(),

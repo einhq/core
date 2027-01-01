@@ -269,5 +269,12 @@ export const positiveSetting = (settings: Readonly<Record<string, string>>, key:
   return Number.isFinite(value) && value > 0 ? value : Number(getConfigOption(key)!.default);
 };
 
+/** A number from `settings` that may be 0, or the option's default when it is unset or unusable. */
+export const nonNegativeSetting = (settings: Readonly<Record<string, string>>, key: string): number => {
+  const text = settings[key]?.trim();
+  const value = Number(text);
+  return text && Number.isFinite(value) && value >= 0 ? value : Number(getConfigOption(key)!.default);
+};
+
 /** A positive number of seconds from `settings`, as `positiveSetting` reads it: a lifetime. */
 export const secondsSetting = (settings: Readonly<Record<string, string>>, key: string): number => Math.round(positiveSetting(settings, key));

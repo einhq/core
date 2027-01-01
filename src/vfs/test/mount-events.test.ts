@@ -90,6 +90,23 @@ Deno.test('mounted VFS events reach the queues with absolute paths', async (t) =
       await sub.unsubscribe();
     });
 
+    await t.step('a folder opened through a hard link, in a mount or above one, hears of its other names', async () => {
+      await vfs.create(ADMIN_ACCESS, 'directory', '/', 'above');
+      await vfs.create(ADMIN_ACCESS, 'directory', '/above', 'mnt');
+      await vfs.mount(ADMIN_ACCESS, '/above/mnt', await memoryVfs());
+      await vfs.create(ADMIN_ACCESS, 'directory', '/above/mnt', 'open');
+      await vfs.link(ADMIN_ACCESS, '/above', '/', 'beside');
+      const heard: string[] = [];
+      const subs = [];
+      for (const pathPrefix of ['/tmp/inner/second/open', '/beside/mnt/open']) {
+        subs.push(await vfs.subscribe!(() => ADMIN_ACCESS, (event) => void heard.push(event.path), { eventTypes: ['created'], pathPrefix, followLinks: true }));
+      }
+      await vfs.create(ADMIN_ACCESS, 'directory', '/tmp/inner/folder/open', 'one');
+      await vfs.create(ADMIN_ACCESS, 'directory', '/above/mnt/open', 'two');
+      for (const sub of subs) await sub.unsubscribe();
+      assertEquals(heard, ['/tmp/inner/second/open/one', '/beside/mnt/open/two']);
+    });
+
     await t.step('a mount with publish: false stays off the queues, even nested, but not off subscribers', async () => {
       await vfs.create(ADMIN_ACCESS, 'directory', '/', 'mirror');
       await vfs.mount(ADMIN_ACCESS, '/mirror', await memoryVfs(), { publish: false });

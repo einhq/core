@@ -41,9 +41,11 @@ export type NewAccess = {
   /**
    * Give the node at `path`, once it is made, the access chosen: its link first, then
    * who sees it, which may give it to another owner, so whatever else is set on it is set before.
-   * Without `info` it does nothing.
+   * Without `info` it does nothing. What is in it gets the same access.
    */
   apply: (path: string) => Promise<NewAccessApplied>;
+  /** `apply` to the node alone and to the nodes at `within`, which are in it: what else is in it keeps the access it has. */
+  applyWithin: (path: string, within: readonly string[]) => Promise<NewAccessApplied>;
 };
 
 /** How what a form made was set up after it was there (`tellSetUp`). */
@@ -111,7 +113,7 @@ export function useNewAccess(type: string, folder: string, { enabled = true, inh
   const changed = opening !== null && draft !== null && (link !== null || buildShareCommand(folder, draft) !== buildShareCommand(folder, opening));
   const ownerOnly = draft !== null && link === null && listedGrants(draft).length === 0 && !visitorsSee(draft);
 
-  const apply = useCallback(async (path: string): Promise<NewAccessApplied> => {
+  const give = useCallback(async (path: string, within?: readonly string[]): Promise<NewAccessApplied> => {
     if (!draft) return { gone: false };
     let url: string | undefined;
     let linkError: unknown;
@@ -125,12 +127,17 @@ export function useNewAccess(type: string, folder: string, { enabled = true, inh
         linkError = reason;
       }
     }
-    const result = await execCommand<AccessSetResult>(buildShareCommand(path, draft));
+    // The node itself last: what is in it may be out of reach once it is hidden or given away.
+    const command = within ? buildShareCommand([...within, path], draft, { noRecursive: true }) : buildShareCommand(path, draft);
+    const result = await execCommand<AccessSetResult>(command);
     noteSharingChanged(path);
     if (linkError) throw linkError;
     if (result.failed > 0) throw new Error(`the access of ${countOf(result.failed, 'item', 'items')} inside could not be set`);
     return { ...(url ? { url } : {}), gone: draft.hide === true && !hiddenShown.peek() };
   }, [draft, link]);
 
-  return { info, loading: enabled && !info && !error, error, opening, inherits, draft, setDraft, link, setLink, changed, ownerOnly, apply };
+  const apply = useCallback((path: string) => give(path), [give]);
+  const applyWithin = useCallback((path: string, within: readonly string[]) => give(path, within), [give]);
+
+  return { info, loading: enabled && !info && !error, error, opening, inherits, draft, setDraft, link, setLink, changed, ownerOnly, apply, applyWithin };
 }

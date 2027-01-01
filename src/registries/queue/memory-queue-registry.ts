@@ -382,14 +382,8 @@ export class MemoryQueueRegistry implements QueueRegistryIf {
   }
 
   private tryLockNext(subscriptionId: string, leaseMs: number, maxAttempts: number): QueueEntry | null {
-    let earliest = this.findClaimable(subscriptionId);
-
-    // Only on a miss, matching the PostgreSQL path: with something claimable
-    // there is no reason to walk the locked rows.
-    if (!earliest) {
-      this.reclaimExpired(subscriptionId, leaseMs, maxAttempts);
-      earliest = this.findClaimable(subscriptionId);
-    }
+    this.reclaimExpired(subscriptionId, leaseMs, maxAttempts);
+    const earliest = this.findClaimable(subscriptionId);
 
     if (!earliest) return null;
 

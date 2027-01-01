@@ -13,6 +13,7 @@
 
 import { type Access, isAdmin, linkLive, listingAccess, showAsParts } from '../../lib/access/mod.ts';
 import { MODE_HIDDEN } from '../../lib/mode/mod.ts';
+import { OLD_TIER_NAMES } from '../../registries/file/tier.ts';
 import type { NodeId } from '../../vfs/node.ts';
 import type { StoreAggregateQuery, StoreNodeQuery, StorePositionGridQuery, StoreScope } from '../../vfs/node-store.ts';
 import { NODE_TYPE_SOFTLINK } from '../../vfs/types/softlink.ts';
@@ -338,9 +339,11 @@ const listedLinkClauses = (
  * value by value: a lateral `=` lookup per value, each taking at most `limit` rows in id order,
  * then the first `limit` of them all. Its plan is an index lookup per value however many values
  * there are, where `= ANY` over a long list may be planned as a walk of the whole table.
+ *
+ * `until` ends a query in id order at that id, itself included.
  */
 export const buildQuerySql = (
-  query: StoreNodeQuery & SqlScope,
+  query: StoreNodeQuery & SqlScope & { until?: NodeId },
   nodesTable: string,
   attrsTable: string,
   hierarchyTable?: string,
@@ -351,7 +354,7 @@ export const buildQuerySql = (
   const column = 'a.attributes';
   const tables = hierarchyTable === undefined ? undefined : { nodes: nodesTable, hierarchy: hierarchyTable };
   const unscoped = query.withinId === undefined && !query.notWithinIds?.length;
-  const each = !query.orderBy && unscoped && indexed ? (query.where ?? []).findIndex((cond) => cond.op === 'in' && indexed(cond.ref)) : -1;
+  const each = !query.orderBy && unscoped && query.until === undefined && indexed ? (query.where ?? []).findIndex((cond) => cond.op === 'in' && indexed(cond.ref)) : -1;
   if (each >= 0) return buildEachSql(query, each, nodesTable, attrsTable, tables, admitted);
   const typed = query.types?.length === 1 && query.orderBy !== undefined && query.orderBy.match === undefined &&
     (query.orderBy.collation ?? 'bytes') !== 'bytes' &&
@@ -390,19 +393,38 @@ export const buildQuerySql = (
     } else {
       const id = params.bind(query.after.id);
       clauses.push(`a.node_id ${cmp} ${id}`, `n.id ${cmp} ${id}`);
+      // And the members before the cursor are dropped before their rows are looked up.
+      if (query.withinId !== undefined) clauses.push(`m.id ${cmp} ${id}`);
     }
+  }
+  if (query.until !== undefined) {
+    const id = params.bind(query.until);
+    clauses.push(`a.node_id <= ${id}`, `n.id <= ${id}`);
   }
 
   const orderBy = sortExpr ? `${sortExpr} ${dir.toUpperCase()}, n.id ${dir.toUpperCase()}` : `n.id ${dir.toUpperCase()}`;
 
-  const text = `
-    ${scope.with}
+  const rows = `
     SELECT ${rowColumns(sortExpr ?? 'NULL')}
     FROM ${scope.from}
     JOIN ${nodesTable} n ON n.id = a.node_id
-    ${clauses.length > 0 ? `WHERE ${clauses.join('\n      AND ')}` : ''}
+    ${clauses.length > 0 ? `WHERE ${clauses.join('\n      AND ')}` : ''}`;
+  const limit = params.bind(query.limit);
+
+  // `OFFSET 0` has the members' rows found before they are ordered. Without it the planner may serve
+  // the order from an index over the whole table and look for members along it, which reads the
+  // store to its end when fewer than `limit` match.
+  const text = query.withinId !== undefined
+    ? `
+    ${scope.with}
+    SELECT * FROM (${rows}
+    OFFSET 0) x
+    ORDER BY ${sortExpr ? `x.sort_value ${dir.toUpperCase()}, ` : ''}x.id ${dir.toUpperCase()}
+    LIMIT ${limit}
+  `
+    : `${rows}
     ORDER BY ${orderBy}
-    LIMIT ${params.bind(query.limit)}
+    LIMIT ${limit}
   `;
 
   return { text, values: params.values };
@@ -435,10 +457,11 @@ const buildEachSql = (query: StoreNodeQuery, each: number, nodesTable: string, a
   return { text, values: params.values };
 };
 
-/** `tierOf` in SQL, over a node `n` and its attrs: an attr counts as set when JavaScript holds its value truthy. */
+/** `tierOf` in SQL, over a node `n` and its attrs, by the tier's name now (`tierName`): an attr counts as set when JavaScript holds its value truthy. */
 const tierExpr = (column: string): string => {
   const isSet = (attr: string) => `COALESCE(${column}->'${attr}', 'null') NOT IN ('null', 'false', '0', '""')`;
-  return `COALESCE(n.tier, CASE WHEN ${isSet('sourceId')} AND NOT ${isSet('frozen')} THEN 'volatile' ELSE 'disk' END)`;
+  const renamed = Object.entries(OLD_TIER_NAMES).map(([old, now]) => `WHEN '${old}' THEN '${now}'`).join(' ');
+  return `COALESCE(CASE n.tier ${renamed} ELSE n.tier END, CASE WHEN ${isSet('sourceId')} AND NOT ${isSet('frozen')} THEN 'volatile' ELSE 'safe' END)`;
 };
 
 /**
@@ -569,6 +592,12 @@ export const buildScopeSizeSql = (rootId: NodeId, cap: number, tables: TreeTable
     FROM (SELECT 1 FROM tree t JOIN ${tables.hierarchy} h ON h.parent_id = t.id LIMIT $2) members
   `,
   values: [[rootId], cap],
+});
+
+/** The id of the `count`th row after the id `after`, in id order; no row when fewer are left. */
+export const buildIdAheadSql = (after: NodeId | undefined, count: number, attrsTable: string): SqlQuery => ({
+  text: `SELECT node_id AS id FROM ${attrsTable} WHERE node_id > $1 ORDER BY node_id OFFSET $2 LIMIT 1`,
+  values: [after ?? '', count - 1],
 });
 
 /**

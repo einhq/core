@@ -2,11 +2,9 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { basename, dirname, resolve } from '@std/path';
 import { chmodToMode } from '../../../../lib/mode/mod.ts';
 import { NodePropsCreate } from '../../../../vfs/mod.ts';
-import type { FileTier } from '../../../../registries/file/types.ts';
+import { FILE_TIERS, isFileTier, tierName } from '../../../../registries/file/tier.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
-
-const FILE_TIERS: FileTier[] = ['disk', 'volatile', 'db'];
 
 export const mknode = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
@@ -56,10 +54,11 @@ export const mknode = async (cmd: Command): CmdReturn => {
 
   try {
     if (flagsTier !== undefined) {
-      if (!FILE_TIERS.includes(flagsTier as FileTier)) {
-        throw new Error(`invalid tier '${flagsTier}', expected ${FILE_TIERS.join(', ')}`);
+      const tier = tierName(flagsTier);
+      if (!isFileTier(tier)) {
+        throw new Error(`invalid tier '${flagsTier}', expected ${Object.keys(FILE_TIERS).join(', ')}`);
       }
-      props.tier = flagsTier as FileTier;
+      props.tier = tier;
     }
 
     if (flagsAttrsS?.length > 0) {
@@ -279,7 +278,7 @@ mknode.spec = {
     {
       name: 'tier',
       type: 'string' as const,
-      description: "storage tier for a file's bytes: disk, volatile or db; fixed once created",
+      description: "storage tier for a file's bytes: safe, volatile or db; `tier-move` changes it later",
     },
     {
       name: 'as',

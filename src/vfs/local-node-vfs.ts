@@ -14,6 +14,7 @@ import { keepBelow } from '../lib/access/words-below.ts';
 import { COMMENTS_DIR, isKeptComment, keepsWords, keptAccess, keptChange, unkeptAccess } from '../lib/comments/kept.ts';
 import { DEV_PATH, isTrashPath } from '../lib/paths.ts';
 import type { RelationAttrs } from '../lib/api/relation.ts';
+import type { EntryAttrs } from '../lib/trash/mod.ts';
 import { isAdmin, isVisitor, listingAccess, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 import { asksWithheld, readsAsAccount, shownTo, withholdsAttrs, withoutLinkGrant } from '../lib/access/visitor-attrs.ts';
 import { IdLockManager } from '../lib/async/mod.ts';
@@ -41,11 +42,11 @@ import {
   PoolSweepResult,
 } from '../registries/pool/mod.ts';
 import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry, QueueRegistryIf } from '../registries/queue/types.ts';
-import { tierOf } from '../registries/file/tier.ts';
+import { type FileTier, mayBeLost, tierOf, tierOfNew } from '../registries/file/tier.ts';
 import { TieredFileRegistry } from '../registries/file/tiered-file-registry.ts';
 import type { FileRegistryIf, FileStat, FileStatX } from '../registries/file/types.ts';
 import { modeFlags, ResourceHandleIf, ResourceMode, ResourceNotFoundError, ResourceStat } from '../registries/types.ts';
-import { VfsEventEmitter, type WalkedPath } from '../vfs/event-emitter.ts';
+import { type ChangedLink, VfsEventEmitter, type WalkedLeg, type WalkedPath } from '../vfs/event-emitter.ts';
 import { SizeTrackingHandle } from '../vfs/size-tracking-handle.ts';
 import { type ContentChange, ContentChanges } from './content-changes.ts';
 import { ContentWriteHandle } from './content-write-handle.ts';
@@ -59,6 +60,7 @@ import { NODE_TYPE_SOFTLINK } from './types/softlink.ts';
 import { NODE_TYPE_STREAM } from './types/stream.ts';
 import { NODE_TYPE_LOG } from './types/log.ts';
 import { DeviceWriteHandle } from './device-write-handle.ts';
+import { assertEntryName, isEntryName } from './entry-name.ts';
 import {
   accessDenied,
   assertAccess,
@@ -85,6 +87,7 @@ import {
   NodeAlreadyExistsError,
   NodeBackendUnhealthyError,
   NodeBusyError,
+  NodeBytesHeldError,
   NodeFrozenError,
   NodeHoldsHiddenError,
   NodeInvalidOperationError,
@@ -107,9 +110,11 @@ import type {
   StorageDelete,
   StoredPath,
   StoreNodeQuery,
+  TierMove,
   Transaction,
 } from './node-store.ts';
-import type { NodeVFS } from './node-vfs.ts';
+import type { MovedToTier, MoveToTierOptions, NodeVFS } from './node-vfs.ts';
+import { TierMoves } from './tier-moves.ts';
 import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeProps, NodeType } from './node.ts';
 import {
   type AggregateBucket,
@@ -389,6 +394,14 @@ const movedPath = <M extends { from: NodePath; to: NodePath }>(moves: M[]): (pat
   };
 };
 
+/** Assert every name in `specs`, at every depth, before any of it is written. */
+const assertSpecNames = (specs: NodeTreeSpec<NodeAttrs>[]): void => {
+  for (const spec of specs) {
+    assertEntryName(spec.name);
+    if (spec.children) assertSpecNames(spec.children);
+  }
+};
+
 /** Where the root of the store a move is in stands in the caller's paths, which `from` is one of: `''` for the root itself. */
 const rootOf = (move: PlannedMove): NodePath => move.from.slice(0, move.from.length - join(move.fromParent.vfsAbsPath, move.fromName).length);
 
@@ -428,9 +441,11 @@ type Mutation = {
     previousNode?: Node<T>,
     uid?: UserId,
     fromPath?: NodePath,
+    /** Tell those who subscribe here alone, and put nothing on the router. */
+    unpublished?: boolean,
   ): void;
   /** Tell that a node was given the further name `path`, or lost it and has others: no event names it. */
-  linkChanged(path: NodePath): void;
+  linkChanged(path: NodePath, id: NodeId): void;
   /**
    * Run `work` once the transaction has committed, still under the operation's
    * locks. For registry storage, whose calls take their own pool connection:
@@ -474,6 +489,8 @@ export const changedAccessProps = (before: NodeProps, after: NodeProps): string[
 type WalkOptions = NodeResolveOptions & {
   /** Told the path the walk goes on with, each time it follows a softlink. */
   onFollow?: (path: NodePath) => void;
+  /** Told each node the walk reaches, in the VFS holding it, and the names left to walk from there. */
+  onReach?: (vfs: LocalNodeVFS, id: NodeId, rest: string[]) => void;
 };
 
 type LocalNodeVfsOptions = {
@@ -497,10 +514,12 @@ export class LocalNodeVFS implements NodeVFS {
   private rewriteLocks = new IdLockManager();
   /** By node id, the changes of files' content under way. */
   private contentChanges = new ContentChanges();
+  /** The moves of files' bytes to another storage tier under way. */
+  private tierMoves = new TierMoves();
   /** Mounted into another VFS, which publishes this one's events under their absolute paths. */
   private mounted = false;
   /** While mounted in a LocalNodeVFS, passes it the names hard links gave and lost here. */
-  private relayChangedLinks?: (paths: NodePath[]) => Promise<void>;
+  private relayChangedLinks?: (links: ChangedLink[]) => Promise<void>;
   /** Writes under way, each settled once its after-commit work is done; `dispose` waits for them. */
   private inFlight = new Set<Promise<unknown>>();
   /** Set by `dispose`: no write starts after it. */
@@ -568,7 +587,7 @@ export class LocalNodeVFS implements NodeVFS {
     /** The containers this write has announced a change of membership for, by event type and path. */
     const containers = new Set<string>();
 
-    const emit: Mutation['emit'] = (type, path, node, previousNode, uid, fromPath) => {
+    const emit: Mutation['emit'] = (type, path, node, previousNode, uid, fromPath, unpublished) => {
       // A container's membership changing is one fact, however many children the write moved.
       if (type === 'child-attached' || type === 'child-detached') {
         const key = `${type} ${path}`;
@@ -582,14 +601,15 @@ export class LocalNodeVFS implements NodeVFS {
         node,
         previousNode,
         ...(fromPath !== undefined ? { fromPath } : {}),
+        ...(unpublished ? { unpublished } : {}),
         timestamp: Date.now(),
         uid: uid ?? 0,
       });
     };
 
-    const changedLinks: NodePath[] = [];
-    const linkChanged: Mutation['linkChanged'] = (path) => {
-      changedLinks.push(path);
+    const changedLinks: ChangedLink[] = [];
+    const linkChanged: Mutation['linkChanged'] = (path, id) => {
+      changedLinks.push({ path, id });
     };
 
     // Whether a write leaves a trail is the store's call: pg always keeps one,
@@ -719,7 +739,7 @@ export class LocalNodeVFS implements NodeVFS {
    *
    * @param changedLinks The names `Mutation.linkChanged` was told of.
    */
-  private async deliverEvents(events: NodeEvent[], changedLinks: NodePath[]): Promise<void> {
+  private async deliverEvents(events: NodeEvent[], changedLinks: ChangedLink[]): Promise<void> {
     const held = heldDeliveries.getStore();
     if (held) {
       held.push(() => this.deliverEvents(events, changedLinks));
@@ -743,14 +763,14 @@ export class LocalNodeVFS implements NodeVFS {
     if (changedLinks.length > 0) await this.deliverChangedLinks(changedLinks);
   }
 
-  /** Have the subscriptions whose path passes one of `paths` followed again, here and in the VFS this one is mounted in. */
-  private async deliverChangedLinks(paths: NodePath[]): Promise<void> {
+  /** Have the subscriptions whose path passes one of `links` followed again, here and in the VFS this one is mounted in. */
+  private async deliverChangedLinks(links: ChangedLink[]): Promise<void> {
     try {
-      await this.eventEmitter.linksChanged(paths);
+      await this.eventEmitter.linksChanged(links);
     } catch (error) {
-      logger.error('changed links not delivered', { error, paths });
+      logger.error('changed links not delivered', { error, links });
     }
-    await this.relayChangedLinks?.(paths);
+    await this.relayChangedLinks?.(links);
   }
 
   // ===== Identity (delegated to backend) =====
@@ -785,6 +805,7 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     await this.finishStorageDeletes();
+    await this.finishTierMoves();
     await this.describeFinished();
     await this.recordUnowned();
   }
@@ -1127,7 +1148,7 @@ export class LocalNodeVFS implements NodeVFS {
         });
         this.mountSubscriptions.set(vfs, subscription);
         if (vfs instanceof LocalNodeVFS) {
-          vfs.relayChangedLinks = (paths) => this.deliverChangedLinks(paths.map((path) => join(mountPath, path)));
+          vfs.relayChangedLinks = (links) => this.deliverChangedLinks(links.map(({ path, id }) => ({ path: join(mountPath, path), id })));
         }
       }
 
@@ -1447,12 +1468,13 @@ export class LocalNodeVFS implements NodeVFS {
    *
    * `reached` says the store's reach admits `access` to every id. A node with a single path is
    * then open along it, since that path is the only one its reach was made from; only the
-   * ancestors of nodes linked more than once are read.
+   * ancestors of nodes linked more than once are read. `trashed` keeps the paths in a trash too.
    */
-  private async pathsIn(access: Access, ids: NodeId[], reached = false): Promise<{ open: Map<NodeId, ResolvedPath[]>; held: Set<NodeId> }> {
+  private async pathsIn(access: Access, ids: NodeId[], { reached = false, trashed = false } = {}): Promise<{ open: Map<NodeId, ResolvedPath[]>; held: Set<NodeId> }> {
     const result = new Map<NodeId, ResolvedPath[]>();
     const held = new Set<NodeId>();
     if (ids.length === 0) return { open: result, held };
+    const offered = (path: NodePath) => trashed || !isTrashPath(path);
 
     if (!this.store.resolvePaths) {
       for (const id of new Set(ids)) {
@@ -1464,7 +1486,7 @@ export class LocalNodeVFS implements NodeVFS {
         }
         held.add(id);
         // The walk has no parent id to offer; use the node's own, as `resolveIdEntries` always has.
-        const paths = entries.filter((entry) => !isTrashPath(entry.vfsAbsPath)).map((entry) => ({ path: entry.vfsAbsPath, parentId: entry.id }));
+        const paths = entries.filter((entry) => offered(entry.vfsAbsPath)).map((entry) => ({ path: entry.vfsAbsPath, parentId: entry.id }));
         if (paths.length > 0) result.set(id, paths);
       }
       return { open: result, held };
@@ -1474,7 +1496,7 @@ export class LocalNodeVFS implements NodeVFS {
     const strip = ({ path, parentId }: StoredPath): ResolvedPath => ({ path, parentId });
     for (const [id, paths] of resolved) {
       held.add(id);
-      const live = paths.filter((path) => !isTrashPath(path.path));
+      const live = paths.filter((path) => offered(path.path));
       // Counted with the trash: reach may admit a node through a trashed path alone.
       if (reached && paths.length === 1) {
         if (live.length === 1) result.set(id, live.map(strip));
@@ -1648,15 +1670,17 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * `event` as `access` may hear of it, or undefined when it cannot reach what it is about. A
-   * softlink's asks that the folder it is in may be listed too (see `keepListed`), and does not say
-   * where the link was moved from when that folder may not be.
+   * softlink's asks that the folder it is in may be listed too (see `keepListed`). Where a node was
+   * moved from is left out when `access` could not have heard of it there.
    */
   private async eventHeardBy(access: Access, event: NodeEvent): Promise<NodeEvent | undefined> {
     if (!(await this.pathReachable(access, event.path))) return undefined;
-    if (event.node.type !== NODE_TYPE_SOFTLINK || bypassesAccess(access)) return event;
+    if (bypassesAccess(access)) return event;
+    const softlink = event.node.type === NODE_TYPE_SOFTLINK;
     const folder = dirname(event.path);
-    if (!(await this.mayList(access, folder))) return undefined;
-    if (event.fromPath === undefined || dirname(event.fromPath) === folder || await this.mayList(access, dirname(event.fromPath))) return event;
+    if (softlink && !(await this.mayList(access, folder))) return undefined;
+    if (event.fromPath === undefined || dirname(event.fromPath) === folder) return event;
+    if (await (softlink ? this.mayList(access, dirname(event.fromPath)) : this.pathReachable(access, event.fromPath))) return event;
     const { fromPath: _, ...rest } = event;
     return rest;
   }
@@ -1991,7 +2015,7 @@ export class LocalNodeVFS implements NodeVFS {
    * attrs from a visitor (`VISITOR_ATTRS_ATTR`) is no answer to a query by such attrs, which would tell them.
    * A softlink is an answer only where the caller may list the folder it is in (`keepListed`).
    */
-  private async queryStore(access: Access, query: StoreNodeQuery): Promise<NodeQueryEntry[]> {
+  private async queryStore(access: Access, { trashed, ...query }: StoreNodeQuery & Pick<NodeQuery, 'trashed'>): Promise<NodeQueryEntry[]> {
     const entries: NodeQueryEntry[] = [];
     if (!this.store.queryNodes || query.limit <= 0) return entries;
 
@@ -2007,10 +2031,10 @@ export class LocalNodeVFS implements NodeVFS {
       const readable = rows.filter((row) => verifyAccess(access, row.node.props, 'r') && !(asksKept && withholdsAttrs(access, row.node)));
 
       // One batched resolution for the whole batch rather than a walk per row.
-      const { open } = await this.pathsIn(access, readable.map((row) => row.node.id), reached);
+      const { open } = await this.pathsIn(access, readable.map((row) => row.node.id), { reached, trashed });
       await this.keepListed(access, readable.map((row) => row.node), open);
       for (const row of readable) {
-        // No reachable path (in a trash, behind a directory the caller cannot pass) drops the row.
+        // No reachable path (in a trash unless asked for, behind a directory the caller cannot pass) drops the row.
         for (const resolved of open.get(row.node.id) ?? []) {
           entries.push({ id: row.node.id, absPath: resolved.path, node: shownTo(access, row.node), sortValue: row.sortValue });
         }
@@ -2066,6 +2090,7 @@ export class LocalNodeVFS implements NodeVFS {
   private async findLinksIn(access: Access, wanted: NodePath[], limit: number, under: boolean, opts: FindLinksOptions): Promise<LinkEntry[]> {
     const entries: LinkEntry[] = [];
     if (wanted.length === 0 || limit <= 0) return entries;
+    const pathsOf = async (links: Node[]) => (await this.pathsIn(access, links.map((link) => link.id), { trashed: opts.trashed })).open;
 
     const find = under ? this.store.findSoftlinksUnder?.bind(this.store) : this.store.findSoftlinks?.bind(this.store);
     if (find) {
@@ -2075,7 +2100,7 @@ export class LocalNodeVFS implements NodeVFS {
         const links = await find(wanted, asked);
         const readable = links.filter((link) => verifyAccess(access, link.props, 'r'));
 
-        const resolved = await this.resolveIdEntries(access, readable.map((link) => link.id));
+        const resolved = await pathsOf(readable);
         if (opts.listed) await this.keepListed(access, readable, resolved);
 
         const found = readable.flatMap((link) =>
@@ -2094,18 +2119,18 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     // A relative link points wherever its directory says, so it is resolved against each path it
-    // has here, and found by what it resolves to.
+    // has here, one in a trash against the path it was trashed from, and found by what it resolves to.
     const relative = this.store.findRelativeSoftlinks
       ? (await this.store.findRelativeSoftlinks(RELATIVE_LINK_LIMIT)).filter((link) => link.props.softlink && verifyAccess(access, link.props, 'r'))
       : [];
     if (relative.length > 0) {
       const exact = new Set(wanted);
       const points = (target: NodePath) => under ? wanted.some((path) => isPathWithin(target, path)) : exact.has(target);
-      const resolved = await this.resolveIdEntries(access, relative.map((link) => link.id));
+      const resolved = await pathsOf(relative);
       if (opts.listed) await this.keepListed(access, relative, resolved);
       for (const link of relative) {
         for (const entry of resolved.get(link.id) ?? []) {
-          const target = join(dirname(entry.path), link.props.softlink!);
+          const target = join(dirname(await this.untrashedPath(access, entry.path)), link.props.softlink!);
           if (points(target)) entries.push({ id: link.id, absPath: entry.path, parentId: entry.parentId, target, node: shownTo(access, link) });
         }
       }
@@ -2122,6 +2147,27 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     return entries.slice(0, limit);
+  }
+
+  /**
+   * The path a restore would give what is at `path` in a trash, as the entry holding it says
+   * (`EntryAttrs`): in the folder it came from, where that is now, else where it was. `path` itself
+   * outside a trash, and where no entry `access` may read says. The trash is its user's to write, so
+   * an entry may say anything.
+   */
+  private async untrashedPath(access: Access, path: NodePath): Promise<NodePath> {
+    if (!isTrashPath(path)) return path;
+    // `/home/<user>/.trash/<entry>/<name>/…`, or `…/.trash/<batch>/<entry>/<name>/…`.
+    const names = path.split('/');
+    for (let depth = 5; depth <= 6 && depth < names.length; depth++) {
+      const entry = await this.get<{ [K in keyof EntryAttrs]: unknown }>(access, names.slice(0, depth).join('/')).catch(() => undefined);
+      const { origPath, origParentId } = entry?.attrs ?? {};
+      if (typeof origPath !== 'string' || !origPath) continue;
+      const folders = typeof origParentId === 'string' ? (await this.pathsIn(access, [origParentId])).open.get(origParentId) ?? [] : [];
+      const moved = folders.length > 0 && !folders.some((folder) => folder.path === dirname(origPath));
+      return join(moved ? join(folders[0].path, basename(origPath)) : origPath, ...names.slice(depth + 1));
+    }
+    return path;
   }
 
   async ensureAttrIndexes(access: Access, indexes: IndexDecl[]): Promise<void> {
@@ -2310,15 +2356,54 @@ export class LocalNodeVFS implements NodeVFS {
 
   /** What resolving `path` walks through and leads to, as far as `access` gets. */
   private async walkPath(access: Access, path: NodePath): Promise<WalkedPath> {
-    const paths = [this.normalizePath(path)];
+    /** The last node reached in each VFS along one path, and what was left to walk. */
+    type Reached = Map<LocalNodeVFS, { id: NodeId; rest: string[] }>;
+    const walked: { path: NodePath; reached: Reached }[] = [{ path: this.normalizePath(path), reached: new Map() }];
+    let id: NodeId | undefined;
     try {
-      const { id } = await this.resolvePathInternal(access, path, 0, { onFollow: (next) => paths.push(next) });
-      return { paths, id };
+      const entry = await this.resolvePathInternal(access, path, 0, {
+        onFollow: (next) => walked.push({ path: this.normalizePath(next), reached: new Map() }),
+        onReach: (vfs, id, rest) => walked[walked.length - 1].reached.set(vfs, { id, rest }),
+      });
+      id = entry.id;
     } catch (error) {
       // It leads nowhere yet, or nowhere `access` may go; the walk so far says where it would.
       logger.debug('softlinks followed to a path that does not resolve', { path, error });
-      return { paths };
     }
+
+    const passed = new Set<NodeId>();
+    const legs: WalkedLeg[] = [];
+    for (const { path, reached } of walked) {
+      const names = new Set([path]);
+      for (const [vfs, { id, rest }] of reached) {
+        for (const name of await this.namesIn(vfs, id)) {
+          names.add(join(name.path, ...rest));
+          for (const ancestor of name.ancestors) passed.add(ancestor);
+        }
+        passed.add(id);
+      }
+      legs.push({ path, names: [...names] });
+    }
+    return { legs, passed, ...(id !== undefined ? { id } : {}) };
+  }
+
+  /**
+   * Every path of a node of `vfs`, this VFS or one mounted in it, as this VFS's events give them,
+   * whoever may know of them. None when its store cannot tell, or is away.
+   */
+  private async namesIn(vfs: LocalNodeVFS, id: NodeId): Promise<StoredPath[]> {
+    if (vfs === this) {
+      try {
+        return (await this.store.resolvePaths?.([id]))?.get(id) ?? [];
+      } catch (error) {
+        logger.warn('the names of a followed node were not read', { id, error });
+        return [];
+      }
+    }
+    const mount = this.mountHolding(vfs);
+    if (!(mount?.vfs instanceof LocalNodeVFS)) return [];
+    const mountPath = mount.point.absPath || mount.point.vfsAbsPath;
+    return (await mount.vfs.namesIn(vfs, id)).map((name) => ({ ...name, path: join(mountPath, name.path) }));
   }
 
   private async resolvePathInternal(
@@ -2360,6 +2445,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (rootEntry.vfs === this) {
       const segments = normalizedPath.split('/').filter(Boolean);
       let accumulatedPath = '';
+      opts?.onReach?.(this, this.rootId, segments);
 
       // The whole path in one recursive descent where the store can do it. This
       // only fetches the nodes — every per-level check below still runs in
@@ -2394,6 +2480,7 @@ export class LocalNodeVFS implements NodeVFS {
         if (!child) {
           throw new NodeNotFoundError(normalizedPath);
         }
+        opts?.onReach?.(this, child.id, segments.slice(i + 1));
 
         // `readmount` keeps only the last segment's mount; a forced one (`!`) keeps them all
         if (!readmount || (!forcereadmount && i < segments.length - 1)) {
@@ -3106,6 +3193,7 @@ export class LocalNodeVFS implements NodeVFS {
       return await entry.vfs.create<T>(access, type, entry, name, opts);
     }
 
+    assertEntryName(name);
     const newNodePath = join(entry.vfsAbsPath, name);
 
     // `ensure` is nearly always a hit — a caller making sure the directory it
@@ -3180,6 +3268,7 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     if (specs.length === 0) return [];
+    assertSpecNames(specs);
 
     return await this.withTransaction([entry.id], async (mut) => {
       const parent = await this.entryNode(entry, mut.tx);
@@ -3262,7 +3351,10 @@ export class LocalNodeVFS implements NodeVFS {
       // since the file's owner could not show it again.
       const scratch = (parent.props.mode & (MODE_STICKY | 0o002)) === (MODE_STICKY | 0o002);
       const gid = scratch ? access.gid : parent.props.gid;
+      const isStored = spec.type === NODE_TYPE_FILE && !spec.props?.softlink && !this.store.pathAddressed;
+      const tier = isStored ? tierOfNew(join(parentEntry.absPath || parentEntry.vfsAbsPath, spec.name), spec.attrs) : undefined;
       const props: NodePropsCreate = storedProps({
+        ...(tier ? { tier } : {}),
         mode: (scratch ? 0o700 : modeUnder(parent.props.mode)) & ~(access.umask ?? 0),
         uid: scratch ? access.uid : fileOwner ?? access.uid,
         gid,
@@ -3413,7 +3505,7 @@ export class LocalNodeVFS implements NodeVFS {
     try {
       for await (const entry of entries) {
         if (failed) break;
-        if (entry.path.split('/').some((name) => name === '' || name === '.' || name === '..')) {
+        if (!entry.path.split('/').every(isEntryName)) {
           throw new NodeInvalidOperationError(`not a path within the directory: ${entry.path}`);
         }
         if (entry.type === 'directory') {
@@ -3920,7 +4012,7 @@ export class LocalNodeVFS implements NodeVFS {
     assertModeAllowed(access, node.id, node.props, props);
 
     // An update never changes the storage tier: the bytes physically live on
-    // their tier, so changing it alone strands them (`moveToDisk` moves both).
+    // their tier, so changing it alone strands them (`moveToTier` moves both).
     // Re-sending the identical value is a no-op so callers may resend props.
     if (props?.tier !== undefined && props.tier !== node.props.tier) {
       throw new NodeTierImmutableError(node.id);
@@ -3929,7 +4021,7 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * The props an update writes: `props`, and for a file with content whose new `sourceId` or
-   * `frozen` would have it looked for on another tier, the disk tier, where its bytes are put unless
+   * `frozen` would have it looked for on another tier, the safe tier, where its bytes are put unless
    * they are there. So a version whose `frozen` mark is lifted stays with the originals, and a
    * rendition that is frozen, or no longer says what it was made from, comes to them, since nothing
    * makes it again. The update is refused when the content cannot be kept. Called last of an
@@ -3945,13 +4037,13 @@ export class LocalNodeVFS implements NodeVFS {
     const { size, sha256, lostAt } = node.attrs as Partial<FileAttrs>;
     try {
       if (lostAt && !size) throw new Error('its bytes are gone, and it waits to be made again');
-      if (!await reg.settleOnDisk(node.id, before, after, { size: Number(size ?? 0), sha256 })) return props;
+      if (!await reg.settleOnSafe(node.id, before, after, { size: Number(size ?? 0), sha256 })) return props;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new NodeInvalidOperationError(`the content of ${node.id} cannot be put with the originals, so it is not changed: ${reason}`);
     }
     mut.afterCommit(() => reg.dropVolatile(node.id).catch((error) => logger.error('removing moved bytes from the volatile tier failed', { error, nodeId: node.id })));
-    return { ...props, tier: 'disk' };
+    return { ...props, tier: 'safe' };
   }
 
   /**
@@ -4047,6 +4139,8 @@ export class LocalNodeVFS implements NodeVFS {
     newName: string,
     opts?: NodeResolveOptions & { failIfExists?: boolean },
   ): Promise<Node<T>> {
+    assertEntryName(newName);
+
     const oldParentEntry = await this.resolveEntry(access, oldParentRef, { follow: opts?.follow, write: true });
     const newParentEntry = newParentRef === oldParentRef
       ? oldParentEntry
@@ -4295,6 +4389,9 @@ export class LocalNodeVFS implements NodeVFS {
     failIfExists?: boolean,
     guard?: (node: Node) => void,
   ): Promise<Node<T>> {
+    // The source is found by its path, which for any other name leads to another node.
+    assertEntryName(oldName, oldParentEntry.absPath || oldParentEntry.vfsAbsPath);
+
     const oldParent = await oldParentEntry.vfs.get(access, oldParentEntry.vfsAbsPath);
     assertAccess(access, oldParent, 'w');
     assertAccess(access, oldParent, 'x');
@@ -4437,6 +4534,7 @@ export class LocalNodeVFS implements NodeVFS {
         } else {
           ends = move;
         }
+        assertEntryName(ends.toName);
 
         this.assertMountWritable(ends.fromParent);
         this.assertMountWritable(ends.toParent);
@@ -4954,6 +5052,8 @@ export class LocalNodeVFS implements NodeVFS {
     name: string,
     opts?: NodeResolveOptions,
   ): Promise<Node<T>> {
+    assertEntryName(name);
+
     const entry = await this.resolveEntry(access, ref, opts);
     const parentEntry = await this.resolveEntry(access, parentRef, { follow: opts?.follow, write: true });
 
@@ -5016,7 +5116,7 @@ export class LocalNodeVFS implements NodeVFS {
     // no `created` event, so a consumer bound to the container's type is the only
     // one that can see it — which is what makes carrying the parent the useful half.
     mut.emit('child-attached', parentEntry.vfsAbsPath, parent, undefined, access.uid);
-    mut.linkChanged(join(parentEntry.vfsAbsPath, name));
+    mut.linkChanged(join(parentEntry.vfsAbsPath, name), entry.id);
     mut.audit(access, { op: 'link', node: linkedNode, path: join(parentEntry.vfsAbsPath, name) });
 
     return linkedNode;
@@ -5321,7 +5421,7 @@ export class LocalNodeVFS implements NodeVFS {
       mut.emit('child-detached', item.parent.vfsAbsPath, item.parentNode, undefined, access.uid);
 
       if (!deleted.has(item.childId) || lastName.get(item.childId) !== item.index) {
-        mut.linkChanged(path);
+        mut.linkChanged(path, item.childId);
         mut.audit(access, { op: 'unlink', node: item.node, path });
         continue;
       }
@@ -5433,7 +5533,7 @@ export class LocalNodeVFS implements NodeVFS {
     // addressed by id, not by the path that just went. The store lowered the
     // link count with the edge.
     if (newCount > 0) {
-      mut.linkChanged(join(parentEntry.vfsAbsPath, childInfo.name));
+      mut.linkChanged(join(parentEntry.vfsAbsPath, childInfo.name), nodeId);
       mut.audit(access, { op: 'unlink', node, path });
       return true;
     }
@@ -5789,6 +5889,8 @@ export class LocalNodeVFS implements NodeVFS {
     opts: CopyOptions | undefined,
     depth: number,
   ): Promise<CopyPlan> {
+    assertEntryName(name);
+
     const maxDepth = opts?.maxDepth ?? 100;
 
     if (depth > maxDepth) {
@@ -5811,6 +5913,7 @@ export class LocalNodeVFS implements NodeVFS {
       if (listed.length < count) throw new NodeAccessDeniedError(sourcePath, 'r');
 
       for (const child of listed) {
+        assertEntryName(child.name, sourcePath);
         children.push(await this.planCopy(access, child.node, join(sourcePath, child.name), sourceVfs, child.name, opts, depth + 1));
       }
     }
@@ -5825,7 +5928,7 @@ export class LocalNodeVFS implements NodeVFS {
    * sets the source's mode and frozen state afterwards.
    *
    * What was made from a node it is below is of that node's copy. A version, whose bytes are its own,
-   * and a rendition copied without its file, which nothing makes again, are put on the disk tier, as
+   * and a rendition copied without its file, which nothing makes again, are put on the safe tier, as
    * is what has its bytes there already: by their `sourceId` alone they would be on the volatile one, whose
    * files are made again.
    *
@@ -5847,8 +5950,8 @@ export class LocalNodeVFS implements NodeVFS {
     const derived = plan.node.type === NODE_TYPE_FILE && isDerivedFile(attrs);
     const from = derived ? written.findLast((above) => above.source.id === attrs.sourceId && path.startsWith(`${above.path}/`))?.copy : undefined;
     if (from) attrs.sourceId = from.id;
-    const isKept = derived && (frozen || !from || plan.node.props.tier === 'disk' ||
-      (sourceVfs instanceof LocalNodeVFS && (await sourceVfs.contentOpts(plan.node)).tier === 'disk'));
+    const isKept = derived && (frozen || !from || plan.node.props.tier === 'safe' ||
+      (sourceVfs instanceof LocalNodeVFS && (await sourceVfs.contentOpts(plan.node)).tier === 'safe'));
 
     const copy = await destVfs.create(access, plan.node.type, destParentPath, plan.name, {
       // The group comes from the destination, as for any create.
@@ -5856,7 +5959,7 @@ export class LocalNodeVFS implements NodeVFS {
         mode: plan.node.props.mode | 0o200 | (plan.children.length > 0 ? 0o100 : 0),
         uid: access.uid,
         softlink: plan.node.props.softlink,
-        ...(isKept ? { tier: 'disk' as const } : {}),
+        ...(isKept ? { tier: 'safe' as const } : {}),
       },
       attrs,
     });
@@ -5864,7 +5967,7 @@ export class LocalNodeVFS implements NodeVFS {
 
     // Only byte-content node types carry content over; queue and log copy semantics are undefined
     if (CONTENT_COPY_TYPES.has(plan.node.type)) {
-      const isMadeAgain = from !== undefined && tierOf(this.tierOpts(copy)) === 'volatile';
+      const isMadeAgain = from !== undefined && mayBeLost(tierOf(this.tierOpts(copy)));
       const { size, lostAt, lostSize } = plan.node.attrs as FileAttrs;
       let lost: FileAttrs | undefined;
       try {
@@ -5888,9 +5991,9 @@ export class LocalNodeVFS implements NodeVFS {
     }
   }
 
-  /** Whether `node` is a file of the volatile tier whose bytes are on no tier. */
+  /** Whether `node` is a file whose bytes may be lost, and are on no tier. */
   private async isLost(access: Access, node: Node, vfs: NodeVFS): Promise<boolean> {
-    if (!this.isVolatile(node)) return false;
+    if (node.type !== NODE_TYPE_FILE || !mayBeLost(tierOf(this.tierOpts(node)))) return false;
     const stat = (await vfs.statMany(access, [node.id])).get(node.id);
     return stat?.status === 'rejected' && stat.reason instanceof ResourceNotFoundError;
   }
@@ -5962,6 +6065,7 @@ export class LocalNodeVFS implements NodeVFS {
     }
 
     if (entry.vfs === this) {
+      const tierCount = this.tierMoves.count;
       // Check access to the file based on the open mode
       const node = await this.entryNode(entry, opts?.tx);
 
@@ -6042,10 +6146,9 @@ export class LocalNodeVFS implements NodeVFS {
       const endpoint = (node.type === NODE_TYPE_LOG || node.type === 'track') && DEVICE_ENDPOINT_RE.test(entry.vfsAbsPath);
       const opened = endpoint && mode.includes('w') ? mode.replace('w', 'a') as ResourceMode : mode;
 
-      const routing = await this.contentOpts(node);
-      if (writes && node.type === NODE_TYPE_FILE) return await this.openFileToWrite(access, entry, node, id, routing, opened);
+      if (writes && node.type === NODE_TYPE_FILE) return await this.openFileToWrite(access, entry, node, id, tierCount, opened);
 
-      const handle = await reg.open(id, routing as any, opened);
+      const handle = await this.whereKept(node, (routing) => reg.open(id, routing as any, opened));
 
       // A position's shape is registry content with no attr describing it, so
       // the node is touched after the write to give subscribers an `updated`
@@ -6093,15 +6196,23 @@ export class LocalNodeVFS implements NodeVFS {
    *
    * The registry notes the file before the open empties it, until the close is recorded: a stop in
    * between has the next `initialize` record what the file holds.
+   *
+   * @param read The node as it was read when `tierMoves.count` was `tierCount`: read again when a move of
+   * its bytes may have come in between, as what is written on the tier they have left is lost
    */
-  private async openFileToWrite(access: Access, entry: NodeEntry, node: Node, id: string, routing: NodeAttrs, mode: ResourceMode): Promise<ResourceHandleIf> {
+  private async openFileToWrite(access: Access, entry: NodeEntry, read: Node, id: string, tierCount: number, mode: ResourceMode): Promise<ResourceHandleIf> {
     const reg = this.regs.file!;
     const path = entry.vfsAbsPath;
-    const change = this.beginChange(node.id);
+    const change = this.beginChange(read.id);
+    let node = read;
+    let routing = this.tierOpts(read);
     let handle: ResourceHandleIf;
     // What the file holds is to be read back and recorded at the close, unless a flush does it before
     let isOwed = false;
     try {
+      await this.tierMoves.over(read.id);
+      if (this.tierMoves.count !== tierCount && !this.store.pathAddressed) node = await this.entryNode(entry);
+      routing = await this.contentOpts(node);
       const noted = this.store.pathAddressed ? undefined : await reg.noteWrite?.(id, routing);
       isOwed = noted?.isOverdue ?? false;
       await change.note(noted?.settle);
@@ -6117,13 +6228,13 @@ export class LocalNodeVFS implements NodeVFS {
     const grows = modeFlags(mode).append && startSize > 0;
     let hasWritten = false;
     return new SizeTrackingHandle(handle, {
-      onFlush: ({ size, sha256, head, final }) =>
+      onFlush: ({ size, sha256, head, final, unsynced }) =>
         this.recordChange(change, async () => {
           const isRead = change.shared && !this.store.pathAddressed;
           isOwed = isRead && !final;
           hasWritten = true;
           // An append is not read back, however large the file (see SizeTrackingHandle)
-          const content = isRead ? await this.readContent(reg, id, routing, final && !grows) : { size, sha256, head };
+          const content = isRead ? await this.readContent(reg, id, routing, final && !grows && !unsynced) : { size, sha256, head };
           return await this.describeContent(access, path, node, content);
         }),
       onClosed: async (complete) => {
@@ -6134,6 +6245,32 @@ export class LocalNodeVFS implements NodeVFS {
         await change.end(complete || await this.isGone(node.id));
       },
     }, startSize);
+  }
+
+  async holdForWriting(access: Access, ref: NodeReference, opts?: NodeResolveOptions): Promise<{ path?: string; release(): Promise<void> }> {
+    const entry = await this.resolveEntry(access, ref, { ...opts, write: true });
+    this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.holdForWriting(access, entry, opts);
+
+    const reg = this.regs.file;
+    const read = await this.entryNode(entry);
+    assertAccess(access, read, 'w');
+    if (read.attrs.frozen) throw new NodeFrozenError(read.id);
+    if (read.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(read.type);
+
+    const change = this.beginChange(read.id);
+    // What the program wrote is not known here, so a note of another change stays for the next start
+    const release = () => change.end(false);
+    try {
+      await this.tierMoves.over(read.id);
+      // Read again, as its bytes may have been moved since
+      const node = await this.entryNode(entry);
+      const stat = await reg.stat(this.store.pathAddressed ? entry.vfsAbsPath : entry.id, await this.contentOpts(node));
+      return { ...(typeof stat.path === 'string' && stat.path ? { path: stat.path } : {}), release };
+    } catch (error) {
+      await change.end(true);
+      throw error;
+    }
   }
 
   /** Begin a change of the content of the file `id`. Its note is removed once the event of it is not held for the boot. */
@@ -6241,9 +6378,9 @@ export class LocalNodeVFS implements NodeVFS {
       const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
       // A node is committed before its storage is made, so a new file may have none yet: it reads as
       // empty, and `replace` makes it. One the node knows a size of has lost its storage: `open` says so,
-      // except of the volatile tier's, which is made again from elsewhere and reads as empty too.
+      // except on a tier whose content may be lost, which is made again from elsewhere and reads as empty too.
       let before = '';
-      if ((node.attrs.size && tierOf(this.tierOpts(node)) !== 'volatile') || await reg.exists(id)) {
+      if ((node.attrs.size && !mayBeLost(tierOf(this.tierOpts(node)))) || await reg.exists(id)) {
         const handle = await reg.open(id, await this.contentOpts(node), 'r');
         try {
           before = await new Response(handle.readable).text();
@@ -6318,6 +6455,8 @@ export class LocalNodeVFS implements NodeVFS {
         });
         const sha256 = await hasher.peekHex().catch(() => null);
         await this.recordReplaced(access, entry, node, id, routing, change, { size, sha256, head: head.subarray(0, Math.min(size, head.length)) });
+        // While the registry's note stands: a power cut before this has the next start record what the file holds
+        await reg.syncName?.(id, routing);
         isTold = true;
       } finally {
         hasher.free();
@@ -6334,10 +6473,10 @@ export class LocalNodeVFS implements NodeVFS {
     });
   }
 
-  async moveToDisk(access: Access, ref: NodeReference, opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId }): Promise<'disk' | 'volatile'> {
+  async moveToSafe(access: Access, ref: NodeReference, opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId }): Promise<'safe' | 'volatile'> {
     const entry = await this.resolveEntry(access, ref, { ...opts, write: !opts?.dryRun });
     if (!opts?.dryRun) this.assertMountWritable(entry);
-    if (entry.vfs !== this) return await entry.vfs.moveToDisk(access, entry, opts);
+    if (entry.vfs !== this) return await entry.vfs.moveToSafe(access, entry, opts);
     if (!isAdmin(access)) throw new NodeAccessDeniedError(entry.vfsAbsPath, 'move to another storage tier');
     if (opts?.id !== undefined && opts.id !== entry.id) throw new NodeNotFoundError(opts.id);
 
@@ -6350,19 +6489,21 @@ export class LocalNodeVFS implements NodeVFS {
       }
       const routing = this.tierOpts(node);
       const { tier } = node.props;
-      if (tier !== undefined && tier !== 'disk') throw new NodeTierImmutableError(node.id);
+      if (tier !== undefined && tier !== 'safe') throw new NodeTierImmutableError(node.id);
       // Recorded already, only what a stop left of its move on the volatile tier is looked at.
-      if (tier === 'disk' && !await reg.statVolatile(node.id)) return 'disk';
+      if (tier === 'safe' && !await reg.statVolatile(node.id)) return 'safe';
 
       const known = { size: Number(node.attrs.size ?? 0), sha256: node.attrs.sha256 };
+      if (this.contentChanges.isChanging(node.id)) throw new NodeBytesHeldError('it is being written');
       const from = await reg.locate(node.id, routing, known);
       if (!from) throw new ResourceNotFoundError(node.id);
       if (opts?.dryRun) return from;
 
-      const copied = from === 'volatile' ? await reg.copyToDisk(node.id, routing, known) : undefined;
+      const copied = from === 'volatile' ? await reg.copyToSafe(node.id, routing, known) : undefined;
       // Before the node says so, which would hide a copy lost with the power.
-      await reg.syncDisk(node.id);
+      await reg.syncSafe(node.id);
       try {
+        if (this.contentChanges.isChanging(node.id)) throw new NodeBytesHeldError('it is being written');
         await this.withTransaction([node.id], async (mut) => {
           const current = await this.store.getNode<FileAttrs>(node.id, mut.tx);
           const { size, sha256, frozen, sourceId } = current.attrs;
@@ -6374,15 +6515,14 @@ export class LocalNodeVFS implements NodeVFS {
             throw new NodeInvalidOperationError(`file changed while its bytes were moved: ${node.id}`);
           }
           // The bytes are read-only while it is frozen, which a stop may have come before.
-          await reg.touch(node.id, this.tierOpts({ ...current, props: { ...current.props, tier: 'disk' } }));
-          if (current.props.tier === 'disk') return;
+          await reg.touch(node.id, this.tierOpts({ ...current, props: { ...current.props, tier: 'safe' } }));
+          if (current.props.tier === 'safe') return;
           this.declareWrite(mut, node.type);
-          const moved = await this.store.updateNode!<FileAttrs>(access.uid, node.id, { tier: 'disk' }, undefined, mut.tx);
-          this.updated(access, mut, entry, current, moved);
+          this.tierChanged(access, mut, entry, current, await this.store.updateNode!<FileAttrs>(access.uid, node.id, { tier: 'safe' }, undefined, mut.tx));
         });
       } catch (error) {
         // Any other error may be of a transaction that was committed, or is yet to be: both copies stay.
-        const refused = error instanceof NodeInvalidOperationError || error instanceof NodeNotFoundError;
+        const refused = error instanceof NodeBytesHeldError || error instanceof NodeInvalidOperationError || error instanceof NodeNotFoundError;
         if (copied && refused) {
           await this.dropUnusedCopy(reg, node.id).catch((dropError) => logger.error('removing an unused copy failed', { error: dropError, nodeId: node.id }));
         }
@@ -6394,8 +6534,222 @@ export class LocalNodeVFS implements NodeVFS {
     });
   }
 
+  /** What follows a change of the tier of `node` alone: its record, and its event, which starts no pipeline, as the content is the same. */
+  private tierChanged(access: Access, mut: Mutation, entry: NodeEntry, previousNode: Node, node: Node): void {
+    mut.emit('updated', entry.vfsAbsPath, node, previousNode, access.uid, undefined, true);
+    mut.audit(access, { op: 'update', node, path: entry.vfsAbsPath, previousNode });
+  }
+
+  async moveToTier(access: Access, ref: NodeReference, to: FileTier, opts?: NodeResolveOptions & MoveToTierOptions): Promise<MovedToTier> {
+    const entry = await this.resolveEntry(access, ref, { ...opts, write: !opts?.dryRun });
+    if (!opts?.dryRun) this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.moveToTier(access, entry, to, opts);
+    if (!isAdmin(access)) throw new NodeAccessDeniedError(entry.vfsAbsPath, 'move to another storage tier');
+    if (opts?.id !== undefined && opts.id !== entry.id) throw new NodeNotFoundError(opts.id);
+
+    // Turns with `rewrite` and `replace`, and not under the node's lock while a large file is copied.
+    return await this.rewriteLocks.withLocks([entry.id], async () => {
+      const { id } = entry;
+      const reg = this.regs.file;
+      const first = await this.entryNode<FileAttrs>(entry);
+      if (first.type !== NODE_TYPE_FILE || !(reg instanceof TieredFileRegistry) || this.store.pathAddressed || !this.store.updateNode) {
+        throw new NodeNotSupportedError(first.type);
+      }
+      if (!opts?.dryRun) await this.settleEarlierMove(reg, id, to);
+      // Settling one may leave its first tier to those who still have the file open there
+      if (this.tierMoves.read.has(id)) throw new NodeBytesHeldError('it was moved already, and is still being read where it was');
+
+      const node = await this.entryNode<FileAttrs>(entry);
+      const routing = await this.contentOpts(node);
+      const from = tierOf(routing);
+      const { sha256, writtenAt, lostAt } = node.attrs;
+      const known = { size: Number(node.attrs.size ?? 0), sha256 };
+      if (from === to && tierOf(this.tierOpts(node)) === to) return { from, size: known.size, outcome: 'there' };
+      // After a stop, what such a node names could not be told from where a move has put its bytes
+      if (from !== to && (node.props.tier ?? from) !== from) {
+        throw new NodeInvalidOperationError(
+          `its node names the ${node.props.tier} tier and its bytes are on the ${from} tier: move it to the ${from} tier first, which records that`,
+        );
+      }
+
+      if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
+      const stored = await reg.statOn(id, from);
+      if (lostAt && known.size === 0 || !stored && known.size > 0) throw new ResourceNotFoundError(id);
+      if (stored && stored.size !== known.size) {
+        throw new NodeInvalidOperationError(`its node says ${known.size} bytes, and the ${from} tier has ${stored.size}`);
+      }
+      const isElsewhere = stored !== undefined && from !== to && !await reg.isOnePlace(id, from, to);
+      if (isElsewhere) {
+        const shared = opts?.shared ? undefined : await reg.sharedOn(id, from, to);
+        if (shared) throw new NodeBytesHeldError(shared);
+        await reg.assertFree(id, from, to, known);
+      }
+      const answer: MovedToTier = { from, size: known.size, outcome: isElsewhere ? 'moved' : 'recorded' };
+      if (opts?.dryRun) return answer;
+
+      const move: TierMove = { id, from, to };
+      let copied: FileStat | undefined;
+      if (isElsewhere) {
+        await this.store.recordTierMove?.(move);
+        this.tierMoves.copying.set(id, move);
+        try {
+          const mtime = writtenAt ? Date.parse(writtenAt) : node.props.modtime.timestamp;
+          copied = await reg.copyTo(id, from, to, routing, known, { mtime, signal: opts?.signal });
+        } catch (error) {
+          await this.undoTierMove(reg, move);
+          throw error;
+        }
+      }
+      try {
+        await this.switchTier(access, entry, reg, node, move, copied);
+      } catch (error) {
+        if (copied) {
+          // Any other error may be of a transaction that was committed, or is yet to be: both copies stay.
+          if (error instanceof NodeBytesHeldError || error instanceof NodeNotFoundError) await this.undoTierMove(reg, move);
+          else this.tierMoves.unsettled.set(id, move);
+        }
+        throw error;
+      } finally {
+        this.tierMoves.copying.delete(id);
+      }
+      return answer;
+    });
+  }
+
   /**
-   * After a move to the disk tier that was refused: removes the copy there when the node reads the
+   * Has the node of `move` name the other tier, which has the bytes by now, and the first one lose them:
+   * `copied` is what that had when they were copied, undefined when it is the same place. Refused for a
+   * file that is being written, or that is not as it was when it was read as `node`.
+   */
+  private async switchTier(access: Access, entry: NodeEntry, reg: TieredFileRegistry, node: Node<FileAttrs>, move: TierMove, copied: FileStat | undefined): Promise<void> {
+    const { id, from, to } = move;
+    // Asked and begun in one go: who opens the file to write from here on waits for the end
+    if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
+    const end = this.tierMoves.begin(id);
+    try {
+      await this.withTransaction([id], async (mut) => {
+        const current = await this.store.getNode<FileAttrs>(id, mut.tx);
+        const now = copied && await reg.statOn(id, from);
+        const isSame = (['size', 'sha256', 'writtenAt', 'frozen', 'sourceId'] as const).every((name) => current.attrs[name] === node.attrs[name]);
+        if (!isSame || current.props.tier !== node.props.tier || now?.size !== copied?.size || now?.mtime !== copied?.mtime) {
+          throw new NodeBytesHeldError('it was changed while its bytes were moved');
+        }
+        this.declareWrite(mut, node.type);
+        this.tierChanged(access, mut, entry, current, await this.store.updateNode!<FileAttrs>(access.uid, id, { tier: to }, undefined, mut.tx));
+        mut.afterCommit(async () => {
+          if (copied) await this.leaveTier(reg, move);
+          // Before the event is delivered: who hears it may write the file
+          end();
+        });
+      });
+    } finally {
+      end();
+    }
+  }
+
+  /**
+   * Removes the bytes on the first tier of `move`, whose node names another, and then its record. Those
+   * that someone has open stay until they are closed, which is not waited for. Nothing here throws: what
+   * fails is left to the next `initialize`.
+   */
+  private async leaveTier(reg: TieredFileRegistry, move: TierMove): Promise<void> {
+    const { isRead, gone } = reg.retireOn(move.id, move.from);
+    if (isRead) this.tierMoves.read.set(move.id, move);
+    const over = (async () => {
+      try {
+        await gone;
+        await this.store.clearTierMoves?.([move.id]);
+        this.tierMoves.unsettled.delete(move.id);
+      } catch (error) {
+        if (this.closed) return;
+        this.tierMoves.unsettled.set(move.id, move);
+        logger.error('removing moved bytes from the tier they left failed', { error, ...move });
+      } finally {
+        this.tierMoves.read.delete(move.id);
+      }
+    })();
+    if (!isRead) await over;
+  }
+
+  /** Has an earlier move of the file `id` over before it is moved to the tier `to`, or throws. */
+  private async settleEarlierMove(reg: TieredFileRegistry, id: NodeId, to: FileTier): Promise<void> {
+    const move = this.tierMoves.unsettled.get(id);
+    if (!move) return;
+    const node = await this.store.getNode(id);
+    // That it names the tier it was moved to is committed; that it does not may be about to change
+    if (node.props.tier === move.to) await this.settleTierMove(reg, move);
+    else if (move.to !== to) throw new NodeBytesHeldError(`its move to the ${move.to} tier failed part-way, and is settled when EiN starts again`);
+  }
+
+  /** Removes what a `move` that was refused left on the tier it was to go to. A failure is logged, and left to the next `initialize`. */
+  private async undoTierMove(reg: TieredFileRegistry, move: TierMove): Promise<void> {
+    try {
+      await this.settleTierMove(reg, move, true);
+    } catch (error) {
+      this.tierMoves.unsettled.set(move.id, move);
+      logger.error('removing an unused copy failed', { error, ...move });
+    }
+  }
+
+  /**
+   * Leaves the bytes of `move` on one tier: the one its node names, which a move records on every node it
+   * is done with, so the first tier for a node that names none. That is seen to have them before the others
+   * lose them: as many as the node says, or any at all on the first tier, which may have been written
+   * since. All of them go with a node that is gone.
+   * @param isOwn The move was made just now, so the first tier is known to have had the bytes
+   * @returns whether the move is settled; its record stays when it is not
+   */
+  private async settleTierMove(reg: TieredFileRegistry, move: TierMove, isOwn = false): Promise<boolean> {
+    const { id, from, to } = move;
+    return await this.lockManager.withLocks([id], async () => {
+      const node = await this.store.getNode<FileAttrs>(id).catch((error) => {
+        if (error instanceof NodeNotFoundError) return undefined;
+        throw error;
+      });
+      if (!node) {
+        await reg.delete(id);
+        await this.store.clearTierMoves?.([id]);
+        this.tierMoves.unsettled.delete(id);
+        return true;
+      }
+
+      const tier = node.props.tier ?? from;
+      if (!(isOwn && tier === from)) {
+        const size = Number(node.attrs.size ?? 0);
+        const held = await reg.statOn(id, tier);
+        if ((held?.size ?? 0) !== size && !(tier === from && held?.size)) {
+          logger.warn('a file has other bytes than its node says, so what a move between storage tiers left is kept', { ...move, tier, size, held: held?.size });
+          this.tierMoves.unsettled.set(id, move);
+          return false;
+        }
+      }
+      if (tier !== to && !await reg.isOnePlace(id, to, tier)) await reg.retireOn(id, to).gone;
+      if (tier !== from && !await reg.isOnePlace(id, from, tier)) {
+        await this.leaveTier(reg, move);
+      } else {
+        await this.store.clearTierMoves?.([id]);
+        this.tierMoves.unsettled.delete(id);
+      }
+      return true;
+    });
+  }
+
+  /** Finish or undo the moves between storage tiers that a stop cut short. A failure is logged, and the next `initialize` tries again. */
+  private async finishTierMoves(): Promise<void> {
+    const reg = this.regs.file;
+    if (!(reg instanceof TieredFileRegistry) || this.store.pathAddressed) return;
+    for (const move of await this.store.pendingTierMoves?.() ?? []) {
+      try {
+        if (await this.settleTierMove(reg, move)) logger.info('settled a move between storage tiers that was cut short', { ...move });
+      } catch (error) {
+        this.tierMoves.unsettled.set(move.id, move);
+        logger.error('a move between storage tiers that was cut short is not settled', { error, ...move });
+      }
+    }
+  }
+
+  /**
+   * After a move to the safe tier that was refused: removes the copy there when the node reads the
    * volatile tier, and all storage of a file deleted meanwhile.
    */
   private async dropUnusedCopy(reg: TieredFileRegistry, id: NodeId): Promise<void> {
@@ -6408,8 +6762,24 @@ export class LocalNodeVFS implements NodeVFS {
         await reg.delete(id);
         return;
       }
-      if (tierOf(this.tierOpts(node)) === 'volatile') await reg.dropDisk(id);
+      if (tierOf(this.tierOpts(node)) === 'volatile') await reg.dropSafe(id);
     });
+  }
+
+  async *renameTiers(access: Access, opts?: { dryRun?: boolean }): AsyncGenerator<number> {
+    if (!isAdmin(access)) throw new NodeAccessDeniedError('/', 'rename storage tiers');
+    const ids = await this.store.nodesWithOldTierName?.() ?? [];
+    if (opts?.dryRun) {
+      yield ids.length;
+    } else {
+      for (let start = 0; start < ids.length; start += WRITE_BATCH) {
+        const batch = ids.slice(start, start + WRITE_BATCH);
+        yield await this.withTransaction(batch, (mut) => this.store.renameTiers!(batch, mut.tx));
+      }
+    }
+    for (const mount of this.mountpoints) {
+      if (!mount.options?.readonly) yield* mount.vfs.renameTiers(access, opts);
+    }
   }
 
   async *unownedFiles(access: Access): AsyncGenerator<UnownedFile> {
@@ -6417,7 +6787,7 @@ export class LocalNodeVFS implements NodeVFS {
     const reg = this.regs.file;
     if (reg instanceof TieredFileRegistry && !this.store.pathAddressed) {
       let batch: NodeId[] = [];
-      for await (const id of await reg.listDisk()) {
+      for await (const id of await reg.listSafe()) {
         if (!ULID.test(id)) continue;
         batch.push(id as NodeId);
         if (batch.length < UNOWNED_BATCH) continue;
@@ -6441,7 +6811,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (without.length === 0) return;
     const leaving = new Set((await this.store.pendingStorageDeletes?.() ?? []).map(({ id }) => id));
     for (const id of without) {
-      const stat = leaving.has(id) ? undefined : await reg.statDisk(id);
+      const stat = leaving.has(id) ? undefined : await reg.statSafe(id);
       if (stat && stat.size > 0) yield { id, size: stat.size, mtime: stat.mtime ?? 0 };
     }
   }
@@ -6461,7 +6831,7 @@ export class LocalNodeVFS implements NodeVFS {
     const reg = this.regs.file;
     if (!(reg instanceof TieredFileRegistry) || this.store.pathAddressed) throw new NodeNotSupportedError(NODE_TYPE_FILE);
     if (await this.store.exists(id)) throw new NodeInvalidOperationError(`a node has the file already: ${id}`);
-    const file = await reg.statXDisk(id);
+    const file = await reg.statXSafe(id);
     if (!file || file.size === 0) throw new ResourceNotFoundError(id);
 
     const writtenAt = file.mtime ?? Date.now();
@@ -6499,7 +6869,7 @@ export class LocalNodeVFS implements NodeVFS {
       // A path-addressed store's registry takes the path within the mount
       const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
 
-      return await reg.stat(id, await this.contentOpts(node) as any);
+      return await this.whereKept(node, (routing) => reg.stat(id, routing as any));
     }
 
     return await entry.vfs.stat(access, entry, opts);
@@ -6541,7 +6911,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (!reg) throw new NodeNotSupportedError(node.type);
     try {
       const stat = await reg.stat(node.id, this.tierOpts(node) as any);
-      if (await this.isOnDiskTier(node, (stat as FileStat).size)) throw new Error('its bytes are on the disk tier');
+      if (await this.isOnSafeTier(node, (stat as FileStat).size)) throw new Error('its bytes are on the safe tier');
       return stat;
     } catch (error) {
       if (!await reg.exists(node.id)) throw new ResourceNotFoundError(node.id);
@@ -6552,11 +6922,11 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * Whether a file read from the volatile tier, which has `size` bytes of it there, not what its node
-   * says, has its bytes on the disk tier: a version has whose `frozen` mark core up to 0.3.14 lifted.
+   * says, has its bytes on the safe tier: a version has whose `frozen` mark core up to 0.3.14 lifted.
    */
-  private async isOnDiskTier(node: Node, size: number | undefined): Promise<boolean> {
+  private async isOnSafeTier(node: Node, size: number | undefined): Promise<boolean> {
     if (!node.attrs.size || size === node.attrs.size || !this.isVolatile(node)) return false;
-    const onDisk = await this.regs.file?.stat(node.id, { ...this.tierOpts(node), tier: 'disk' } as any).catch(() => undefined);
+    const onDisk = await this.regs.file?.stat(node.id, { ...this.tierOpts(node), tier: 'safe' } as any).catch(() => undefined);
     return onDisk?.size === node.attrs.size;
   }
 
@@ -6565,12 +6935,37 @@ export class LocalNodeVFS implements NodeVFS {
     return node.type === NODE_TYPE_FILE && tierOf(this.tierOpts(node)) === 'volatile';
   }
 
-  /** `tierOpts` for the content of `node`: of the disk tier where that has its bytes and the volatile one lacks them. */
+  /** What `read` answers of the content of `node`, asked once more where its bytes have been moved to since `node` was read. */
+  private async whereKept<T>(node: Node, read: (routing: NodeAttrs) => Promise<T>): Promise<T> {
+    const routing = await this.contentOpts(node);
+    try {
+      return await read(routing);
+    } catch (error) {
+      if (node.type !== NODE_TYPE_FILE || this.store.pathAddressed) throw error;
+      await this.tierMoves.over(node.id);
+      const now = await this.contentOpts(await this.store.getNode(node.id).catch(() => node));
+      if (tierOf(now) === tierOf(routing)) throw error;
+      return await read(now);
+    }
+  }
+
+  /** `tierOpts` for the content of `node`: of the safe tier where that has its bytes and the volatile one lacks them. */
   private async contentOpts(node: Node): Promise<NodeAttrs> {
     const opts = this.tierOpts(node);
     if (!node.attrs.size || !this.isVolatile(node) || this.store.pathAddressed) return opts;
+    // Of two tiers that have them, the one a move keeps them on (see settleTierMove), whatever their sizes:
+    // that of a file being written is not what its node says
+    const copying = this.tierMoves.copying.get(node.id);
+    const move = copying ?? this.tierMoves.unsettled.get(node.id);
+    const reg = this.regs.file;
+    if (move && reg instanceof TieredFileRegistry) {
+      const tier = node.props.tier ?? move.from;
+      const other = tier === move.from ? move.to : move.from;
+      const isLost = !copying && !await reg.statOn(node.id, tier) && (await reg.statOn(node.id, other))?.size === node.attrs.size;
+      return { ...opts, tier: isLost ? other : tier };
+    }
     const stat = await this.regs.file?.stat(node.id, opts as any).catch(() => undefined);
-    return await this.isOnDiskTier(node, stat?.size) ? { ...opts, tier: 'disk' } : opts;
+    return await this.isOnSafeTier(node, stat?.size) ? { ...opts, tier: 'safe' } : opts;
   }
 
   async statX(
@@ -6596,7 +6991,7 @@ export class LocalNodeVFS implements NodeVFS {
       // A path-addressed store's registry takes the path within the mount
       const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
 
-      return await reg.statX(id, await this.contentOpts(node) as any);
+      return await this.whereKept(node, (routing) => reg.statX(id, routing as any));
     }
 
     return await entry.vfs.statX(access, entry, opts);

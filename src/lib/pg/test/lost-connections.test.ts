@@ -154,9 +154,23 @@ pgTest('blocked reads of a track and a log wait an outage out, and get what came
 Deno.test('a step is tried again through an outage, and not after any other error', async () => {
   let tries = 0;
   const away = () => ++tries < 3 ? Promise.reject(new Error('Connection terminated unexpectedly')) : Promise.resolve('written');
-  assertEquals(await throughOutage(away, 1), 'written');
+  assertEquals(await throughOutage(away, { retryMs: 1 }), 'written');
   assertEquals(tries, 3);
-  await assertRejects(() => throughOutage(() => Promise.reject(new Error('handle closed')), 1), Error, 'handle closed');
+  await assertRejects(() => throughOutage(() => Promise.reject(new Error('handle closed')), { retryMs: 1 }), Error, 'handle closed');
+});
+
+Deno.test('an outage is given up once the signal is aborted, after one last try', async () => {
+  const abort = new AbortController();
+  let tries = 0;
+  const away = () => {
+    tries++;
+    return Promise.reject(new Error('Connection terminated unexpectedly'));
+  };
+  const given = assertRejects(() => throughOutage(away, { retryMs: 600_000, signal: abort.signal }), Error, 'terminated');
+  await until(() => tries === 1);
+  abort.abort();
+  await given;
+  assertEquals(tries, 2);
 });
 
 Deno.test('an outage is told from an answer', () => {

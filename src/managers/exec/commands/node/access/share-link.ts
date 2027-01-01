@@ -8,7 +8,7 @@
  *   share-link move <id> <path>                           have one open another node instead
  *   share-link remove <id>                                turn one off
  *   share-link open <token> [--session]                   hold the link the token names
- *   share-link reap                                       turn off every expired link
+ *   share-link reap                                       turn off every link that expired, or whose node was deleted for good
  *
  * A link is a principal of its own: a uid from `LINK_UID_BASE` up, with no account, granted
  * `u:<uid>:r-x` on the node and on everything below it that its creator may change, but for the comments
@@ -36,6 +36,7 @@
  */
 
 import { dirname, join, resolve } from '@std/path';
+import { IdLockManager } from '../../../../../lib/async/id-lock-manager.ts';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
 import { type Access, ADMIN_ACCESS, ADMIN_UID, isAdmin, isVisitor, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
@@ -56,6 +57,7 @@ import {
   LINK_MODE,
   linkAccess,
   linkId,
+  linksToDeleted,
   newLinkUid,
   readLink,
   removeLink,
@@ -72,6 +74,9 @@ const USAGE =
 
 /** Whether `page` is a page of the Web UI's own: a path from its root, without `..` or a second `/` to start another host. */
 const isPage = (page: string): boolean => /^\/(?!\/)\S*$/.test(page) && page.length <= 512 && !page.split(/[/?#]/).includes('..');
+
+/** Held by a link's id while it is moved, and while `reap` decides on it, so that one given another node is not turned off for the last. */
+const moving = new IdLockManager();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -267,53 +272,55 @@ export const shareLink = async (cmd: Command): CmdReturn => {
 
     if (sub === 'move') {
       if (!arg || !to) return await fail("move needs a link's id and the path of the node it is to open");
-      const record = await readLink(cmd, arg);
-      if (!record) return await fail(`${arg}: no such link`);
-      if (!(await mayManage(cmd, record.attrs))) return await fail(`${arg}: only someone who may change what it opens can change the link`);
-      // Such a link opens a page of its own, or gives more than its node: whoever made it says where.
-      const { as, page, sockets, createdBy } = record.attrs;
-      if ((as !== undefined || page !== undefined || sockets) && createdBy !== cmd.access.uid && !isAdmin(cmd.access)) {
-        return await fail(`${arg}: only who made it can move a link made with --as, --page or --sockets`);
-      }
-      const path = resolve(cmd.cwd, to);
-      const node = await cmd.sys.vfs.get(cmd.access, path);
-      if (!verifyAccess(cmd.access, node.props, 'w')) return await fail(`${path}: only someone who may change it can share it by link`);
-
-      const { uid } = record.attrs;
-      let closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
-      const shut = closed.find((folder) => !verifyAccess(cmd.access, folder.props, 'w'));
-      if (shut) return await fail(`${path}: whoever opens the link could not pass through ${shut.path}, and only someone who may change it can let them`);
-
-      const interrupt = new AbortController();
-      cmd.onInterrupt(() => interrupt.abort());
-
-      const left = node.id === record.attrs.target ? undefined : await targetPath(cmd, record.attrs);
-      if (left && (isPathWithin(path, left) || isPathWithin(left, path))) return await fail(`${path}: one of it and ${left} is inside the other; make a new link`);
-
-      if (!left && node.id !== record.attrs.target) {
-        // What it opened is in a trash or gone: closed to it by its uid, so that it stays so when put back.
-        await cmd.sys.vfs.releaseOwner(ADMIN_ACCESS, { kind: 'uid', id: uid, to: ADMIN_UID });
-        closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
-      }
-
-      const close = (at: string) => applySubtree(cmd.sys.vfs, ADMIN_ACCESS, at, { acl: (current) => current.filter((entry) => entry.uid !== uid) }, { recursive: true });
-      const opened = await letIn(cmd, path, uid, closed, interrupt.signal);
-      if (opened.failed > 0) await cmd.writeError(`share-link: ${opened.failed} node(s) under ${path} could not be opened to it\n`);
-      if (node.id !== record.attrs.target) {
-        if (interrupt.signal.aborted) {
-          await close(path);
-          return await fail(`${arg}: interrupted; it opens what it did`);
+      return await moving.withLocks([arg], async () => {
+        const record = await readLink(cmd, arg);
+        if (!record) return await fail(`${arg}: no such link`);
+        if (!(await mayManage(cmd, record.attrs))) return await fail(`${arg}: only someone who may change what it opens can change the link`);
+        // Such a link opens a page of its own, or gives more than its node: whoever made it says where.
+        const { as, page, sockets, createdBy } = record.attrs;
+        if ((as !== undefined || page !== undefined || sockets) && createdBy !== cmd.access.uid && !isAdmin(cmd.access)) {
+          return await fail(`${arg}: only who made it can move a link made with --as, --page or --sockets`);
         }
-        await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, arg), { attrs: { target: node.id } });
-        // As the administrator: what the link opened is closed to it whoever owns it now.
-        if (left) await close(left);
-        endLinkSockets(arg, 'the link was moved');
-      }
+        const path = resolve(cmd.cwd, to);
+        const node = await cmd.sys.vfs.get(cmd.access, path);
+        if (!verifyAccess(cmd.access, node.props, 'w')) return await fail(`${path}: only someone who may change it can share it by link`);
 
-      const link = await describeLink(cmd.sys.vfs, arg, { ...record.attrs, target: node.id }, path, true, await userNames(cmd.sys.vfs, USERS_PATH));
-      if (cmd.json) await cmd.writeJSON(link satisfies ShareLink);
-      else await cmd.writeLn(`${arg} opens ${path}`);
-      return 0;
+        const { uid } = record.attrs;
+        let closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
+        const shut = closed.find((folder) => !verifyAccess(cmd.access, folder.props, 'w'));
+        if (shut) return await fail(`${path}: whoever opens the link could not pass through ${shut.path}, and only someone who may change it can let them`);
+
+        const interrupt = new AbortController();
+        cmd.onInterrupt(() => interrupt.abort());
+
+        const left = node.id === record.attrs.target ? undefined : await targetPath(cmd, record.attrs);
+        if (left && (isPathWithin(path, left) || isPathWithin(left, path))) return await fail(`${path}: one of it and ${left} is inside the other; make a new link`);
+
+        if (!left && node.id !== record.attrs.target) {
+          // What it opened is in a trash or gone: closed to it by its uid, so that it stays so when put back.
+          await cmd.sys.vfs.releaseOwner(ADMIN_ACCESS, { kind: 'uid', id: uid, to: ADMIN_UID });
+          closed = await closedAbove(cmd, path, { uid, gid: uid, gids: [], link: { id: arg, uid } });
+        }
+
+        const close = (at: string) => applySubtree(cmd.sys.vfs, ADMIN_ACCESS, at, { acl: (current) => current.filter((entry) => entry.uid !== uid) }, { recursive: true });
+        const opened = await letIn(cmd, path, uid, closed, interrupt.signal);
+        if (opened.failed > 0) await cmd.writeError(`share-link: ${opened.failed} node(s) under ${path} could not be opened to it\n`);
+        if (node.id !== record.attrs.target) {
+          if (interrupt.signal.aborted) {
+            await close(path);
+            return await fail(`${arg}: interrupted; it opens what it did`);
+          }
+          await cmd.sys.vfs.update<ShareLinkAttrs>(ADMIN_ACCESS, join(LINKS_PATH, arg), { attrs: { target: node.id } });
+          // As the administrator: what the link opened is closed to it whoever owns it now.
+          if (left) await close(left);
+          endLinkSockets(arg, 'the link was moved');
+        }
+
+        const link = await describeLink(cmd.sys.vfs, arg, { ...record.attrs, target: node.id }, path, true, await userNames(cmd.sys.vfs, USERS_PATH));
+        if (cmd.json) await cmd.writeJSON(link satisfies ShareLink);
+        else await cmd.writeLn(`${arg} opens ${path}`);
+        return 0;
+      });
     }
 
     if (sub === 'open') {
@@ -357,16 +364,32 @@ export const shareLink = async (cmd: Command): CmdReturn => {
     }
 
     if (sub === 'reap') {
-      if (!isAdmin(cmd.access)) return await fail('reap turns off every expired link, which only an administrator may');
+      if (!isAdmin(cmd.access)) return await fail('reap turns off every link that opens nothing any more, which only an administrator may');
       const now = Date.now();
-      let removed = 0;
+      let expired = 0;
+      let orphaned = 0;
+      const live = [];
       for (const entry of await allLinks(cmd)) {
-        if (!isExpired(entry.node.attrs, now)) continue;
+        if (!isExpired(entry.node.attrs, now)) {
+          live.push(entry);
+          continue;
+        }
         await removeLink(cmd, entry.name, entry.node.attrs.uid);
-        removed++;
+        expired++;
       }
-      if (cmd.json) await cmd.writeJSON({ ok: true, removed });
-      else if (removed > 0) await cmd.writeLn(`Turned off ${removed} expired link(s)`);
+      for (const { name, node } of await linksToDeleted(cmd, live)) {
+        await moving.withLocks([name], async () => {
+          // One moved to another node since it was listed opens that.
+          if ((await readLink(cmd, name))?.attrs.target !== node.attrs.target) return;
+          await removeLink(cmd, name, node.attrs.uid);
+          orphaned++;
+        });
+      }
+      if (cmd.json) await cmd.writeJSON({ ok: true, removed: expired + orphaned });
+      else {
+        if (expired > 0) await cmd.writeLn(`Turned off ${expired} expired link(s)`);
+        if (orphaned > 0) await cmd.writeLn(`Turned off ${orphaned} link(s) to what was deleted`);
+      }
       return 0;
     }
 

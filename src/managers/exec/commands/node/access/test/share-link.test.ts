@@ -299,6 +299,87 @@ Deno.test({
       await admin.execJson(`share-link remove ${next.link.id}`);
     });
 
+    await t.step('reap turns off a link to what was deleted for good, and keeps one to what is in a trash or only cannot be found', async () => {
+      const reap = async () => (await admin.execJson<{ removed: number }>('share-link reap')).removed;
+      await cmd.shouldSucceed('mkdir -p /gone/files /away && echo kept > /gone/kept.txt && ln /gone/kept.txt /kept.txt');
+      const { link: gone } = await admin.execJson<ShareLinkCreated>('share-link create /gone --never');
+      const goneUid = await uidOf(gone.id);
+      const { link: inside } = await admin.execJson<ShareLinkCreated>('share-link create /gone/files --never');
+      const { link: named } = await admin.execJson<ShareLinkCreated>('share-link create /gone/kept.txt --never');
+      const { link: away } = await admin.execJson<ShareLinkCreated>('share-link create /away --never');
+      const kept = async () => await Promise.all([gone, inside, named, away].map(({ id }) => vfs.exists(ADMIN_ACCESS, `${LINKS_PATH}/${id}`)));
+      // As a link to a node on a mount that is not there: no store has it, and none says it was deleted.
+      // PostgreSQL's trail refuses an id that is no ULID, which a mount that addresses its nodes by path gives them.
+      const audit = vfs.audit;
+      vfs.audit = async (access, query) => {
+        assertMatch(query.nodeId ?? '', /^[0-9A-Z]{26}$/);
+        return await audit.call(vfs, access, query);
+      };
+      try {
+        for (const target of ['01AAAAAAAAAAAAAAAAAAAAAAAA', btoa('away/album')]) {
+          await vfs.update(ADMIN_ACCESS, `${LINKS_PATH}/${away.id}`, { attrs: { target } });
+          assertEquals(await reap(), 0);
+        }
+      } finally {
+        vfs.audit = audit;
+      }
+
+      await cmd.shouldSucceed('trash put /gone');
+      assertEquals([await reap(), await kept()], [0, [true, true, true, true]]);
+
+      await cmd.shouldSucceed('trash empty --all');
+      assertEquals([await reap(), await kept()], [2, [false, false, true, true]]);
+      assertEquals((await props('/kept.txt')).acl?.some((entry) => entry.uid === goneUid) ?? false, false);
+
+      await admin.execJson(`share-link remove ${named.id}`);
+      await admin.execJson(`share-link remove ${away.id}`);
+    });
+
+    await t.step('a link being moved off what was deleted is not turned off', async () => {
+      await cmd.shouldSucceed('mkdir -p /old /new');
+      const { link: moved } = await admin.execJson<ShareLinkCreated>('share-link create /old --never');
+      await cmd.shouldSucceed('rm -r /old');
+      // The move is held where it takes the link off what it opened, until reap has found what that is gone.
+      const mover = await testCtx.server.createShellClient();
+      const { releaseOwner, audit } = vfs;
+      const reached = Promise.withResolvers<void>();
+      const found = Promise.withResolvers<void>();
+      vfs.releaseOwner = async (access, release) => {
+        reached.resolve();
+        await found.promise;
+        return await releaseOwner.call(vfs, access, release);
+      };
+      vfs.audit = async (access, query) => {
+        const records = await audit.call(vfs, access, query);
+        if (query.op === 'delete') found.resolve();
+        return records;
+      };
+      try {
+        const moving = mover.execJson<ShareLink>(`share-link move ${moved.id} /new`);
+        await reached.promise;
+        const [reaped, now] = await Promise.all([admin.execJson<{ removed: number }>('share-link reap'), moving]);
+        assertEquals([reaped.removed, now.path], [0, '/new']);
+      } finally {
+        Object.assign(vfs, { releaseOwner, audit });
+        mover.close();
+      }
+      assertEquals((await admin.execJson<ShareLink[]>('share-link list /new')).map(({ id }) => id), [moved.id]);
+      await admin.execJson(`share-link remove ${moved.id}`);
+    });
+
+    await t.step("reap turns off a member's link to what somebody else deleted", async () => {
+      await cmd.shouldSucceed('mkdir /theirs && chown reader /theirs');
+      const reader = await testCtx.server.createShellClient({ username: 'reader', password: 'secret1' });
+      try {
+        const { link: made } = await reader.execJson<ShareLinkCreated>('share-link create /theirs --never');
+        await cmd.shouldSucceed('rm -r /theirs');
+        assertEquals((await admin.execJson<{ removed: number }>('share-link reap')).removed, 1);
+        assertEquals(await vfs.exists(ADMIN_ACCESS, `${LINKS_PATH}/${made.id}`), false);
+      } finally {
+        reader.close();
+      }
+    });
+
     await t.step('only someone who may change a node shares it, and an expiry is in the future', async () => {
       const reader = await testCtx.server.createShellClient({ username: 'reader', password: 'secret1' });
       try {

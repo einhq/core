@@ -12,7 +12,7 @@
  * The alternative — reporting 1.8 TB free three times — reads as 5.4 TB.
  */
 
-import type { FileTier } from '../../registries/file/types.ts';
+import type { FileTier } from '../../registries/file/tier.ts';
 
 export type DiskSample = {
   tier: FileTier;

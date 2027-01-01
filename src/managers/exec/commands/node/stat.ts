@@ -1,11 +1,13 @@
 import { resolve } from '@std/path';
+import { isVisitor } from '../../../../lib/access/mod.ts';
+import { reachedOwnership } from '../../../../lib/access/reached-ownership.ts';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
 
 export const stat = async (cmd: Command): CmdReturn => {
   const flags = parseArgs(cmd.args, {
-    boolean: ['L'],
+    boolean: ['L', 'reached'],
   });
 
   const path = resolve(cmd.cwd, flags._[0] as string || '.');
@@ -15,7 +17,9 @@ export const stat = async (cmd: Command): CmdReturn => {
   };
 
   try {
-    const node = await cmd.sys.vfs.get(cmd.access, path, resolveOpts);
+    const found = await cmd.sys.vfs.get(cmd.access, path, resolveOpts);
+    // Who the folders above let in is not for a visitor to learn.
+    const node = flags.reached && !isVisitor(cmd.access) ? { ...found, reached: await reachedOwnership(cmd.sys.vfs, cmd.access, found, path) } : found;
 
     if (cmd.json) {
       await cmd.writeJSON(node);
@@ -44,6 +48,7 @@ stat.spec = {
   ],
   flags: [
     { name: 'L', type: 'bool' as const, description: 'do not follow symbolic links' },
+    { name: 'reached', type: 'bool' as const, description: 'add `reached`: who it is shared with, as far as the folders it is in let them get to it' },
   ],
   examples: [
     'stat /archive/albums/Exempelalbum_2019/files/IMG_0007.jpg',

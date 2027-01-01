@@ -25,6 +25,7 @@ Deno.test('PUT that loses the create race writes into the winner', async () => {
           ? Promise.resolve({
             writable: new WritableStream<Uint8Array>({ write: (chunk) => void written.push(chunk) }),
             size: () => Promise.resolve(0),
+            sync: () => Promise.resolve(),
             close: () => Promise.resolve(),
           })
           : Promise.reject(new NodeNotFoundError(path)),

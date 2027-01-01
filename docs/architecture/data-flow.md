@@ -220,7 +220,8 @@ Either form drops a subject that is a derived file unless the definition opts in
 `allowDerived: true` — see **Derived outputs** below.
 
 The PipelineEngine consumes a durable queue `/var/queues/pipeline-engine` for triggers —
-they persist until acked, so an upload while the engine is down is not lost. It binds
+they persist until acked, so an upload while the engine is down is not lost. On a first start the engine makes it before it
+reads the definitions, so a fact announced meanwhile waits in it. It binds
 `system.events` plus exactly the VFS keys its loaded `event:`-form definitions ask for
 (`system.vfs.<nodeType>.<eventType>`), recomputed whenever definitions change. A system
 with only fact-triggered pipelines therefore receives no raw VFS events at all. It enumerates
@@ -998,6 +999,7 @@ queue without touching the others.
 ```
 UI: POST /upload/  Upload-Length, Upload-Metadata: dir /albums/2024, filename photo.jpg
   → Uploads.handle: folder writable, spool not over CFG_UPLOAD_SPOOL_GB
+    → onSpoolTier: the volatile tier, or the safe one when that has not the room
     → VFS.create /var/spool/uploads/<uid>/<ulid>  (attrs.upload)
   → 201 Location: /upload/<ulid>
 UI: PATCH /upload/<ulid>  Upload-Offset: 0  (8 MB), … until the last byte

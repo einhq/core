@@ -1,6 +1,6 @@
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ETC_PATH, PIPELINES_PATH, SERVICES_PATH, WWW_PATH } from '../../../../lib/paths.ts';
-import { join } from '@std/path';
+import { basename, dirname, join } from '@std/path';
 import { toText } from '@std/streams/to-text';
 import { shq } from '../../../../lib/shell-quote/mod.ts';
 import { ADMIN_ACCESS, ADMIN_GROUPNAME } from '../../../../lib/access/mod.ts';
@@ -20,7 +20,7 @@ import { pruneVanishedModules } from './prune.ts';
 import { installEtcFiles } from './etc-files.ts';
 import { linkModuleFiles } from './module-links.ts';
 import { rebuildModulePages } from './module-pages.ts';
-import { recordModuleSetup } from '../../../../modules/setup-state.ts';
+import { recordModuleSetup, type SetupProblem } from '../../../../modules/setup-state.ts';
 import { clearModuleAudienceCache, readModuleGroups } from '../../../../modules/audience.ts';
 import { groupGid } from '../../../../lib/auth/member-gids.ts';
 
@@ -63,13 +63,17 @@ const setupAll = async (cmd: Command): Promise<number> => {
 
   for (const cycle of cycles) {
     await cmd.writeError(`mod setup: dependency cycle, skipping: ${cycle.join(' -> ')}\n`);
-    for (const name of cycle) recordModuleSetup(name, [`dependency cycle: ${cycle.join(' -> ')}`]);
+    const problem: SetupProblem = {
+      text: `dependency cycle: ${cycle.join(' -> ')}`,
+      about: { modules: cycle, kept: 'dependency cycle with a module kept to groups you are not in' },
+    };
+    for (const name of cycle) recordModuleSetup(name, [problem]);
   }
 
   const failed: string[] = [];
   for (const [name, folder] of away) {
     failed.push(name);
-    recordModuleSetup(name, [awayProblem(name, folder)]);
+    recordModuleSetup(name, [{ text: awayProblem(name, folder) }]);
     await cmd.writeError(`mod setup: module '${name}': ${awayProblem(name, folder)}; what it had registered is kept\n`);
   }
   for (const name of order) {
@@ -82,7 +86,7 @@ const setupAll = async (cmd: Command): Promise<number> => {
     } catch (error) {
       failed.push(name);
       const message = error instanceof Error ? error.message : String(error);
-      recordModuleSetup(name, [message]);
+      recordModuleSetup(name, [{ text: message }]);
       await cmd.writeError(`mod setup: module '${name}' failed: ${message}; continuing with remaining modules\n`);
     }
   }
@@ -137,7 +141,7 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
 
   const away = await awayFolder(cmd.sys.vfs, name);
   if (away !== undefined) {
-    recordModuleSetup(name, [awayProblem(name, away)]);
+    recordModuleSetup(name, [{ text: awayProblem(name, away) }]);
     await cmd.writeError(`mod setup: module '${name}': ${awayProblem(name, away)}\n`);
     return 1;
   }
@@ -163,10 +167,10 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
 
   if (errors.length > 0) {
     for (const error of errors) {
-      await cmd.writeError(`mod setup: ${error}\n`);
+      await cmd.writeError(`mod setup: ${error.text}\n`);
     }
     recordModuleSetup(name, errors);
-    if (cmd.json) await cmd.writeJSON({ ok: false, errors });
+    if (cmd.json) await cmd.writeJSON({ ok: false, errors: errors.map((error) => error.text) });
     return 1;
   }
 
@@ -185,9 +189,9 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
   if (!cmd.json && groups.length > 0) await cmd.write(`  for groups: ${groups.join(', ')}\n`);
 
   // What went wrong, for the log as it happens and for `mod list` afterwards.
-  const problems: string[] = [];
-  const fail = async (message: string) => {
-    problems.push(message.trim());
+  const problems: SetupProblem[] = [];
+  const fail = async (message: string, about?: SetupProblem['about']) => {
+    problems.push({ text: message.trim(), about });
     await cmd.writeError(`  ${message}`);
   };
 
@@ -364,7 +368,11 @@ export const setupOne = async (cmd: Command, name: string): Promise<number> => {
         const heir = await pipelineShippedElsewhere(cmd, definition.name, modulePath);
         const res = await cmd.execute(heir ? `pipeline define ${shq(heir)}` : `pipeline undefine ${definition.name}`);
         if (res.code !== 0) {
-          await fail(`pipeline ${heir ? 'define' : 'undefine'} ${definition.name}: ${res.stderr}`);
+          // What `pipeline define` answers names the heir's YAML.
+          const about = heir
+            ? { modules: [basename(dirname(dirname(heir)))], kept: `pipeline define ${definition.name}: it could not be handed to a module kept to groups you are not in` }
+            : undefined;
+          await fail(`pipeline ${heir ? 'define' : 'undefine'} ${definition.name}: ${res.stderr}`, about);
         } else if (!cmd.json) {
           await cmd.write(heir ? `  Handed pipeline '${definition.name}' to ${heir}\n` : `  Retired pipeline '${definition.name}'\n`);
         }

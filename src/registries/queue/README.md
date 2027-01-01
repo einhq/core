@@ -18,6 +18,9 @@ PostgreSQL with LISTEN/NOTIFY for consumer wakeup. No external message broker re
   Do not build a consumer that depends on the order of two routed events.
 - **Ack/Nack**: Consumers must acknowledge or reject each message before receiving the next one.
   A handle opened without `w`, `a` or `+` acks each entry as it reads it.
+  An answer given while PostgreSQL is away waits until it is back, or until the handle is closed or the
+  read's signal is aborted, and then fails. An answer that fails is given again by the next read that
+  begins, which throws while it still fails: a consumer that reads and answers in turn is never stuck on it.
 - **Access**: a read takes its entry from the other consumers, so the VFS lets only those with
   write access to a queue node open it at all, in any mode; read access is enough to peek.
 - **Peek**: `peek(id, limit)` lists the first live deliveries in claim order, each `ready` or
@@ -81,11 +84,15 @@ CREATE TABLE {prefix}_deliveries (
   created_at      TIMESTAMPTZ DEFAULT now(),
   UNIQUE(subscription_id, message_id)
 );
--- Partial index on subscription_id WHERE locked_at IS NULL AND dead_at IS NULL (claim path)
--- Partial index on (subscription_id, locked_at) WHERE NOT NULL                 (lease sweep)
+-- Partial index on (subscription_id, id) WHERE locked_at IS NULL AND dead_at IS NULL (claim, peek, backlog count)
+-- Partial index on (subscription_id, id) WHERE dead_at IS NOT NULL                   (dead letters)
+-- Partial index on (subscription_id, locked_at) WHERE locked_at IS NOT NULL          (lease sweep, held entries)
 -- Index on message_id                                       (last-delivery check, orphan sweep)
 -- NOTIFY trigger on insert
 ```
+
+All queues share the deliveries table, so each partial index starts with the queue: claiming from one costs
+the same however many entries wait in the others.
 
 A message is deleted with its last delivery. The ack deletes the delivery and checks for the
 others in two statements, the check after the delete has committed: a fanned-out message's
@@ -115,9 +122,10 @@ with everything else.
 
 ## Sweeping expired leases
 
-The sweep runs only when a claim finds nothing ready, and at most once per lease per queue. Under
-load there is always a claimable row and the fast path takes it, so nothing extra runs; the sweep
-fires exactly in the state that needs it — nothing claimable, rows still locked.
+A claim sweeps first, at most once per lease per queue, whether or not anything is ready: what a dead
+consumer held comes back within about a lease even behind a long backlog. An entry held far beyond its
+lease therefore means that nobody claims from the queue any more, which `health` warns of when others
+wait.
 
 ## Usage
 

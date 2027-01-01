@@ -10,7 +10,7 @@
 import { assertEquals, assertRejects } from '@std/assert';
 import { ADMIN_ACCESS } from '../../lib/access/mod.ts';
 import type { Access } from '../../lib/access/types.ts';
-import type { FileTier } from '../../registries/file/types.ts';
+import type { FileTier } from '../../registries/file/tier.ts';
 import type { AttrCondition, AttrRef, NodeAggregateQuery, NodeQueryCursor, NodeQueryEntry, NodeQueryOrder, NodeVFS } from '../../vfs/mod.ts';
 
 export type QueryVfsFactory = () => Promise<{ vfs: NodeVFS; dispose: () => Promise<void> }>;
@@ -715,14 +715,14 @@ export async function runQueryConformance(t: Deno.TestContext, factory: QueryVfs
       await stored('frozen', 4, { sourceId: 'x', frozen: true });
       await stored('thawed', 8, { sourceId: 'x', frozen: false });
       await stored('sourceless', 16, { sourceId: '' });
-      await stored('kept', 32, { sourceId: 'x' }, 'disk');
+      await stored('kept', 32, { sourceId: 'x' }, 'safe');
       await stored('cache', 64, {}, 'volatile');
       await stored('small', 128, {}, 'db');
 
       const where: AttrCondition[] = [{ ref: 'fixture', op: 'eq', value: 'tiers' }];
       assertEquals(await vfs.aggregate(ADMIN_ACCESS, { types: ['file'], where, group: [{ column: 'tier' }], sum: 'size' }), [
         { key: ['db'], count: 1, sum: 128 },
-        { key: ['disk'], count: 4, sum: 53 },
+        { key: ['safe'], count: 4, sum: 53 },
         { key: ['volatile'], count: 3, sum: 74 },
       ]);
     });

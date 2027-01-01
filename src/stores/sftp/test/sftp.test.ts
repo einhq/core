@@ -175,6 +175,7 @@ Deno.test('SftpStore', async (t) => {
 
     await t.step('ids of other stores are turned away without asking the server', async () => {
       assertEquals(await store.exists('01JABCDEFGHJKMNPQRSTVWXYZ0'), false);
+      assertEquals([...await vfs.getParentLinksByIds(ADMIN_ACCESS, ['01JABCDEFGHJKMNPQRSTVWXYZ0'])], []);
     });
 
     await t.step('a dropped connection is opened again on use', async () => {

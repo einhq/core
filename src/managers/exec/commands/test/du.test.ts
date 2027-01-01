@@ -5,7 +5,7 @@
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import { basename, dirname } from '@std/path';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
-import type { FileTier } from '../../../../registries/file/types.ts';
+import type { FileTier } from '../../../../registries/file/tier.ts';
 import { createTestContext, type ShellClient, testCommands } from '../../../../testing/mod.ts';
 import type { DuResult } from '../node/du.ts';
 

@@ -2,8 +2,8 @@ import { modeFlags, type ResourceHandleIf, type ResourceMode, type ResourceOptio
 import { createSha256Stream, type Sha256Stream } from '../lib/hash/mod.ts';
 import { MIME_SAMPLE_BYTES } from '../lib/media/mime.ts';
 
-/** What a flush tells of the file: `final` at the close, when the handle writes no more. */
-type Flushed = { size: number; sha256: string | null; head: Uint8Array | undefined; final: boolean };
+/** What a flush tells of the file: `final` at the close, when the handle writes no more; `unsynced` when the disk failed to take it. */
+type Flushed = { size: number; sha256: string | null; head: Uint8Array | undefined; final: boolean; unsynced: boolean };
 
 /**
  * Wraps a writable resource handle and reports the current size to `on.onFlush`
@@ -80,12 +80,16 @@ export class SizeTrackingHandle implements ResourceHandleIf {
   /** Opened to append to a non-empty file: a blind write that is never read back. */
   #appending: boolean;
   #finished = false;
+  /** The sync under way, or the last one. */
+  #syncing: Promise<void> | undefined;
+  /** The disk did not take what was written: what is read back now may be gone later, so no hash is claimed. */
+  #unsynced = false;
 
   constructor(
     private inner: ResourceHandleIf,
     private on: {
       onFlush: (flushed: Flushed) => Promise<void>;
-      /** Once, after the last flush; not `complete` when the content may have changed after it. */
+      /** Once, after the last flush; not `complete` when the content may have changed after it, or the disk may lose it. */
       onClosed: (complete: boolean) => Promise<void>;
     },
     startSize: number,
@@ -137,13 +141,14 @@ export class SizeTrackingHandle implements ResourceHandleIf {
    * could not give is no digest: no attr is better than a wrong one.
    */
   async #digest(): Promise<string | null> {
+    if (this.#unsynced) return null;
     return await this.#hasher?.peekHex().catch(() => null) ?? null;
   }
 
   private async report(size: number, final = false): Promise<void> {
     if (!this.#dirty) return;
     this.#dirty = false;
-    await this.on.onFlush({ size, sha256: await this.#digest(), head: this.#headSample(), final });
+    await this.on.onFlush({ size, sha256: await this.#digest(), head: this.#headSample(), final, unsynced: this.#unsynced });
   }
 
   /**
@@ -157,7 +162,7 @@ export class SizeTrackingHandle implements ResourceHandleIf {
    * earlier flush cleared the attr, and only the read-back can put a value back.
    */
   private async reportFinal(size: number): Promise<void> {
-    if (this.#hasher || !this.#everWrote || this.#appending) return await this.report(size, true);
+    if (this.#hasher || !this.#everWrote || this.#appending || this.#unsynced) return await this.report(size, true);
 
     let digest: string | null = null;
     try {
@@ -169,7 +174,7 @@ export class SizeTrackingHandle implements ResourceHandleIf {
       // a wrong one.
     }
     this.#dirty = false;
-    await this.on.onFlush({ size, sha256: digest, head: this.#headSample(), final: true });
+    await this.on.onFlush({ size, sha256: digest, head: this.#headSample(), final: true, unsynced: false });
   }
 
   get id(): string {
@@ -251,8 +256,21 @@ export class SizeTrackingHandle implements ResourceHandleIf {
   }
 
   async sync(): Promise<void> {
-    await this.inner.sync();
-    await this.report(await this.inner.size());
+    this.#syncing = this.#sync();
+    await this.#syncing;
+  }
+
+  async #sync(): Promise<void> {
+    try {
+      await this.inner.sync();
+    } catch (error) {
+      this.#unsynced = true;
+      this.#dirty ||= this.#everWrote;
+      throw error;
+    }
+    // A file deleted or moved on its disk meanwhile has no size to tell
+    const size = await this.inner.size().catch(() => undefined);
+    if (size !== undefined) await this.report(size);
   }
 
   async close(): Promise<void> {
@@ -265,11 +283,12 @@ export class SizeTrackingHandle implements ResourceHandleIf {
     this.#finished = true;
     let complete = false;
     try {
+      await this.#syncing?.catch(() => {});
       // Before the close, after which the inner handle need not know it.
       const size = await this.inner.size().catch(() => undefined);
       await close();
       if (size !== undefined) await this.reportFinal(size);
-      complete = size !== undefined;
+      complete = size !== undefined && !this.#unsynced;
     } finally {
       this.#hasher?.free();
       await this.on.onClosed(complete);

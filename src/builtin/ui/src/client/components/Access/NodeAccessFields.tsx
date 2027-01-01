@@ -2,7 +2,7 @@ import { Alert, Badge, Group, Stack, Text } from '@mantine/core';
 import { IconAlertCircle, IconCheck } from '@tabler/icons-react';
 import { useAccessIds } from '../../hooks/useAccessIds.ts';
 import type { NodeAccess } from '../../hooks/useNodeAccess.ts';
-import { allDraft, buildShareCommand, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
+import { allDraft, buildShareCommand, closedFolderNote, defaultDraft, openingDraft, privateDraft, type ShareDraft } from '../../lib/share.ts';
 import { shareLinkOf } from '../../signals/module-ui.ts';
 import { nounOf } from '../../signals/node-types.ts';
 import { PageLoader } from '../Layout/PageLoader.tsx';
@@ -29,6 +29,7 @@ export function NodeAccessFields({ access }: { access: NodeAccess }) {
   const ownerName = info.owner.title ?? info.owner.username ?? `user ${info.owner.uid}`;
   // The Hidden switch is the owner's or an administrator's.
   const mayHide = editable && (info.owner.uid === you?.uid || you?.admin === true);
+  const closedFolder = closedFolderNote(info, info.guestBrowsing);
   const holderNoun = holder && nounOf(holder.type);
   const preset = (label: string, explain: string, to: ShareDraft) => ({
     label,
@@ -64,9 +65,13 @@ export function NodeAccessFields({ access }: { access: NodeAccess }) {
         editable={editable}
         mayHide={mayHide}
         busy={busy}
-        note={info.pinned && holder && !follow && (
-          <Text size='sm' c='dimmed'>It has its own access: changes to that of the {holderNoun} “{holder.title}” do not reach it.</Text>
-        )}
+        note={
+          <>
+            {closedFolder && <Text size='sm' c='dimmed'>{closedFolder}</Text>}
+            {info.pinned && holder && !follow && <Text size='sm' c='dimmed'>It has its own access: changes to that of the {holderNoun} “{holder.title}” do not reach it.
+            </Text>}
+          </>
+        }
       />
 
       {(linkKind !== undefined || info.links.length > 0) && (

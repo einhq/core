@@ -1,5 +1,5 @@
 import { parseByteRange } from '../../../lib/utils/mod.ts';
-import { tierOf } from '../../../registries/file/tier.ts';
+import { mayBeLost, tierOf } from '../../../registries/file/tier.ts';
 import { type ResourceHandleIf, ResourceNotFoundError, ResourceSeekMode } from '../../../registries/types.ts';
 import type { Access } from '../../../lib/access/mod.ts';
 import { hiddenSignal } from '../../../lib/auth/hidden.ts';
@@ -330,12 +330,12 @@ export async function serveFile(
   return new Response(fileBody(fh, length, signal, release), { status: 206, headers: responseHeaders });
 }
 
-/** The content of `node`, or undefined for a rendition whose bytes are gone from the volatile tier. */
+/** The content of `node`, or undefined for a rendition whose bytes are gone from a tier where they may be lost. */
 async function openContent(config: HttpServerConfig, access: Access, entry: NodeEntry, node: Node<FileAttrs>): Promise<ResourceHandleIf | undefined> {
   try {
     return await config.vfs.open(access, entry, { mode: 'r' });
   } catch (error) {
-    if (error instanceof ResourceNotFoundError && tierOf({ ...node.attrs, tier: node.props.tier }) === 'volatile') return undefined;
+    if (error instanceof ResourceNotFoundError && mayBeLost(tierOf({ ...node.attrs, tier: node.props.tier }))) return undefined;
     throw error;
   }
 }

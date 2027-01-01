@@ -36,6 +36,8 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
     private pool: Pool,
     private lobTable: string,
     private locks: IdLockManager,
+    /** Called once, when the handle is closed. */
+    private onClosed: () => void,
   ) {
     super(id, options, mode, registry);
     this.append = modeFlags(mode).append;
@@ -144,8 +146,12 @@ export class PgBlobHandle extends AbstractResourceHandle<ResourceOptions, BlobSt
 
   override async close(): Promise<void> {
     if (this._closed) return;
-    await super.close();
-    await this.sync();
+    try {
+      await super.close();
+      await this.sync();
+    } finally {
+      this.onClosed();
+    }
   }
 
   override get readable(): ReadableStream<Uint8Array> {

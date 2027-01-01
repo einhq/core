@@ -193,7 +193,7 @@ export class Uploads {
     const plan: UploadPlan = { dir, name, length, metadata };
     const writtenAt = mtimeOf(pairs.get('mtime'));
     if (writtenAt) plan.writtenAt = writtenAt;
-    let upload = await createUpload(vfs, access.uid, plan, expiresMs);
+    let upload = await createUpload(this.config, access.uid, plan, expiresMs);
     if (length === 0) {
       const finished = await this.#finish(access, upload);
       if ('status' in finished) return finished;

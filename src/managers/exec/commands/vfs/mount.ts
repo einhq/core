@@ -148,7 +148,7 @@ async function buildVfs(
   if (type === 'memory') {
     // A single in-memory disk backend; the db tier's content (comments, events,
     // secrets) is held in a MemoryBlobRegistry, as PostgreSQL holds it in large objects.
-    regs.file = new TieredFileRegistry({ disk: new MemoryFileRegistry(), db: new MemoryBlobRegistry() });
+    regs.file = new TieredFileRegistry({ safe: new MemoryFileRegistry(), db: new MemoryBlobRegistry() });
     regs.embedding = new MemoryEmbeddingRegistry();
     regs.position = new MemoryPositionRegistry();
     // No router dependency, unlike log/queue/router — a pool is claimed, not
@@ -218,10 +218,10 @@ async function buildVfs(
     // (falls back to `filesPath` when unset), and small content (comments,
     // events, secrets) on the `db` tier backed by PostgreSQL large objects.
     regs.file = new TieredFileRegistry({
-      disk: new DiskFileRegistry({ rootPath: options.filesPath }),
+      safe: new DiskFileRegistry({ rootPath: options.filesPath }),
       // Only a distinct volatile root makes a separate backend; when it equals
       // the durable root (single-disk default) the disk backend is reused.
-      volatile: options.volatilePath && options.volatilePath !== options.filesPath ? new DiskFileRegistry({ rootPath: options.volatilePath }) : undefined,
+      volatile: options.volatilePath && options.volatilePath !== options.filesPath ? new DiskFileRegistry({ rootPath: options.volatilePath, mayBeLost: true }) : undefined,
       db: new PgBlobRegistry({
         pool: cmd.sys.pgPool,
         prefix: options.name,

@@ -642,8 +642,14 @@ export class SFTPHandler {
 
     const fileEntry = this.handles.get(handleId);
     if (fileEntry) {
-      await fileEntry.handle.close();
-      this.handles.delete(handleId);
+      // The client may delete its own copy once it is told that the file is closed, so what it wrote
+      // is on the disk itself by then, or the answer is an error.
+      try {
+        if (fileEntry.dirty) await fileEntry.handle.sync();
+      } finally {
+        this.handles.delete(handleId);
+        await fileEntry.handle.close();
+      }
 
       // A stream keeps nothing to sniff: its bytes went to its readers, and its type is its writer's.
       if ((fileEntry.dirty || fileEntry.writtenAt) && !isStreamWriter(fileEntry.handle)) {

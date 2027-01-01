@@ -75,7 +75,7 @@ import {
 } from '../../../../lib/metrics/mod.ts';
 import { type AttrCondition, attrRefOf } from '../../../../vfs/query.ts';
 import type { NodeVFS } from '../../../../vfs/mod.ts';
-import type { FileTier } from '../../../../registries/file/types.ts';
+import type { FileTier } from '../../../../registries/file/tier.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_LOG } from '../../../../vfs/types/log.ts';
 import type { LogHandle } from '../../../../registries/log/log-handle.ts';
@@ -90,10 +90,10 @@ const logger = createLogger('metrics-sampler');
  */
 const tierRoots = (cmd: Command): TierRoots =>
   [
-    { tier: 'disk' as const, path: cmd.env.EIN_FILE_ROOT_PATH ?? '' },
+    { tier: 'safe' as const, path: cmd.env.EIN_FILE_ROOT_PATH ?? '' },
     { tier: 'volatile' as const, path: cmd.env.EIN_VOLATILE_FILE_ROOT_PATH ?? '' },
   ].filter((root, index, all) =>
-    // The volatile tier falls back to the disk root when unset, and df would
+    // The volatile tier falls back to the safe root when unset, and df would
     // then report the same filesystem twice under two tier names.
     root.path !== '' && all.findIndex((other) => other.path === root.path) === index
   );
@@ -326,9 +326,9 @@ const sampleGrowth = async (
   };
 };
 
-/** The bytes of the file nodes per storage tier; `disk` and `volatile` are there even when they hold none. */
+/** The bytes of the file nodes per storage tier; `safe` and `volatile` are there even when they hold none. */
 export const sampleTierBytes = async (vfs: Pick<NodeVFS, 'aggregate'>): Promise<NonNullable<NodesEntry['tierBytes']>> => {
-  const bytes: NonNullable<NodesEntry['tierBytes']> = { disk: 0, volatile: 0 };
+  const bytes: NonNullable<NodesEntry['tierBytes']> = { safe: 0, volatile: 0 };
   for (const bucket of await vfs.aggregate(ADMIN_ACCESS, { types: ['file'], group: [{ column: 'tier' }], sum: 'size' })) {
     bytes[bucket.key[0] as FileTier] = bucket.sum ?? 0;
   }

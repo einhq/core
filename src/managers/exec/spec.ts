@@ -138,4 +138,9 @@ export type CmdSpec = {
    * a command nobody classified is shown before it runs, never run on a guess.
    */
   effect?: CmdEffect;
+  /**
+   * False keeps the command from the chat assistant, which then neither finds nor runs it: for one
+   * that answers what the caller would not have sent to a language model, which may run elsewhere.
+   */
+  assistant?: boolean;
 };

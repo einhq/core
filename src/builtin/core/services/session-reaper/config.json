@@ -1,5 +1,5 @@
 {
-  "description": "Removes expired sessions so /var/sessions stays bounded, and turns off expired share links",
+  "description": "Removes expired sessions so /var/sessions stays bounded, and turns off share links that expired or whose node was deleted",
   "restartPolicy": "on-failure",
   "workClass": "background"
 }

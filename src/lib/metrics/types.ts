@@ -9,7 +9,7 @@
 
 import type { CpuSample, MemorySample } from './host.ts';
 import type { DiskSample } from './disk.ts';
-import type { FileTier } from '../../registries/file/types.ts';
+import type { FileTier } from '../../registries/file/tier.ts';
 import type { RuntimeSample } from './runtime.ts';
 
 /** EiN's own CPU time and the cores it is shared over; the machine's is its device's (`/dev/<hostname>/cpu`). */

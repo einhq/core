@@ -22,6 +22,10 @@ const POLL_MS = 10_000;
  * which is how a dashboard tab nobody has open stops costing anything. The last answer is kept
  * while disabled, so coming back to a tab shows it at once and refreshes it. A new command keeps
  * the last answer until its own is in, and is asked at once even while the old one is still running.
+ *
+ * `refetch` settles with an answer to a run that began after the call, so a page that calls it after
+ * a change shows what the change made. While a run is under way, which may have read what was there
+ * before, one more follows it, shared by every call made meanwhile.
  */
 export function usePolledCommand<T>(
   command: string,
@@ -34,8 +38,10 @@ export function usePolledCommand<T>(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
-  // Guards against a slow response overlapping the next ask.
-  const inFlight = useRef(false);
+  // The run under way, which the next ask does not overlap.
+  const inFlight = useRef<Promise<void> | null>(null);
+  // The run that follows it, for the calls of `refetch` made meanwhile.
+  const following = useRef<Promise<void> | null>(null);
   // The command and refetch of the latest render, for a command that changed while another ran.
   const wanted = useRef({ command, enabled });
   wanted.current = { command, enabled };
@@ -47,25 +53,35 @@ export function usePolledCommand<T>(
   /** The answer, or nothing when the run failed or another was still under way. */
   const ask = useCallback(async (): Promise<T | undefined> => {
     if (inFlight.current) return undefined;
-    inFlight.current = true;
     let answer: T | undefined;
-    try {
-      answer = await execCommand<T>(command, { keep });
-      setData(answer);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error(String(err)));
-    } finally {
-      inFlight.current = false;
-      setLoading(false);
-    }
+    const run = async () => {
+      try {
+        answer = await execCommand<T>(command, { keep });
+        setData(answer);
+        setError(null);
+      } catch (err) {
+        setError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        inFlight.current = null;
+        setLoading(false);
+      }
+    };
+    await (inFlight.current = run());
     // The command changed while this one ran, and its own first call was turned away: it runs now
     // rather than at the next ask.
     if (wanted.current.enabled && wanted.current.command !== command) await latest.current();
     return answer;
   }, [command, keep]);
-  const refetch = useCallback(async () => {
-    await ask();
+  const refetch = useCallback(async (): Promise<void> => {
+    if (!inFlight.current) {
+      await ask();
+      return;
+    }
+    following.current ??= inFlight.current.then(() => {
+      following.current = null;
+      return latest.current();
+    });
+    await following.current;
   }, [ask]);
   latest.current = refetch;
 

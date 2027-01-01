@@ -2,7 +2,7 @@ import { assertEquals } from '@std/assert';
 import { deferred } from '../../../../lib/async/deferred.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { createMemoryTestVfs } from '../../../../testing/memory-vfs.ts';
-import type { FileTier } from '../../../../registries/file/types.ts';
+import type { FileTier } from '../../../../registries/file/tier.ts';
 import { RouterManager } from '../../../router/mod.ts';
 import { sampleCandidates, sampleTierBytes, startDueSeries } from '../system/metrics-sampler.ts';
 
@@ -105,12 +105,12 @@ Deno.test('sampleTierBytes: each file counts in the tier tierOf routes it to', a
         file('original.jpg', 1000),
         file('thumb.webp', 20, { sourceId: 'x' }),
         file('raw.dng', 300, { sourceId: 'x', frozen: true }),
-        file('pinned.webp', 4000, { sourceId: 'x' }, 'disk'),
+        file('pinned.webp', 4000, { sourceId: 'x' }, 'safe'),
         file('comment.json', 5, {}, 'db'),
         file('weather.json', 7, {}, 'volatile'),
       ],
     }]);
-    assertEquals(await sampleTierBytes(vfs), { disk: 5300, volatile: 27, db: 5 });
+    assertEquals(await sampleTierBytes(vfs), { safe: 5300, volatile: 27, db: 5 });
   } finally {
     await vfs.dispose();
     await routerManager.dispose();

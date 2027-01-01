@@ -43,13 +43,13 @@ export const CORE_ENVIRONMENT: EnvVarDoc[] = [
     key: 'FILE_ROOT_PATH',
     kind: 'deployment',
     default: './files',
-    description: 'Host directory where file content is stored.',
+    description: 'Host directory where file content is stored: the safe tier, where what must not be lost is.',
   },
   {
     key: 'VOLATILE_FILE_ROOT_PATH',
     kind: 'deployment',
     default: 'FILE_ROOT_PATH',
-    description: 'Host directory for content that can be made again — thumbnails, crops, transcodes — so it can live on a faster or cheaper disk.',
+    description: 'Host directory of the volatile tier, for content that can be made again — thumbnails, crops, transcodes — so it can live on a faster or cheaper disk.',
   },
   {
     key: 'DOCS_PATH',

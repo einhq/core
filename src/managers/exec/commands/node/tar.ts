@@ -381,7 +381,7 @@ export const tar = async (cmd: Command): CmdReturn => {
   }
 
   const directory = resolve(cmd.cwd, flags.C ?? '.');
-  if (!cmd.env.EIN_FILE_ROOT_PATH) await cmd.writeError('tar: free space not checked: no disk tier root is published\n');
+  if (!cmd.env.EIN_FILE_ROOT_PATH) await cmd.writeError('tar: free space not checked: no safe tier root is published\n');
 
   let answer: TarAnswer;
   try {

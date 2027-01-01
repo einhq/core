@@ -234,13 +234,13 @@ export const writeStream = async (
 };
 
 /**
- * Free bytes on the filesystem that holds the disk tier, read now. Undefined where no disk root
+ * Free bytes on the filesystem that holds the safe tier, read now. Undefined where no disk root
  * is published (a store held in memory), which leaves the space unchecked.
  */
 export const diskFreeBytes = async (cmd: Command): Promise<number | undefined> => {
   const root = cmd.env.EIN_FILE_ROOT_PATH;
   if (!root) return undefined;
-  const [sample] = await sampleDisk([{ tier: 'disk', path: root }]);
+  const [sample] = await sampleDisk([{ tier: 'safe', path: root }]);
   return sample?.freeBytes;
 };
 

@@ -131,7 +131,15 @@ export class NodeSoftlinkLoopError extends NodeError {
 
 export class NodeTierImmutableError extends NodeError {
   constructor(nodeId: string) {
-    super(`storage tier is set once at creation and cannot be changed: ${nodeId}`, 'NODE_TIER_IMMUTABLE');
+    super(`an update cannot change a file's storage tier, tier-move can: ${nodeId}`, 'NODE_TIER_IMMUTABLE');
     this.name = 'NodeTierImmutableError';
+  }
+}
+
+/** A file whose bytes are not moved to another storage tier now, or not without being told to: they are in use, or shared. */
+export class NodeBytesHeldError extends NodeError {
+  constructor(message: string) {
+    super(message, 'NODE_BYTES_HELD');
+    this.name = 'NodeBytesHeldError';
   }
 }

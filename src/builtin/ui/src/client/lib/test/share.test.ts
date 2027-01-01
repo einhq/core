@@ -10,6 +10,7 @@ import {
   buildMakePrivateCommand,
   buildReferenceCommand,
   buildShareCommand,
+  closedFolderNote,
   defaultDraft,
   everyoneLevel,
   grantKey,
@@ -170,6 +171,12 @@ Deno.test('visibility is public with a link, restricted short of every account, 
   assertEquals(at(0o705, 2000, undefined, true), null);
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }], true), 'public');
   assertEquals(at(0o700, 2000, [{ gid: 1001, mode: 0o5 }]), 'restricted');
+});
+
+Deno.test('the access dialog says when a folder keeps out those given access', () => {
+  assertEquals(closedFolderNote({}, false), undefined);
+  assertEquals(closedFolderNote({ reached: { mode: 0o700, uid: 1, gid: 1002 } }, false)?.includes('only its owner'), true);
+  assertEquals(closedFolderNote({ reached: { mode: 0o700, uid: 1, gid: 1002, acl: [{ gid: 2000, mode: 0o5 }] } }, false)?.includes('not everyone'), true);
 });
 
 Deno.test('your groups are those you are in, without built-in, feature and personal ones', () => {

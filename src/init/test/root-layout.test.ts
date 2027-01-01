@@ -61,7 +61,7 @@ Deno.test({
     });
 
     await t.step('/var is complete before anything has written to it', async () => {
-      assertEquals(await admin.execJson<string[]>('ls /var'), basenames(VAR_DIRS));
+      assertEquals(await admin.execJson<string[]>('ls /var'), basenames([...VAR_DIRS, '/var/cache/ui']));
     });
 
     await t.step('anyone may discard output into /dev/null', async () => {

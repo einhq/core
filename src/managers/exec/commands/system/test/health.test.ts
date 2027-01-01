@@ -189,4 +189,14 @@ Deno.test('health', async (t) => {
     assertEquals([answer.verdict, answer.summary], ['needs-person', 'needs a person: 1 check failed']);
     assertEquals(answer.checks[0].service, 'ems-link');
   });
+
+  await t.step('a queue whose entries are held for long while others wait is a warning; one that is merely busy is not', () => {
+    const checksOf = (size: number, oldestInFlightMs: number) => {
+      const queue = { name: 'tides', path: '/var/queues/tides', size, inFlight: 4, oldestInFlightMs, deadLettered: 0, routingKeys: [] };
+      return assessHealth({ pools: [pool([])], work: { ...work(), queues: [queue] }, attention: calm, services: [], modules: [] }, NOW).checks;
+    };
+    assertEquals(checksOf(1200, 3 * HOUR).map((check) => [check.name, check.state]), [['queue tides', 'warn']]);
+    assertEquals(checksOf(1200, 30_000), []);
+    assertEquals(checksOf(0, 3 * HOUR), []);
+  });
 });

@@ -92,13 +92,18 @@ export const theme = createTheme({
 
     /**
      * Overlays sit one step above cards so a menu over a card still reads as
-     * floating. Modal/Menu.Dropdown/Popover.Dropdown all render a Paper, so they
-     * would otherwise inherit the card surface exactly.
+     * floating. Menu.Dropdown and Popover.Dropdown render a Paper, so they would
+     * otherwise inherit the card surface exactly; so does a Modal's header.
      */
     Modal: {
       defaultProps: { shadow: 'xl', transitionProps: { transition: 'fade', duration: 160 } },
-      styles: { content: { backgroundColor: 'var(--mrx-surface-overlay)' }, header: { backgroundColor: 'var(--mrx-surface-overlay)' } },
+      styles: { header: { backgroundColor: 'var(--mrx-surface-overlay)' } },
     },
+    /**
+     * The modal's box is a Paper, whose `bg` is inline and wins over a `background` in `styles`:
+     * a `Dialog` names its ground here, and any other modal is raised.
+     */
+    ModalContent: { defaultProps: { bg: 'var(--mrx-dialog-ground, var(--mrx-surface-raised))' } },
     Popover: {
       defaultProps: { shadow: 'md', transitionProps: { transition: 'pop', duration: 140 } },
       styles: { dropdown: { backgroundColor: 'var(--mrx-surface-overlay)', border: 'none' } },

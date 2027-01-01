@@ -228,6 +228,38 @@ Deno.test({
       }
     });
 
+    await t.step('a folder closed to others leaves only its owner in what is under it, however it is shared', async () => {
+      await cmd.shouldSucceed('mkdir -p /shut/in /open');
+      await cmd.shouldSucceed('mkfile /shut/in/a.jpg');
+      await cmd.shouldSucceed('chown anna:1002 /shut /shut/in /shut/in/a.jpg');
+      await cmd.shouldSucceed('chmod 0775 /shut/in /shut/in/a.jpg');
+      type Info = { mode: number; reached?: Props; effective: { username: string }[] };
+      const names = (info: Info) => info.effective.map((entry) => entry.username).toSorted();
+
+      await cmd.shouldSucceed('chmod 0755 /shut');
+      const open = await client.execJson<Info>('access-info /shut/in/a.jpg');
+      assertEquals(open.reached, undefined);
+
+      await cmd.shouldSucceed('chmod 0700 /shut');
+      const shut = await client.execJson<Info>('access-info /shut/in/a.jpg');
+      assertEquals(shut.mode & 0o777, 0o775);
+      assertEquals([shut.reached!.mode & 0o777, shut.reached!.acl], [0o700, undefined]);
+      assertEquals(names(shut), ['admin', 'anna']);
+      const stat = await client.execJson<{ props: Props; reached: Props }>('stat /shut/in/a.jpg --reached');
+      assertEquals([stat.props.mode & 0o777, stat.reached.mode & 0o777], [0o775, 0o700]);
+
+      // In a trash it has no path but the one it is asked by.
+      await cmd.shouldSucceed('mkdir -p /shut/.trash && mkfile /shut/.trash/b.jpg && chown anna:1002 /shut/.trash/b.jpg && chmod 0775 /shut/.trash/b.jpg');
+      assertEquals((await client.execJson<{ reached: Props }>('stat /shut/.trash/b.jpg --reached')).reached.mode & 0o777, 0o700);
+
+      // A softlink elsewhere opens nothing; a hard link is another way to it.
+      await cmd.shouldSucceed('chmod 0755 /open');
+      await cmd.shouldSucceed('ln -s /shut/in/a.jpg /open/soft.jpg');
+      assertEquals((await client.execJson<{ reached: Props }>('stat /open/soft.jpg --reached')).reached.mode & 0o777, 0o700);
+      await cmd.shouldSucceed('ln /shut/in/a.jpg /open/hard.jpg');
+      assertEquals((await client.execJson<Info>('access-info /shut/in/a.jpg')).reached, undefined);
+    });
+
     await t.step('the reason names the group that actually granted it', async () => {
       // The shape the real corpus is in: the node's group is `users`, which
       // every session carries, and write comes from an access-list entry for a

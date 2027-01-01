@@ -16,6 +16,7 @@
 import { basename, dirname, join, relative, resolve } from '@std/path';
 import { createLogger } from '../../managers/logger/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
+import { syncFolder } from './disk-sync.ts';
 
 const logger = createLogger('replacing-folder');
 
@@ -160,16 +161,6 @@ async function cutBack(path: string, size: number): Promise<void> {
     await file.syncData();
   } finally {
     file.close();
-  }
-}
-
-/** Puts on the disk itself which files `folder` has, and their names. */
-async function syncFolder(folder: string): Promise<void> {
-  const entries = await Deno.open(folder, { read: true });
-  try {
-    await entries.sync();
-  } finally {
-    entries.close();
   }
 }
 

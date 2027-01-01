@@ -271,7 +271,7 @@ const memoryPanel = (data: TopData): Panel => ({
 
 /**
  * Storage, a meter per filesystem: tiers on one device share their free space, so they share a
- * line, named for all of them (`disk/volatile`), rather than repeat one number as several.
+ * line, named for all of them (`safe/volatile`), rather than repeat one number as several.
  */
 const diskPanel = (data: TopData): Panel => {
   const devices = new Map<string, StorageTier[]>();

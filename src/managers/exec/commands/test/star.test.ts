@@ -43,6 +43,13 @@ Deno.test({
       assertEquals(list.length, 0);
     });
 
+    await t.step('the root is starred as root, and unstarred', async () => {
+      await cmd.shouldSucceed('star /');
+      assertEquals(await client.execJson<StarEntry[]>('star list'), [{ name: 'root', target: '/' }]);
+      await cmd.shouldSucceed('star -d /');
+      assertEquals(await client.execJson<StarEntry[]>('star list'), []);
+    });
+
     await t.step('unstarring something not starred fails', async () => {
       await cmd.shouldFail('star -d /scratch/pic.txt');
     });

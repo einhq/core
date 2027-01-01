@@ -1,5 +1,5 @@
 import { join } from '@std/path';
-import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID, groupAdminGrant, GUEST_GID, verifyAccess } from '../../../../../lib/access/mod.ts';
+import { ADMIN_ACCESS, ADMIN_GID, ADMIN_UID, groupAdminGrant, GUEST_GID, reachAdmits, type ReachFormula, verifyAccess } from '../../../../../lib/access/mod.ts';
 import { groupMembership, sessionGids } from '../../../../../lib/auth/member-gids.ts';
 import type { Access, AccessLevel } from '../../../../../lib/access/mod.ts';
 import { MaskACL, MaskGroup, MaskOther, MaskOwner } from '../../../../../lib/mode/mod.ts';
@@ -196,19 +196,20 @@ const grantFor = (
 };
 
 /**
- * Everyone who can reach the node, most access first.
+ * Everyone who can read the node and get to it by `reach`, most access first.
  *
- * Built by running the real `verifyAccess` over each user's session identity
+ * Built by running the real `verifyAccess` and `reachAdmits` over each user's session identity
  * rather than by re-deriving the rules here, so the list cannot drift from what
  * the server enforces — which is the only thing that makes it worth showing.
  */
-export const effectiveAccess = (users: UserSummary[], ownership: Ownership, groups: GroupSummary[]): EffectiveEntry[] => {
+export const effectiveAccess = (users: UserSummary[], ownership: Ownership, groups: GroupSummary[], reach: ReachFormula): EffectiveEntry[] => {
   const order: Record<EffectiveEntry['via'], number> = { admin: 0, owner: 1, direct: 2, group: 3, 'group-admin': 4, everyone: 5 };
   const groupName = new Map(groups.map((group) => [group.gid, group.groupname]));
 
   return users
     .map((user) => {
-      const entry = grantFor(user, sessionOf(user), ownership);
+      const session = sessionOf(user);
+      const entry = reachAdmits(reach, session) ? grantFor(user, session, ownership) : null;
       if (!entry) return null;
 
       const { groupGid, ...rest } = entry;

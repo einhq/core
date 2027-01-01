@@ -23,11 +23,11 @@ const RECORDED_MS = 60 * 1000;
 
 const attrsOf = ({ node }: NodeQueryEntry): Partial<FileAttrs> => node.attrs;
 
-/** The files a page holds whose bytes are on the disk tier by their node, once each. */
+/** The files a page holds whose bytes are on the safe tier by their node, once each. */
 const onDisk = (
   page: NodeQueryEntry[],
 ): NodeQueryEntry[] => [
-  ...new Map(page.filter(({ node }) => tierOf({ ...node.attrs, tier: node.props.tier }) === 'disk').map((entry) => [entry.id, entry]))
+  ...new Map(page.filter(({ node }) => tierOf({ ...node.attrs, tier: node.props.tier }) === 'safe').map((entry) => [entry.id, entry]))
     .values(),
 ];
 
@@ -61,7 +61,7 @@ const ensureFolder = async (vfs: NodeVFS, path: string): Promise<void> => {
 };
 
 /**
- * Compares the disk tier with the nodes after a database was restored onto files of a later moment
+ * Compares the safe tier with the nodes after a database was restored onto files of a later moment
  * (`setup.sh --restore` of a backup without the files):
  *
  * - a stored file that no node has came later. With `--apply` it becomes a file in the folder of `--to`,

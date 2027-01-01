@@ -48,13 +48,13 @@ const sameAcl = (a: readonly ModeACL[], b: readonly ModeACL[]): boolean =>
  * Give the softlinks pointing at or under `paths` the access their targets call for: the owner,
  * group, mode and access list of the first hidden node on the way to the target, or, once there is none,
  * anyone's again. What a change of the access of `paths` calls for, and a link just made to one of
- * them. Returns how many links were changed.
+ * them. Those in a trash too: one there shows its path as well. Returns how many links were changed.
  */
 export const matchLinkAccess = async (vfs: ModuleVFS, paths: NodePath[]): Promise<number> => {
   if (paths.length === 0) return 0;
   // A link under two folders is found at each path it has; it is changed once.
   const found = new Map<string, LinkEntry>();
-  for (const link of await vfs.findLinksUnder(ADMIN_ACCESS, paths, LINK_LIMIT)) if (!found.has(link.id)) found.set(link.id, link);
+  for (const link of await vfs.findLinksUnder(ADMIN_ACCESS, paths, LINK_LIMIT, { trashed: true })) if (!found.has(link.id)) found.set(link.id, link);
   const links = [...found.values()];
   if (links.length === 0) return 0;
 

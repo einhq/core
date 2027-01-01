@@ -342,8 +342,9 @@ export class SftpStore implements NodeStore {
 
   /** The parent is the directory above: no round trip to know it */
   async getParentLinks(childId: NodeId, _tx?: Transaction): Promise<{ parentId: NodeId; name: string }[]> {
-    const path = this.pathOf(childId);
-    if (path === '/') return [];
+    // An id of another store has no parent here, and is no error: every mount is asked about an id that is nowhere.
+    const path = decodePathId(childId);
+    if (path === null || path === '/') return [];
     return [{ parentId: encodePathId(posix.dirname(path)), name: posix.basename(path) }];
   }
 

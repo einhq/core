@@ -1,7 +1,7 @@
 /**
  * The upload spool: an upload sent in pieces collects in a file of its own,
  * `/var/spool/uploads/<uid>/<id>`, which only the administrator reads, until its last byte has
- * arrived. Then it is written into its folder in one write, as its sender, the way a `POST /file`
+ * arrived: on the fast disk where that has room (`spool-tier.ts`). Then it is written into its folder in one write, as its sender, the way a `POST /file`
  * stores a file, and the spool file keeps only where it went.
  *
  * What the upload is for rides on the spool file as `attrs.upload`; how much has arrived is the
@@ -13,14 +13,15 @@ import { join } from '@std/path';
 import { ulid } from '@std/ulid';
 import { Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { positiveSetting, readSystemSettings } from '../../../lib/config/mod.ts';
+import { ResourceNotFoundError } from '../../../registries/types.ts';
 import { Node, NodeNotFoundError, NodeVFS } from '../../../vfs/mod.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { createFreeName } from '../free-name.ts';
-import { fileBody } from '../handlers/file-body.ts';
 import { storeBody } from '../handlers/store-body.ts';
 import { HttpServerConfig } from '../types.ts';
-import { makeSpoolDir, spoolDir } from './spool-dir.ts';
+import { makeSpoolDir, spoolContent, spoolDir } from './spool-dir.ts';
+import { onSpoolTier, pieceBytes } from './spool-tier.ts';
 
 /** What an upload is for, as its spool file's `attrs.upload` holds it. */
 export type UploadPlan = {
@@ -82,18 +83,37 @@ function spooled(node: Node, id: string, path: string, expiresMs: number): Spool
   };
 }
 
-/** The upload `id` of the account `uid`, or undefined when it has none by that id or it expired. */
+/** How many bytes the spool file at `path` holds on its disk; 0 without one. Its node may say otherwise after a power cut or a crash. */
+export async function bytesHeld(vfs: NodeVFS, path: string): Promise<number> {
+  try {
+    return Number((await vfs.stat(ADMIN_ACCESS, path)).size ?? 0);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound || error instanceof ResourceNotFoundError) return 0;
+    throw error;
+  }
+}
+
+/**
+ * The upload `id` of the account `uid`, or undefined when it has none by that id or it expired. Pieces
+ * are not synced, so a power cut can take some of what arrived: then it is removed, and its sender starts
+ * over. What a crash kept from the node counts as arrived. To be called by the only request at the upload.
+ */
 export async function findUpload(vfs: NodeVFS, uid: number, id: string, expiresMs: number): Promise<SpooledUpload | undefined> {
   if (!UPLOAD_ID.test(id)) return undefined;
   const path = join(spoolDir(uid), id);
   const node = await getIfPresent(vfs, path);
   const upload = node && spooled(node, id, path, expiresMs);
-  return upload && upload.expiresAt > Date.now() ? upload : undefined;
+  if (!upload || upload.expiresAt <= Date.now()) return undefined;
+  if (upload.stored !== undefined) return upload;
+  const held = await bytesHeld(vfs, path);
+  if (held >= upload.offset && held <= upload.length) return { ...upload, offset: held };
+  await removeUpload(vfs, uid, upload);
+  return undefined;
 }
 
 /**
  * The bytes the account `uid`'s unfinished uploads take: one sent to `/upload/` its whole length, and
- * one that comes as pieces in a folder of its own (`nextcloud/uploads.ts`) what has arrived of it.
+ * one that comes as pieces in a folder of its own (`nextcloud/uploads.ts`) the pieces begun.
  */
 export async function spooledBytes(vfs: NodeVFS, uid: number, expiresMs: number): Promise<number> {
   if (!await getIfPresent(vfs, spoolDir(uid))) return 0;
@@ -101,7 +121,7 @@ export async function spooledBytes(vfs: NodeVFS, uid: number, expiresMs: number)
   let bytes = 0;
   for (const child of await vfs.children(ADMIN_ACCESS, spoolDir(uid))) {
     if (child.node.type === NODE_TYPE_DIRECTORY) {
-      for (const piece of await vfs.children(ADMIN_ACCESS, join(spoolDir(uid), child.name))) bytes += Number(piece.node.attrs.size ?? 0);
+      for (const piece of await vfs.children(ADMIN_ACCESS, join(spoolDir(uid), child.name))) bytes += pieceBytes(piece.node);
       continue;
     }
     const upload = spooled(child.node, child.name, join(spoolDir(uid), child.name), expiresMs);
@@ -111,10 +131,15 @@ export async function spooledBytes(vfs: NodeVFS, uid: number, expiresMs: number)
 }
 
 /** A new, empty upload of the account `uid`. */
-export async function createUpload(vfs: NodeVFS, uid: number, plan: UploadPlan, expiresMs: number): Promise<SpooledUpload> {
+export async function createUpload(config: Pick<HttpServerConfig, 'vfs' | 'env'>, uid: number, plan: UploadPlan, expiresMs: number): Promise<SpooledUpload> {
+  const { vfs } = config;
   await makeSpoolDir(vfs, spoolDir(uid));
   const id = ulid();
-  const node = await vfs.create(ADMIN_ACCESS, NODE_TYPE_FILE, spoolDir(uid), id, { props: { mode: 0o600 }, attrs: { name: id, upload: plan } });
+  const node = await onSpoolTier(
+    config,
+    plan.length,
+    (tier) => vfs.create(ADMIN_ACCESS, NODE_TYPE_FILE, spoolDir(uid), id, { props: { mode: 0o600, tier }, attrs: { name: id, upload: plan } }),
+  );
   return spooled(node, id, join(spoolDir(uid), id), expiresMs)!;
 }
 
@@ -190,13 +215,14 @@ export async function storeUpload(config: HttpServerConfig, access: Access, uplo
   if (name === undefined) throw new UploadNotStoredError(409, `no free name for ${upload.name} in ${upload.dir}`);
   const path = join(upload.dir, name);
 
-  const handle = await vfs.open(ADMIN_ACCESS, upload.path, { mode: 'r' });
+  const content = spoolContent(vfs, [{ path: upload.path, size: upload.length }]);
   try {
-    await storeBody(config, access, path, fileBody(handle, upload.length, new AbortController().signal));
+    await storeBody(config, access, path, content.stream, upload.length);
   } catch (error) {
-    await handle.close().catch(() => {});
     await vfs.unlink(access, path, upload.dir).catch(() => {});
     throw error;
+  } finally {
+    content.close();
   }
   if (upload.writtenAt) await vfs.update(access, path, { attrs: { writtenAt: upload.writtenAt } });
 

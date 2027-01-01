@@ -7,7 +7,7 @@
 # root that is not mounted lands in the container's writable layer, which lives in podman's
 # graphroot rather than on the data disk, and is destroyed by the next `podman run --replace`.
 #
-#   disk     originals and frozen versions/ — the durable tier (docs/architecture.md calls
+#   safe     originals and frozen versions/ — the durable tier (docs/architecture.md calls
 #            for a NAS over NFS in production)
 #   volatile renditions: thumbnails, web transcodes, face crops. Regenerable, and separated
 #            so it can be wiped or moved to faster storage without touching originals.
@@ -55,7 +55,7 @@ CONTAINER_RESTART ?= on-failure:5
 # SIGKILL makes a planned restart indistinguishable from a crash.
 CONTAINER_STOP_TIMEOUT ?= 60
 # Host directory mounted at /old, whose files/ subdirectory holds the legacy originals the
-# importer reads (import-files --old-files, default /old/files). The disk-tier symlinks point
+# importer reads (import-files --old-files, default /old/files). The safe-tier symlinks point
 # at /old/files/<diskfilename> — a CONTAINER path — so any deployment that must resolve them
 # has to mount the same bytes here. Defaults to the checkout's own old/, which in production is a
 # bind mount of the archive; a second checkout points straight at the bind source instead and

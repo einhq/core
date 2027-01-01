@@ -10,6 +10,7 @@
 
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { type DiskEntry, type DiskSample, netChange, type NodesEntry, percent, type Sample, within } from '../../../../lib/metrics/mod.ts';
+import { tierName } from '../../../../registries/file/tier.ts';
 import type { DatabaseTable, DiskUsage, StorageTier } from '../../../../lib/api/system.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -80,12 +81,15 @@ const usedOn = (disk: DiskSample, samples: Sample<DiskEntry>[]): Sample<number>[
 };
 
 export const readDiskUsage = async (cmd: Command): Promise<DiskUsage> => {
-  const [diskAll, nodes, database] = await Promise.all([
+  const [stored, nodes, database] = await Promise.all([
     readSeries<DiskEntry>(cmd, 'disk', 700), // 15min -> ~7.3d, the growth trend
     readSeries<NodesEntry>(cmd, 'nodes', 1),
     databaseUsage(cmd),
   ]);
-  const tierBytes = latest(nodes)?.tierBytes;
+  // Core up to 0.3.23 wrote the series with the names the tiers had then.
+  const diskAll = stored.map((sample) => ({ ...sample, value: sample.value.map((disk) => ({ ...disk, tier: tierName(disk.tier) })) }));
+  const tierBytes: Record<string, number> = {};
+  for (const [tier, bytes] of Object.entries(latest(nodes)?.tierBytes ?? {})) tierBytes[tierName(tier)] = (tierBytes[tierName(tier)] ?? 0) + bytes;
   const diskWindow = within(diskAll, DISK_WINDOW_MS);
 
   const tiers: StorageTier[] = [];
@@ -95,7 +99,7 @@ export const readDiskUsage = async (cmd: Command): Promise<DiskUsage> => {
     tiers.push({
       ...disk,
       usedPercent: percent(disk.totalBytes - disk.freeBytes, disk.totalBytes),
-      filesBytes: tierBytes?.[disk.tier],
+      filesBytes: tierBytes[disk.tier],
       bytesPerDay: usedPerMs === undefined ? undefined : Math.round(usedPerMs * DAY),
       daysUntilFull: usedPerMs === undefined || usedPerMs <= 0 ? undefined : Math.round(disk.freeBytes / usedPerMs / DAY),
     });

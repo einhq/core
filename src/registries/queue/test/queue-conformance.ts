@@ -168,6 +168,25 @@ export function queueConformanceTests(name: string, setup: () => Promise<QueueSe
         }
       });
 
+      await t.step('an expired lease hands a stranded entry back while others are ready', async () => {
+        await registry.touch('lease-backlog', { routingKeys: [] });
+        const handle = () => registry.open('lease-backlog', { leaseMs: 50 }, 'r+');
+
+        const dead = await handle();
+        const live = await handle();
+        try {
+          await live.write(enc.encode('{"n":1}\n{"n":2}\n{"n":3}\n'));
+          assertEquals(parseEntry(await dead.read(1)), { n: 1 });
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          assertEquals(parseEntry(await live.read(1)), { n: 1 });
+          await live.write(enc.encode('ack\n'));
+          assertEquals(parseEntry(await live.read(1)), { n: 2 });
+        } finally {
+          await live.close();
+          await dead.close();
+        }
+      });
+
       await t.step('a crash-looping consumer exhausts attempts through the lease too', async () => {
         await registry.touch('poison-lease', { routingKeys: [] });
 

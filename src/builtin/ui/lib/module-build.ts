@@ -333,7 +333,7 @@ const shimSource = (specifier: string, names: '*' | readonly string[]): string =
 const writeVfsFile = async (cmd: Command, dir: string, name: string, data: Uint8Array, attrs: Record<string, unknown>): Promise<void> => {
   const path = `${dir}/${name}`;
   if (!await cmd.sys.vfs.exists(cmd.access, path)) {
-    await cmd.sys.vfs.create(cmd.access, 'file', dir, name, { props: { mode: 0o644 } });
+    await cmd.sys.vfs.create(cmd.access, 'file', dir, name, { props: { mode: 0o644, tier: 'volatile' } });
   }
   // Not `rewrite`, which reads the file first and refuses one whose content is lost.
   await cmd.sys.vfs.replace(cmd.access, path, data);

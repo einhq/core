@@ -106,7 +106,8 @@ Deno.test({
 
     const GiB = 1024 ** 3;
     const appendDisk = (path: string, hoursAgo: number, freeGiB: number, { total = 200, device = '/dev/sda1' } = {}) => {
-      const sample = { tier: 'disk', path, device, totalBytes: total * GiB, freeBytes: freeGiB * GiB };
+      // An older release called the tier disk, and its readings go on in the trend.
+      const sample = { tier: hoursAgo > 24 ? 'disk' : 'safe', path, device, totalBytes: total * GiB, freeBytes: freeGiB * GiB };
       return cmd.shouldSucceed(`log-append ${seriesPath('disk')} --data '${JSON.stringify([sample])}' --at ${ago(hoursAgo * HOUR)}`);
     };
 
@@ -123,7 +124,7 @@ Deno.test({
       for (const [hours, free] of readings) await appendDisk('/files', hours, free);
 
       const disk = await client.execJson<DiskUsage>('df');
-      assertEquals(disk.tiers.length, 1);
+      assertEquals(disk.tiers.map(({ tier }) => tier), ['safe']);
       assertEquals(disk.tiers[0].usedPercent, 52);
       assertEquals(Math.round(disk.tiers[0].bytesPerDay! / GiB), 48);
       assertEquals(disk.tiers[0].daysUntilFull, 2);

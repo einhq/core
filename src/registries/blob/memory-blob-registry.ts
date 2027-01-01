@@ -27,8 +27,10 @@ export class MemoryBlobRegistry implements BlobRegistryIf {
   ): Promise<MemoryBlobHandle> {
     await ensureResource(this, id, opts, mode);
 
+    // An object that is deleted goes on being read by whoever has it open
+    let held = this.blobs.get(id)!;
     const io: BlobIO = {
-      get: () => this.blobs.get(id)!,
+      get: () => held = this.blobs.get(id) ?? held,
       set: (data: Uint8Array) => this.blobs.set(id, data),
     };
 

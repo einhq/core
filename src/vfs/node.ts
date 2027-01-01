@@ -1,4 +1,4 @@
-import type { FileTier } from '../registries/file/types.ts';
+import type { FileTier } from '../registries/file/tier.ts';
 import { Ownership, UserId } from '../lib/mode/mod.ts';
 import type { NodeId, NodePath } from '../lib/api/ids.ts';
 export type { NodeId, NodePath } from '../lib/api/ids.ts';
@@ -27,11 +27,11 @@ export type NodeSpecialProps = {
   softlink?: NodePath;
 
   /**
-   * Physical storage tier for a file's bytes ('disk' | 'volatile' | 'db').
+   * Physical storage tier for a file's bytes ('safe' | 'volatile' | 'db').
    * Set at creation, and never by what an update gives: the bytes physically live on the tier they
-   * were first written to, so changing this alone would strand them. `NodeVFS.moveToDisk` moves
+   * were first written to, so changing this alone would strand them. `NodeVFS.moveToTier` moves
    * both, and so does an update of `sourceId` or `frozen` that would have them looked for on another
-   * tier: to the disk tier, or it records that tier where they are there.
+   * tier: to the safe tier, or it records that tier where they are there.
    * When unset it is derived from `sourceId`/`frozen` (see tierOf).
    */
   tier?: FileTier;

@@ -30,8 +30,14 @@ Deno.test({
       assertEquals((await client.execString('cat /dbfile')).trim(), 'on the db tier');
     });
 
+    await t.step('takes the name the safe tier had', async () => {
+      await cmd.shouldSucceed('mknode -t file /safe --tier safe && mknode -t file /disk --tier disk');
+      const tiers = await Promise.all(['/safe', '/disk'].map(async (path) => (await client.execJson<{ tier?: string }>(`props ${path}`)).tier));
+      assertEquals(tiers, ['safe', 'safe']);
+    });
+
     await t.step('refuses an unknown tier', async () => {
-      await cmd.shouldFailWith('mknode -t file /badtier --tier tape', "invalid tier 'tape'");
+      await cmd.shouldFailWith('mknode -t file /badtier --tier tape', "invalid tier 'tape', expected safe, volatile, db");
     });
 
     await t.step('refuses tier as an attribute', async () => {

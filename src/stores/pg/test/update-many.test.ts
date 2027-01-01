@@ -173,7 +173,7 @@ pgTest('PgStore batched updates and listings', async (t) => {
       await vfs.create(ADMIN_ACCESS, 'file', '/', 'tiered.txt', { props: { tier: 'db' } });
 
       const [same] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'db', mode: 0o600 } });
-      const [moved] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'disk' } });
+      const [moved] = await vfs.updateMany(ADMIN_ACCESS, ['/tiered.txt'], { props: { tier: 'safe' } });
 
       assertEquals(same.status, 'fulfilled');
       assertInstanceOf(moved.status === 'rejected' ? moved.reason : undefined, NodeTierImmutableError);

@@ -3,6 +3,7 @@ import { NodeAlreadyExistsError } from '../../../vfs/mod.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { getSession } from '../session.ts';
 import { HttpServerConfig } from '../types.ts';
+import { contentLength } from '../content-length.ts';
 import { storeBody } from './store-body.ts';
 
 /**
@@ -27,7 +28,7 @@ export async function handlePutFile(config: HttpServerConfig, req: Request, url:
     }
   }
 
-  const attrs = await storeBody(config, access, vfsPath, req.body).catch(async (e) => {
+  const attrs = await storeBody(config, access, vfsPath, req.body, contentLength(req.headers)).catch(async (e) => {
     if (created) await config.vfs.unlink(access, vfsPath, dirname(vfsPath)).catch(() => {});
     throw e;
   });

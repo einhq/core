@@ -3,7 +3,7 @@
  * registry re-instantiation. Gated by EIN_TEST_PG.
  */
 
-import { assert, assertEquals } from '@std/assert';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import { RouterManager } from '../../../managers/router/mod.ts';
 import { PG_URL, pgTest, pgTestContext } from '../../../testing/gates.ts';
 import { routingPatternToRegexSource } from '../../routing-key-match.ts';
@@ -323,6 +323,146 @@ pgTest('the compiled pattern means the same thing to postgres as to JS', async (
       assertEquals(res.rows[0].matched, expected, `postgres: ${pattern} vs ${key} should be ${expected}`);
     }
   } finally {
+    await ctx.teardown();
+  }
+});
+
+/**
+ * The registry's own statements are recorded and explained: what they read is counted in buffers,
+ * which a loaded machine does not change, unlike the time they take.
+ */
+pgTest("a queue is claimed from and looked at without reading another queue's backlog", async () => {
+  const ctx = pgTestContext();
+  const router = new RouterManager();
+  await router.init();
+  router.release();
+
+  const deliveries = `${ctx.prefix}_queues_lnk`;
+  const indexes = async (): Promise<string[]> => {
+    const res = await ctx.pool.query<{ name: string }>(
+      `SELECT indexrelid::regclass::text AS name FROM pg_index WHERE indrelid = $1::regclass`,
+      [deliveries],
+    );
+    return res.rows.map((row) => row.name.slice(deliveries.length + 1)).filter((name) => name.endsWith('_idx')).toSorted();
+  };
+
+  let registry = new PgQueueRegistry({ name: ctx.prefix, pool: ctx.pool, router });
+  try {
+    await registry.init();
+
+    // The tables as core 0.3.23 left them, which the next start migrates.
+    await registry.dispose();
+    await ctx.pool.query(`
+      DROP INDEX ${deliveries}_ready_idx, ${deliveries}_dead_idx;
+      CREATE INDEX ${deliveries}_claimable_idx ON ${deliveries}(subscription_id) WHERE locked_at IS NULL AND dead_at IS NULL;
+      UPDATE ${ctx.prefix}_schema SET version = 1 WHERE part = 'queues';
+    `);
+    registry = new PgQueueRegistry({ name: ctx.prefix, pool: ctx.pool, router });
+    await registry.init();
+    assertEquals(await indexes(), ['dead_idx', 'locked_idx', 'message_idx', 'ready_idx']);
+
+    await registry.touch('behind', {});
+    await registry.touch('newer', {});
+    for (const [queue, entries] of [['behind', 20_000], ['newer', 5_000]] as const) {
+      await ctx.pool.query(
+        `WITH msg AS (INSERT INTO ${ctx.prefix}_queues_msg (routing_key, payload) SELECT '-', to_jsonb(n) FROM generate_series(1, $2::int) n RETURNING id)
+         INSERT INTO ${deliveries} (subscription_id, message_id) SELECT $1, id FROM msg ORDER BY id`,
+        [queue, entries],
+      );
+    }
+    await ctx.pool.query(`ANALYZE ${deliveries}`);
+
+    /** The pages `act`'s statements on the deliveries read, run again under EXPLAIN. */
+    const pagesOf = async (act: () => Promise<unknown>): Promise<number> => {
+      const statements: [string, unknown[]][] = [];
+      const connect = ctx.pool.connect.bind(ctx.pool);
+      // deno-lint-ignore no-explicit-any
+      (ctx.pool as any).connect = async () => {
+        const client = await connect();
+        return {
+          query: (sql: string, params: unknown[]) => {
+            if (sql.includes(deliveries)) statements.push([sql, params]);
+            return client.query(sql, params);
+          },
+          release: () => client.release(),
+        };
+      };
+      try {
+        await act();
+      } finally {
+        // deno-lint-ignore no-explicit-any
+        (ctx.pool as any).connect = connect;
+      }
+      assert(statements.length > 0);
+
+      const client = await connect();
+      try {
+        await client.query('BEGIN');
+        let pages = 0;
+        for (const [sql, params] of statements) {
+          const res = await client.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, params);
+          const plan = res.rows[0]['QUERY PLAN'][0].Plan;
+          pages += plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+        }
+        return pages;
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+      }
+    };
+
+    const handle = await registry.open('newer', {}, 'r+');
+    try {
+      const claim = await pagesOf(async () => assertEquals(JSON.parse(dec.decode(await handle.read(1)).trim()), 1));
+      assert(claim < 60, `a claim read ${claim} pages`);
+
+      const peek = await pagesOf(async () => {
+        const entries = await registry.peek('newer', 3);
+        assertEquals(entries.map(({ data, state }) => [data, state]), [[1, 'in-flight'], [2, 'ready'], [3, 'ready']]);
+      });
+      assert(peek < 60, `a peek read ${peek} pages`);
+
+      const { size, inFlight, deadLettered } = await registry.stat('newer');
+      assertEquals({ size, inFlight, deadLettered }, { size: 4_999, inFlight: 1, deadLettered: 0 });
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await registry.dispose();
+    await router.dispose();
+    await ctx.teardown();
+  }
+});
+
+pgTest('a blocking read that begins while PostgreSQL is away waits for it', async () => {
+  const ctx = pgTestContext();
+  const router = new RouterManager();
+  await router.init();
+  router.release();
+
+  const registry = new PgQueueRegistry({ name: ctx.prefix, pool: ctx.pool, router });
+  await registry.init();
+
+  const connect = ctx.pool.connect;
+  try {
+    const handle = await registry.open('away', {}, 'r+');
+    await handle.write(enc.encode('{"n":1}\n'));
+
+    const error = Object.assign(new Error('the database system is in recovery mode'), { code: '57P03' });
+    // `pool.query` connects with a callback.
+    const away = (done?: (err: Error) => void) => done ? done(error) : Promise.reject(error);
+    ctx.pool.connect = away as typeof connect;
+    await assertRejects(() => handle.read(1), Error, 'recovery mode');
+    const waiting = handle.read(1, new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    ctx.pool.connect = connect;
+
+    assertEquals(JSON.parse(dec.decode(await waiting)), { n: 1 });
+    await handle.close();
+  } finally {
+    ctx.pool.connect = connect;
+    await registry.dispose();
+    await router.dispose();
     await ctx.teardown();
   }
 });

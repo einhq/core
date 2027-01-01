@@ -348,33 +348,35 @@ export class PipelineEngine {
     activeEngines.add(this);
     logger.info('pipeline engine starting');
 
+    // Durable trigger queue: trigger events persist until acked, so an upload
+    // while the engine is down is not lost. It carries triggers only — the
+    // engine's own instance/step churn is watched in-process (see
+    // watchInternalNodes), which is what keeps this queue small.
+    //
+    // Before the definitions are read, which takes seconds: on a first start nothing else
+    // keeps a fact announced meanwhile. Reading them binds the VFS keys they need.
+    const queueDir = dirname(this.queuePath);
+    await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(queueDir), basename(queueDir));
+    await this.vfs.ensure<QueueAttrs>(
+      ADMIN_ACCESS,
+      NODE_TYPE_QUEUE,
+      queueDir,
+      basename(this.queuePath),
+      { attrs: { routingKeys: this.triggerRoutingKeys() } },
+    );
+
     await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(this.pipelinesPath), basename(this.pipelinesPath));
     await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, this.pipelinesPath, 'definitions');
     await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, this.pipelinesPath, 'instances');
 
     await this.loadDefinitions();
 
-    // A stop requested during startup must not go on to open the queue and start
-    // consuming — unwind now. The command's finally still runs the full stop().
+    // A stop requested during startup must not go on to consume the queue — unwind
+    // now. The command's finally still runs the full stop().
     if (!this.running) {
       logger.info('pipeline engine stop requested during startup');
       return;
     }
-
-    // Durable trigger queue: trigger events persist until acked, so an upload
-    // while the engine is down is not lost. It carries triggers only — the
-    // engine's own instance/step churn is watched in-process (see
-    // watchInternalNodes), which is what keeps this queue small.
-    const queueDir = dirname(this.queuePath);
-    await this.vfs.ensure(ADMIN_ACCESS, NODE_TYPE_DIRECTORY, dirname(queueDir), basename(queueDir));
-    await this.vfs.ensure<QueueAttrs>(
-      ADMIN_ACCESS,
-      NODE_TYPE_QUEUE,
-      dirname(this.queuePath),
-      basename(this.queuePath),
-      { attrs: { routingKeys: this.triggerRoutingKeys() } },
-    );
-    await this.syncQueueBinding();
 
     // One handle per consumer: a queue handle allows a single unacked entry, so
     // concurrency here is N handles competing on the same subscription, not a
@@ -837,12 +839,6 @@ export class PipelineEngine {
     const keys = this.triggerRoutingKeys();
 
     if (keys.length === this.boundKeys.length && keys.every((key, i) => key === this.boundKeys[i])) {
-      return;
-    }
-
-    // The definitions are read before start() creates the queue; it is ensured with
-    // these same keys moments later, so there is nothing to rebind yet.
-    if (!await this.vfs.exists(ADMIN_ACCESS, this.queuePath)) {
       return;
     }
 

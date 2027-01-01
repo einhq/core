@@ -5,7 +5,7 @@
  * Supports filtering by event type, node ID, path prefix, and node type.
  */
 
-import { dirname } from '@std/path/posix';
+import { dirname, join, relative } from '@std/path/posix';
 import { ulid } from '@std/ulid';
 import { Access, shownTo, verifyAccess } from '../lib/access/mod.ts';
 import { createLogger } from '../managers/logger/mod.ts';
@@ -25,6 +25,8 @@ type Subscription<T extends NodeAttrs = NodeAttrs> = {
   walked?: WalkedPath;
   /** Counts the walks begun, so that one overtaken by a later one is dropped. */
   walks: number;
+  /** The last walk that ran to its end without being overtaken: another than `walks` is under way. */
+  settled: number;
 };
 
 /**
@@ -34,13 +36,29 @@ type Subscription<T extends NodeAttrs = NodeAttrs> = {
  */
 type EventHeardBy = (access: Access, event: NodeEvent) => Promise<NodeEvent | undefined>;
 
+/** One of the paths a walk went along. */
+export type WalkedLeg = {
+  path: NodePath;
+  /**
+   * `path`, and every other path the hard links on the way make of it: each name of the last node
+   * reached, followed by what was left to walk. They are for comparing alone: the walker may not
+   * know of them, nor be allowed to.
+   */
+  names: NodePath[];
+};
+
 /** What following a path found. */
 export type WalkedPath = {
   /** The path itself, then what each softlink on the way made of it. The last is where it leads, whether or not there is a node there. */
-  paths: NodePath[];
+  legs: WalkedLeg[];
+  /** The nodes on the way along any of the names: one of them given a further name gives the path one too. */
+  passed: Set<NodeId>;
   /** The node it leads to; absent when there is none, or none the walker may reach. */
   id?: NodeId;
 };
+
+/** A name a node was given beside those it had, or lost while it kept others. */
+export type ChangedLink = { path: NodePath; id: NodeId };
 
 type WalkPath = (access: Access, path: NodePath) => Promise<WalkedPath>;
 
@@ -77,6 +95,7 @@ export class VfsEventEmitter {
       filter,
       onElsewhere,
       walks: 0,
+      settled: 0,
     };
     this.subscriptions.set(id, sub);
     if (filter?.followLinks) await this.followLinks(sub);
@@ -107,11 +126,10 @@ export class VfsEventEmitter {
         continue;
       }
 
-      if (!this.matchesFilter(event, sub)) {
-        continue;
-      }
+      const matched = this.matchFilter(event, sub);
+      if (!matched) continue;
 
-      const heard = this.heardBy ? await this.heardBy(access, event).catch(() => undefined) : event;
+      const heard = this.heardBy ? await this.heardBy(access, matched).catch(() => undefined) : matched;
       if (!heard) continue;
 
       promises.push(this.handle(sub, () => {
@@ -125,14 +143,17 @@ export class VfsEventEmitter {
   }
 
   /**
-   * Follow again the paths that pass one of `paths`: names a node was given beside those it had, or
-   * lost while it kept others. The event of such a write carries the parent alone, so it says
-   * neither which name it was nor that one was a hard link's.
+   * Follow again the paths that pass one of `links`, or its node by another name. The event of such
+   * a write carries the parent alone, so it says neither which name it was nor that one was a hard
+   * link's.
    */
-  async linksChanged(paths: NodePath[]): Promise<void> {
+  async linksChanged(links: ChangedLink[]): Promise<void> {
+    const paths = links.map((link) => link.path);
     const promises: Promise<void>[] = [];
     for (const sub of this.subscriptions.values()) {
-      if (this.passes(sub, paths) && await this.followLinks(sub)) promises.push(this.handle(sub, () => sub.onElsewhere?.()));
+      // A walk under way may have read the names before this one changed.
+      const passes = sub.walks !== sub.settled || links.some((link) => sub.walked?.passed.has(link.id)) || this.passes(sub, paths);
+      if (passes && await this.followLinks(sub)) promises.push(this.handle(sub, () => sub.onElsewhere?.()));
     }
     await Promise.all(promises);
   }
@@ -154,60 +175,79 @@ export class VfsEventEmitter {
     const prefix = sub.filter?.pathPrefix;
     if (!prefix || !this.walk) return false;
     const turn = ++sub.walks;
-    const walked = await this.walk(await sub.getAccess(), prefix);
+    let walked: WalkedPath;
+    try {
+      walked = await this.walk(await sub.getAccess(), prefix);
+    } finally {
+      if (turn === sub.walks) sub.settled = turn;
+    }
     if (turn !== sub.walks) return false;
     const before = sub.walked;
     sub.walked = walked;
     if (before === undefined || !this.subscriptions.has(sub.id)) return false;
     // A path that led to nothing the subscriber can reach and still does has not changed for it.
     if (before.id === undefined && walked.id === undefined) return false;
-    return before.id !== walked.id || before.paths.at(-1) !== walked.paths.at(-1);
+    return before.id !== walked.id || before.legs.at(-1)?.path !== walked.legs.at(-1)?.path;
   }
 
   /** Whether the event may make the subscription's path lead elsewhere: a softlink on it changed, or a node on it came, went or was moved. */
   private changesWalk(event: NodeEvent, sub: Subscription): boolean {
     const inPlace = event.type !== 'created' && event.type !== 'deleted' && event.type !== 'moved';
     if (inPlace && !event.node.props.softlink && !event.previousNode?.props.softlink) return false;
+    // A walk under way may have read the names before this move. Only for a move: told of every node
+    // made, a steady stream of them would have each walk overtaken by the next.
+    if (event.type === 'moved' && sub.walks !== sub.settled) return true;
     return this.passes(sub, event.fromPath === undefined ? [event.path] : [event.path, event.fromPath]);
   }
 
   /** Whether following the subscription's path passes one of `paths`, or may have: its first walk is still under way. */
   private passes({ walked, walks }: Subscription, paths: NodePath[]): boolean {
     if (!walked) return walks > 0;
-    return walked.paths.some((path) => paths.some((changed) => isPathWithin(path, changed)));
+    return walked.legs.some(({ names }) => names.some((path) => paths.some((changed) => isPathWithin(path, changed))));
   }
 
   /**
-   * Check if an event matches a subscription's filter
+   * The event as a subscription's filter matches it, or undefined when it does not. One that names
+   * its node by a further name of the folder followed is given the path the subscriber knows.
    */
-  private matchesFilter<T extends NodeAttrs>(
+  private matchFilter<T extends NodeAttrs>(
     event: NodeEvent<T>,
     { filter, walked }: Subscription,
-  ): boolean {
-    if (!filter) return true;
+  ): NodeEvent<T> | undefined {
+    if (!filter) return event;
 
     if (filter.eventTypes && filter.eventTypes.length > 0) {
       if (!filter.eventTypes.includes(event.type)) {
-        return false;
+        return undefined;
       }
     }
 
+    let matched = event;
     if (filter.pathPrefix) {
       const recursive = filter.recursive !== false; // default true
       const under = (prefix: NodePath) => isPathWithin(event.path, prefix) && (recursive || event.path === prefix || dirname(event.path) === prefix);
 
-      const leadsTo = walked?.paths.at(-1);
+      const ends = walked ? [walked.legs[0], walked.legs[walked.legs.length - 1]] : [];
 
-      if (!under(filter.pathPrefix.replace(/(?<=.)\/+$/, '')) && (leadsTo === undefined || !under(leadsTo))) return false;
+      if (!under(filter.pathPrefix.replace(/(?<=.)\/+$/, '')) && !ends.some((leg) => under(leg.path))) {
+        const leg = ends.find(({ names }) => names.some(under));
+        // The folder itself, renamed where the subscriber knows it by another name: nothing moved there.
+        if (!leg || (event.type === 'moved' && leg.names.includes(event.path))) return undefined;
+        const known = (path: NodePath): NodePath => {
+          const name = leg.names.find((name) => isPathWithin(path, name));
+          return name === undefined ? path : join(leg.path, relative(name, path));
+        };
+        matched = { ...event, path: known(event.path), ...(event.fromPath !== undefined ? { fromPath: known(event.fromPath) } : {}) };
+      }
     }
 
     if (filter.nodeTypes && filter.nodeTypes.length > 0) {
       if (!event.node || !filter.nodeTypes.includes(event.node.type)) {
-        return false;
+        return undefined;
       }
     }
 
-    return true;
+    return matched;
   }
 
   /**

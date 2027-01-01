@@ -1,6 +1,7 @@
 import { Access, AccessLevel, ADMIN_UID, isAdmin, verifyAccess } from '../lib/access/mod.ts';
 import { isHiddenMode, mergeAcl, MODE_HIDDEN, MODE_STICKY } from '../lib/mode/mod.ts';
 import type { GroupId, ModeACL, Ownership, UserId } from '../lib/mode/mod.ts';
+import { type FileTier, tierName } from '../registries/file/tier.ts';
 import { NodeAccessDeniedError, NodeHoldsHiddenError, NodeInvalidOperationError, NodeShownAsError } from './errors.ts';
 import type { NodeAttrs, NodeId, NodeType } from './node.ts';
 import type { NodeAttrsUpdate, NodePropsUpdate } from './types.ts';
@@ -125,10 +126,11 @@ export const assertModeAllowed = (
  * access list with one entry per grantee (`mergeAcl`), however the caller built it or whatever
  * list a new node takes from its parent.
  */
-export const storedProps = <P extends { mode?: number; acl?: ModeACL[] }>(props: P): P => {
+export const storedProps = <P extends { mode?: number; acl?: ModeACL[]; tier?: FileTier }>(props: P): P => {
   const mode = props.mode !== undefined && props.mode & MODE_SETID ? { mode: props.mode & ~MODE_SETID } : {};
   const acl = props.acl && mergeAcl(props.acl);
-  return { ...props, ...mode, ...(acl !== props.acl ? { acl } : {}) };
+  const tier = props.tier !== undefined ? { tier: tierName(props.tier) } : {};
+  return { ...props, ...mode, ...tier, ...(acl !== props.acl ? { acl } : {}) };
 };
 
 /**

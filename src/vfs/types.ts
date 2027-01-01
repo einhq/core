@@ -198,7 +198,7 @@ export type RenamedNode<T extends NodeAttrs = NodeAttrs> = {
   already?: true;
 };
 
-/** A file on the disk tier that no node has. */
+/** A file on the safe tier that no node has. */
 export type UnownedFile = {
   /** The id of the node it was the content of. */
   id: NodeId;
@@ -372,9 +372,12 @@ export type EventSubscriptionFilter = {
   recursive?: boolean;
   /**
    * Also match where `pathPrefix` leads when it is, or passes through, a softlink (default: false).
-   * Events carry the path the node is at, so one of these is not under `pathPrefix`. When a link on
-   * the way is pointed elsewhere, events come from there instead; the change itself is an event only
-   * when `pathPrefix` matches the link, and is otherwise told by `subscribe`'s `onElsewhere`.
+   * Events carry the path the node is at, so one of these is not under `pathPrefix`. Hard links on
+   * the way are followed too: a change made by another name of the folder is given as made in the
+   * folder followed, not by the name the write used. Further names of what lies below the folder are
+   * not. When a link on the way is pointed elsewhere, events come from there instead; the change
+   * itself is an event only when `pathPrefix` matches the link, and is otherwise told by
+   * `subscribe`'s `onElsewhere`.
    */
   followLinks?: boolean;
   /** Filter by node types */

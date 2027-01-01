@@ -20,6 +20,7 @@ import { type Node, NodeAlreadyExistsError, NodeNotFoundError } from '../../../v
 import { NODE_TYPE_DIRECTORY } from '../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../vfs/types/file.ts';
 import { isClientFile } from '../../client-files.ts';
+import { contentLength } from '../content-length.ts';
 import { storeBody } from '../handlers/store-body.ts';
 import type { HttpServerConfig } from '../types.ts';
 import { davHref, type DavMount, destination, isFixed, treePath } from './paths.ts';
@@ -107,7 +108,7 @@ export async function put(ctx: DavWrite, req: Request, path: string): Promise<Re
   if (req.headers.has('content-range')) return await refuse(req, 400, 'a PUT writes a whole file; Content-Range is not taken');
   return await store(ctx, req, path, {
     body: req.body,
-    length: req.headers.has('content-length') ? Number(req.headers.get('content-length')) : undefined,
+    length: contentLength(req.headers),
     writtenAt: ocMtime(req.headers),
     ifMatch: req.headers.get('if-match'),
     ifNoneMatch: req.headers.get('if-none-match'),
@@ -159,7 +160,7 @@ export async function store(ctx: DavWrite, req: Request, path: string, upload: D
   let attrs;
   let brokeOff = false;
   try {
-    attrs = await storeBody(ctx.config, access, at, upload.body && watched(upload.body, () => brokeOff = true));
+    attrs = await storeBody(ctx.config, access, at, upload.body && watched(upload.body, () => brokeOff = true), upload.length);
   } catch (error) {
     if (created) await vfs.unlink(access, at, parent).catch(() => {});
     if (!brokeOff) throw error;

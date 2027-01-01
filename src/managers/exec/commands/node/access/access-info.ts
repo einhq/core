@@ -1,7 +1,20 @@
 import { basename, resolve } from '@std/path';
 import { parseArgs } from '../../../../../lib/args/mod.ts';
-import { ADMIN_UID, isAdmin, isLinkUid, isPinned, isVisitor, modeUnder, resolveDefaultOwnership, USERS_GID, verifyAccess } from '../../../../../lib/access/mod.ts';
+import {
+  ADMIN_UID,
+  isAdmin,
+  isLinkUid,
+  isPinned,
+  isVisitor,
+  modeUnder,
+  nodeOwnership,
+  REACH_EVERYONE,
+  resolveDefaultOwnership,
+  USERS_GID,
+  verifyAccess,
+} from '../../../../../lib/access/mod.ts';
 import { applyAccessPreference } from '../../../../../lib/access/access-preference.ts';
+import { narrowToReach, reachOf } from '../../../../../lib/access/reached-ownership.ts';
 import { accountNamed, displayRefusal } from '../../../../../lib/auth/display-account.ts';
 import { groupRole, isFeatureGroup } from '../../../../../lib/auth/roles.ts';
 import { guestMayBrowse, readSettings } from '../../../../../lib/config/mod.ts';
@@ -200,6 +213,10 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       }
     }
 
+    const reach = isNew ? REACH_EVERYONE : await reachOf(cmd.sys.vfs, cmd.access, found, path);
+    const ownership = nodeOwnership(node);
+    const reached = narrowToReach(ownership, reach);
+
     const info: AccessInfo = {
       path,
       type: node.type,
@@ -221,10 +238,11 @@ export const accessInfo = async (cmd: Command): CmdReturn => {
       hidden: isHiddenMode(node.props.mode),
       ...(!isNew && isHiddenMode(node.props.mode) && node.type !== NODE_TYPE_FILE ? { hiddenInside: await hiddenInside(cmd, path, exceptions.paths) } : {}),
       grants,
+      ...(reached === ownership ? {} : { reached }),
       default: { ...defaults, active: isDefaultAccess(node.props, defaults) },
       // Group memberships and the corresponding effective-person list reveal
       // who belongs to what group. The dialog needs neither for non-admins.
-      effective: canInspectGroupMembers ? effectiveAccess(users, node.props, groups) : [],
+      effective: canInspectGroupMembers ? effectiveAccess(users, node.props, groups, reach) : [],
       // Whom the dialog can add: only for someone who may add anybody.
       groups: !canEdit ? [] : groups.map((group) => ({
         groupname: group.groupname,

@@ -155,6 +155,8 @@ for (
     [', every subtree read by P1', { scopeThreshold: Infinity }],
     // Two-row batches: a P2 query crosses several, from a cursor, before it fills or runs out.
     [', every subtree read by P2 two rows at a time', { scopeThreshold: 0, batchMax: 2 }],
+    // In id order the walk hands over to P1 within the first page, after two nodes.
+    [', a subtree in id order read by P2 and then P1', { scopeThreshold: 2, batchMax: 2 }],
   ] as const
 ) {
   pgTest(`PgStore node query conformance${plan}`, async (t) => {

@@ -23,6 +23,7 @@ Deno.test('a reload that listed the folder while a definition was being replaced
     },
     open: () => Promise.resolve({ readable: new Blob([YAML]).stream(), close: () => Promise.resolve() }),
     ensure: () => Promise.resolve({}),
+    update: () => Promise.resolve({}),
     exists: () => Promise.resolve(false),
   };
   const engine = new PipelineEngine(vfs as never, {} as never);
@@ -53,8 +54,8 @@ Deno.test('a definition that fails to be read stays as it was, and one never rea
       return Promise.resolve({ readable: new Blob([YAML.replace('pair', name)]).stream(), close: () => Promise.resolve() });
     },
     ensure: () => Promise.resolve({}),
-    // Every file is there, and the queue is not.
-    exists: (_access: unknown, path: string) => Promise.resolve(path.includes('/definitions/')),
+    update: () => Promise.resolve({}),
+    exists: () => Promise.resolve(true),
     get: () => Promise.resolve({ props: {} }),
     query: () => Promise.resolve([]),
   };
@@ -86,9 +87,9 @@ Deno.test('the sweep finds a definition that went away and one that is back, and
       return Promise.resolve({ readable: new Blob([YAML.replace('pair', name)]).stream(), close: () => Promise.resolve() });
     },
     ensure: () => Promise.resolve({}),
+    update: () => Promise.resolve({}),
     exists: (_access: unknown, path: string, opts?: { follow?: boolean }) => {
       const name = path.split('/').at(-1)!;
-      if (!path.includes('/definitions/')) return Promise.resolve(false);
       if (name === 'other' && opts?.follow === false) looks++;
       if (name === 'unreadable' && unreadable) return Promise.reject(new Error('Input/output error'));
       return Promise.resolve(opts?.follow === false || !missing.has(name));

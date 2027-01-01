@@ -1,10 +1,23 @@
 import { Deferred, deferred } from '../../lib/async/mod.ts';
+import { isOutage, throughOutage } from '../../lib/pg/lost-connections.ts';
 import { AbstractResourceHandle, RegistryIf, ResourceHandleIf, ResourceMode } from '../types.ts';
 import { QueueEntryId, QueueIO, QueueResourceOptions, QueueStat } from './types.ts';
 
+type Answer = 'ack' | 'nack';
+
+/**
+ * One consumer of a queue: a read takes an entry, and the next read waits until it is answered for.
+ *
+ * An answer waits out a backend that is away, until the handle is closed or the signal of the read
+ * that took the entry is aborted. One that fails all the same is given again by the next read that
+ * begins, so a consumer that reads and answers in turn is never held up by it for good.
+ */
 export class QueueHandle extends AbstractResourceHandle<QueueResourceOptions, QueueStat> implements ResourceHandleIf<QueueResourceOptions, QueueStat> {
   private unAckedId: QueueEntryId | undefined = undefined;
+  /** The last answer given for the unacked entry, when the backend did not take it. */
+  private failedAnswer: Answer | undefined = undefined;
   private ackGate: Deferred<void> | undefined = undefined;
+  private readSignal: AbortSignal | undefined = undefined;
   private encoder = new TextEncoder();
   private decoder = new TextDecoder();
   private autoAck: boolean;
@@ -27,21 +40,32 @@ export class QueueHandle extends AbstractResourceHandle<QueueResourceOptions, Qu
     return size;
   }
 
-  /** Read next entry; blocks if previous entry is unacked. Returns empty on abort/EOF. */
+  /**
+   * Read next entry; blocks if previous entry is unacked. Returns empty on abort/EOF. Throws when
+   * the previous entry's answer failed and fails again.
+   */
   async read(_size: number, signal?: AbortSignal): Promise<Uint8Array> {
     this.assertNotClosed();
     this.assertCanRead();
 
-    // Block until previous entry is acked/nacked
     if (this.unAckedId !== undefined) {
-      this.ackGate = deferred();
-      await this.ackGate;
+      if (signal?.aborted) {
+        return new Uint8Array(0);
+      }
 
-      if (this._closed) {
+      if (this.failedAnswer !== undefined) {
+        this.readSignal = signal;
+        await this.settle(this.unAckedId, this.failedAnswer);
+      } else {
+        await this.answered(signal);
+      }
+
+      if (this.abortController.signal.aborted || signal?.aborted) {
         return new Uint8Array(0);
       }
     }
 
+    this.readSignal = signal;
     const entry = await this.io.read(signal);
 
     if (!entry) {
@@ -51,13 +75,20 @@ export class QueueHandle extends AbstractResourceHandle<QueueResourceOptions, Qu
     // Closed while the read was in flight. `close()` has already run its
     // nack-the-in-flight-entry step, so stashing this one in `unAckedId` now
     // would leave it locked with nobody left to ack it.
-    if (this._closed) {
+    if (this.abortController.signal.aborted) {
       await this.io.nack(entry.id);
       return new Uint8Array(0);
     }
 
     if (this.autoAck) {
-      await this.io.ack(entry.id);
+      try {
+        await this.answer(entry.id, 'ack');
+      } catch (err) {
+        // The reader never gets this entry, so it is handed back rather than acked later.
+        this.unAckedId = entry.id;
+        this.failedAnswer = 'nack';
+        throw err;
+      }
     } else {
       this.unAckedId = entry.id;
     }
@@ -85,13 +116,7 @@ export class QueueHandle extends AbstractResourceHandle<QueueResourceOptions, Qu
         throw Error(`expected 'ack' or 'nack'`);
       }
 
-      // The entry stays the handle's until the backend has taken the answer:
-      // when the ack or nack throws, a retried 'nack' still reaches this entry
-      // instead of being parsed as an append.
-      await (result === 'ack' ? this.io.ack(id) : this.io.nack(id));
-      this.unAckedId = undefined;
-      this.ackGate?.resolve();
-      this.ackGate = undefined;
+      await this.settle(id, result);
     }
 
     for (const line of lines) {
@@ -101,22 +126,70 @@ export class QueueHandle extends AbstractResourceHandle<QueueResourceOptions, Qu
     return lines.length;
   }
 
-  /** Close the handle, nacking any unacknowledged entry and unblocking pending reads. */
+  /** Close the handle, nacking any unacknowledged entry and unblocking pending reads and answers. */
   override async close(): Promise<void> {
     if (this._closed) {
       return;
     }
 
-    // Unblock any pending read
+    this.abortController.abort();
     this.ackGate?.resolve();
     this.ackGate = undefined;
 
-    if (this.unAckedId !== undefined) {
-      const id = this.unAckedId;
-      this.unAckedId = undefined;
-      await this.io.nack(id);
+    try {
+      if (this.unAckedId !== undefined) {
+        const id = this.unAckedId;
+        this.unAckedId = undefined;
+        await this.io.nack(id);
+      }
+    } finally {
+      await super.close();
     }
+  }
 
-    await super.close();
+  /** Resolves once the unacked entry is answered for, the handle is closed or `signal` is aborted. */
+  private async answered(signal?: AbortSignal): Promise<void> {
+    const gate = this.ackGate ??= deferred();
+    if (!signal) return await gate;
+
+    const aborted = deferred<void>();
+    const onAbort = () => aborted.resolve();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      await Promise.race([gate, aborted]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /**
+   * Answer for the unacked entry. It stays the handle's until the backend has taken the answer: when
+   * that throws, a 'nack' written next still reaches this entry instead of being parsed as an append.
+   */
+  private async settle(id: QueueEntryId, result: Answer): Promise<void> {
+    this.failedAnswer = undefined;
+    try {
+      await this.answer(id, result);
+    } catch (err) {
+      this.failedAnswer = result;
+      throw err;
+    }
+    // Answered for meanwhile, as by `close`: what the handle holds now is another entry, or none.
+    if (this.unAckedId !== id) return;
+    this.unAckedId = undefined;
+    this.ackGate?.resolve();
+    this.ackGate = undefined;
+  }
+
+  /** Give the backend an answer, for as long as it is away and the consumer is not stopping. */
+  private async answer(id: QueueEntryId, result: Answer): Promise<void> {
+    const give = () => result === 'ack' ? this.io.ack(id) : this.io.nack(id);
+    try {
+      await give();
+    } catch (err) {
+      if (!isOutage(err)) throw err;
+      const signals = [this.abortController.signal, this.readSignal].filter((signal) => signal !== undefined);
+      await throughOutage(give, { signal: AbortSignal.any(signals) });
+    }
   }
 }

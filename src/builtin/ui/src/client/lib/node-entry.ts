@@ -30,7 +30,7 @@ export type NodeChildEntry = {
       /** Groups whose admins write it though the administrator owns it. */
       adminsWrite?: number[];
       /** Where a file's bytes live; only files carry it. */
-      tier?: 'disk' | 'volatile' | 'db';
+      tier?: 'safe' | 'volatile' | 'db';
     };
     attrs: {
       name?: string;

@@ -3,10 +3,11 @@
  * which is how a selection of pictures becomes favourites in one call.
  */
 
-import { basename, join, resolve } from '@std/path';
+import { join, resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
+import { linkNameFor } from '../../../../vfs/entry-name.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
@@ -87,9 +88,9 @@ export const star = async (cmd: Command): CmdReturn => {
         if (!cmd.json) await cmd.writeLn(`Already starred: ${target}`);
         continue;
       }
-      let name = basename(target);
+      let name = linkNameFor(target);
       for (let i = 2; usedNames.has(name); i++) {
-        name = `${basename(target)}-${i}`;
+        name = `${linkNameFor(target)}-${i}`;
       }
       usedNames.add(name);
       await cmd.sys.vfs.create(cmd.access, NODE_TYPE_SOFTLINK, starsPath, name, {

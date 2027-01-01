@@ -16,6 +16,7 @@ import type {
 } from '../registries/pool/types.ts';
 import type { QueueDeadAction, QueueDeadEntry, QueueEntryId, QueuePeekEntry } from '../registries/queue/types.ts';
 import type { TrackSummary } from '../registries/track/types.ts';
+import type { FileTier } from '../registries/file/tier.ts';
 import type { FileStatX } from '../registries/file/types.ts';
 import { ResourceHandleIf, ResourceMode, ResourceStat } from '../registries/types.ts';
 import { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
@@ -398,6 +399,16 @@ export interface ModuleVFS {
   // ===== Streaming Operations =====
 
   /**
+   * Have a file count as being written until `release`, for a program that writes its bytes on this
+   * host's disk itself: meanwhile no move to another storage tier takes them from `path`. It asks for
+   * what an `open` to write does, and records nothing: what the file holds then is its caller's to record.
+   *
+   * @returns where its bytes are on the disk, undefined for a file with none there, which only an `open`
+   * writes, and what ends it; calling that again does nothing
+   */
+  holdForWriting(access: Access, ref: NodeReference, opts?: NodeResolveOptions): Promise<{ path?: string; release(): Promise<void> }>;
+
+  /**
    * Open a node's content through its type's registry
    *
    * @param access - Access context (uid, gid, etc.)
@@ -615,6 +626,7 @@ export interface ModuleVFS {
    * Links in a folder the caller may pass through but not list are found too,
    * for a caller that has to know every link it can reach before it writes. One
    * that shows somebody what it finds, or answers from it, asks for `listed`.
+   * Links in a trash are left out unless asked for with `trashed`.
    */
   findLinks(
     access: Access,
@@ -669,7 +681,6 @@ export interface ModuleVFS {
    * @param onElsewhere With `followLinks`, called when `pathPrefix` has come to lead elsewhere: a
    *   softlink on the way was pointed at another node, or a node on it came, went or was moved, or
    *   was given or lost a further hard link there.
-   *   A change made through another hard-linked name of a folder on the way is not told.
    *   What the subscriber read there before no longer holds.
    */
   subscribe?<T extends NodeAttrs = NodeAttrs>(
@@ -679,6 +690,23 @@ export interface ModuleVFS {
     onElsewhere?: () => void | Promise<void>,
   ): Promise<EventSubscription>;
 }
+
+export type MoveToTierOptions = {
+  /** Only say what a move would do. */
+  dryRun?: boolean;
+  /** The file it is to be: another one that has taken its path is an error. */
+  id?: NodeId;
+  /**
+   * Move also a file whose bytes have other names on the disk, which keep the bytes they have, and one
+   * whose stored file is a link to bytes kept elsewhere, which stay there.
+   */
+  shared?: boolean;
+  /** Stops a copy under way, with the file as it was. */
+  signal?: AbortSignal;
+};
+
+/** Where a file's bytes were, how many they are, and whether they were `moved`, only had their tier `recorded` as both are one place, or were `there` already. */
+export type MovedToTier = { from: FileTier; size: number; outcome: 'moved' | 'recorded' | 'there' };
 
 /**
  * The virtual filesystem as core sees it: `ModuleVFS`, and the store's identity and lifecycle,
@@ -702,26 +730,45 @@ export interface NodeVFS extends ModuleVFS {
   ): Promise<void>;
 
   /**
-   * Put the bytes of a file on the disk tier and record that tier on its node, for one whose bytes
+   * Put the bytes of a file on the safe tier and record that tier on its node, for one whose bytes
    * nothing makes again although its attrs route it to the volatile tier, or did when they were
    * written. They are taken from where they are, of the length and with the hash the node has; the
    * file's attrs stay as they are. Without such bytes, with others that the node does not explain, or
    * when the file changes meanwhile, it is an error and the node is as it was. A file recorded on
-   * the disk tier already is put right where a stop cut its move short. An administrator's, who may do it to a
-   * frozen file too.
+   * the safe tier already is put right where a stop cut its move short. A `NodeBytesHeldError` when it is
+   * being written. An administrator's, who may do it to a frozen file too.
    *
    * @param opts.dryRun Only look where the bytes are
    * @param opts.id The file it is to be: another one that has taken its path is an error
    * @returns the tier the bytes were on
    */
-  moveToDisk(
+  moveToSafe(
     access: Access,
     ref: NodeReference,
     opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId },
-  ): Promise<'disk' | 'volatile'>;
+  ): Promise<'safe' | 'volatile'>;
 
   /**
-   * The files on the disk tier that no node has, in no order: those that came after the dump a database
+   * Store the tier of every node that has it under a name it had in an older release under the name it
+   * has now, in trashes too. Nothing that is read changes, so nothing is announced and no node counts as
+   * changed. A mount that is read-only is left as it is. An administrator's.
+   *
+   * @param opts.dryRun Only count them
+   * @returns how many, a batch at a time: a caller that stops asking stops it between two
+   */
+  renameTiers(access: Access, opts?: { dryRun?: boolean }): AsyncIterable<number>;
+
+  /**
+   * Move the bytes of a file to the storage tier `to`, and have its node name it: the file keeps its id,
+   * links and history, its content and when that was written. A stop at any point leaves it readable, and
+   * the next start removes what is left over. Who has it open to read goes on reading. An error with the
+   * file as it was when its bytes are gone or are not what the node says, and a `NodeBytesHeldError` when it
+   * is being written, or its bytes are shared. An administrator's, who may do it to a frozen file too.
+   */
+  moveToTier(access: Access, ref: NodeReference, to: FileTier, opts?: NodeResolveOptions & MoveToTierOptions): Promise<MovedToTier>;
+
+  /**
+   * The files on the safe tier that no node has, in no order: those that came after the dump a database
    * was restored from. One whose node was deleted, and whose bytes are yet to go, is not among them. An
    * administrator's.
    */

@@ -4,7 +4,7 @@ import { MemoryFileRegistry, TieredFileRegistry } from '../mod.ts';
 
 // A tiered registry with a single backend must satisfy the base binary contract.
 binaryConformanceTests('TieredFileRegistry (single backend) conformance', async () => {
-  const registry = new TieredFileRegistry({ disk: new MemoryFileRegistry() });
+  const registry = new TieredFileRegistry({ safe: new MemoryFileRegistry() });
   await registry.init();
 
   return {
@@ -18,10 +18,10 @@ binaryConformanceTests('TieredFileRegistry (single backend) conformance', async 
 const enc = new TextEncoder();
 
 Deno.test('TieredFileRegistry routes writes by tier attrs', async (t) => {
-  const disk = new MemoryFileRegistry();
+  const safe = new MemoryFileRegistry();
   const volatileReg = new MemoryFileRegistry();
   const db = new MemoryFileRegistry();
-  const reg = new TieredFileRegistry({ disk, volatile: volatileReg, db });
+  const reg = new TieredFileRegistry({ safe, volatile: volatileReg, db });
   await reg.init();
 
   const write = async (id: string, opts: Record<string, unknown>, body: string) => {
@@ -30,9 +30,9 @@ Deno.test('TieredFileRegistry routes writes by tier attrs', async (t) => {
     await handle.close();
   };
 
-  await t.step('original (no sourceId) → disk', async () => {
+  await t.step('original (no sourceId) → safe', async () => {
     await write('id-orig', { name: 'a.jpg', mimetype: 'image/jpeg', size: 0 }, 'ORIG');
-    assert(await disk.exists('id-orig'));
+    assert(await safe.exists('id-orig'));
     assert(!(await volatileReg.exists('id-orig')));
     assert(!(await db.exists('id-orig')));
   });
@@ -40,19 +40,19 @@ Deno.test('TieredFileRegistry routes writes by tier attrs', async (t) => {
   await t.step('rendition (sourceId, not frozen) → volatile', async () => {
     await write('id-thumb', { sourceId: 'id-orig', mimetype: 'image/webp', size: 0 }, 'THUMB');
     assert(await volatileReg.exists('id-thumb'));
-    assert(!(await disk.exists('id-thumb')));
+    assert(!(await safe.exists('id-thumb')));
   });
 
-  await t.step('frozen RAW version (sourceId + frozen) → disk', async () => {
+  await t.step('frozen RAW version (sourceId + frozen) → safe', async () => {
     await write('id-raw', { sourceId: 'id-orig', frozen: true, mimetype: 'image/x-raw', size: 0 }, 'RAW');
-    assert(await disk.exists('id-raw'));
+    assert(await safe.exists('id-raw'));
     assert(!(await volatileReg.exists('id-raw')));
   });
 
   await t.step('explicit tier=db → db', async () => {
     await write('id-note', { tier: 'db', mimetype: 'text/markdown', size: 0 }, 'NOTE');
     assert(await db.exists('id-note'));
-    assert(!(await disk.exists('id-note')));
+    assert(!(await safe.exists('id-note')));
     assert(!(await volatileReg.exists('id-note')));
   });
 
@@ -79,17 +79,17 @@ Deno.test('TieredFileRegistry routes writes by tier attrs', async (t) => {
   await reg.dispose();
 });
 
-Deno.test('TieredFileRegistry falls back to disk when volatile/db unset', async () => {
-  const disk = new MemoryFileRegistry();
-  const reg = new TieredFileRegistry({ disk });
+Deno.test('TieredFileRegistry falls back to safe when volatile/db unset', async () => {
+  const safe = new MemoryFileRegistry();
+  const reg = new TieredFileRegistry({ safe });
   await reg.init();
 
-  // Even a volatile-tier write lands on disk when no volatile backend is configured.
+  // Even a volatile-tier write lands on safe when no volatile backend is configured.
   const handle = await reg.open('id-x', { sourceId: 'p' } as never, 'w');
   await handle.write(enc.encode('X'));
   await handle.close();
 
-  assert(await disk.exists('id-x'));
+  assert(await safe.exists('id-x'));
   assert(await reg.exists('id-x'));
   await reg.dispose();
 });

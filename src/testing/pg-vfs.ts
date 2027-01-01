@@ -34,7 +34,7 @@ export async function createPgTestVfs(routerManager: RouterManagerIf, options: P
   const { pool, prefix } = options;
   const log = new MemoryLogRegistry({ router: routerManager });
   const vfs = new LocalNodeVFS(new PgStore({ pgPool: pool, name: prefix }), routerManager, {
-    file: new TieredFileRegistry({ disk: new MemoryFileRegistry(), db: new PgBlobRegistry({ pool, prefix }) }),
+    file: new TieredFileRegistry({ safe: new MemoryFileRegistry(), db: new PgBlobRegistry({ pool, prefix }) }),
     embedding: options.embeddings ? new EmbeddingRegistry({ pool, name: prefix }) : new MemoryEmbeddingRegistry(),
     position: new PositionRegistry({ pool, name: prefix }),
     log,

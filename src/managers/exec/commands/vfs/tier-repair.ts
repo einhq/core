@@ -5,7 +5,7 @@ import { humanizeSize } from '../../../../lib/utils/humanize-size.ts';
 import type { FileStat } from '../../../../registries/file/types.ts';
 import { ResourceNotFoundError } from '../../../../registries/types.ts';
 import type { NodeId, NodeQueryEntry, NodeVFS } from '../../../../vfs/mod.ts';
-import { NodeNotFoundError } from '../../../../vfs/errors.ts';
+import { NodeBytesHeldError, NodeNotFoundError } from '../../../../vfs/errors.ts';
 import { FILE_SETTLED_MS, type FileAttrs, NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -29,13 +29,13 @@ const apartFromSource = async (vfs: NodeVFS, files: NodeQueryEntry[]): Promise<S
 };
 
 /**
- * Puts on the disk tier the files made from others (`sourceId`) whose bytes nothing makes again, and
+ * Puts on the safe tier the files made from others (`sourceId`) whose bytes nothing makes again, and
  * records that tier on them:
  *
- * - a version (`frozen`) whose bytes are not on the disk tier, which is where it is read, so it reads
+ * - a version (`frozen`) whose bytes are not on the safe tier, which is where it is read, so it reads
  *   as empty: core up to 0.3.14 left them on the volatile tier when it copied one;
  * - a version or a rendition that is not below the file it was made from, such as one copied without it;
- * - a version whose `frozen` mark core up to 0.3.14 lifted: its bytes are on the disk tier, and its node
+ * - a version whose `frozen` mark core up to 0.3.14 lifted: its bytes are on the safe tier, and its node
  *   says the volatile one.
  *
  * What is below its file and reads as it should is left as it is. So is a file whose bytes are nowhere,
@@ -55,7 +55,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
   let after: { value: string | null; id: NodeId } | undefined;
   while (!ended && !cmd.interrupted) {
     const page = await vfs.query(ADMIN_ACCESS, { types: [NODE_TYPE_FILE], where: [{ ref: 'sourceId', op: 'exists' }], after, limit: PAGE });
-    const files = [...new Map(page.map((entry) => [entry.id, entry])).values()].filter(({ node }) => (node.props.tier ?? 'disk') === 'disk');
+    const files = [...new Map(page.map((entry) => [entry.id, entry])).values()].filter(({ node }) => (node.props.tier ?? 'safe') === 'safe');
     answer.checked += files.length;
 
     const unrecorded = files.filter(({ node }) => node.props.tier === undefined);
@@ -64,7 +64,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
     for (const file of files) {
       if (cmd.interrupted) break;
       const { frozen, lostAt, size = 0 } = attrsOf(file);
-      const isRecorded = file.node.props.tier === 'disk';
+      const isRecorded = file.node.props.tier === 'safe';
       const settled = stats.get(file.id);
       const stat = settled?.status === 'fulfilled' ? settled.value as FileStat : undefined;
       const isBelow = !isRecorded && !apart.has(file.id);
@@ -80,7 +80,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
       try {
         // Marked by `volatile-check`: the empty file in its place is not its content.
         if (!isRecorded && lostAt && !size) throw new ResourceNotFoundError(file.id);
-        const from = await vfs.moveToDisk(ADMIN_ACCESS, file.absPath, { dryRun: !apply, id: file.id });
+        const from = await vfs.moveToSafe(ADMIN_ACCESS, file.absPath, { dryRun: !apply, id: file.id });
         if (from === 'volatile') {
           answer.moved++;
           answer.bytes += size;
@@ -94,6 +94,11 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
         if (error instanceof NodeNotFoundError) {
           // Removed since the page was read, or at another path now
           if ((await vfs.resolveIdPaths(ADMIN_ACCESS, [file.id])).has(file.id)) answer.complete = false;
+          continue;
+        }
+        if (error instanceof NodeBytesHeldError) {
+          answer.complete = false;
+          if (verbose) await cmd.writeLn(`being written, left for later: ${file.absPath}`);
           continue;
         }
         // A rendition below its file whose bytes are gone is `volatile-check`'s.
@@ -115,7 +120,7 @@ export const tierRepair = async (cmd: Command): CmdReturn => {
     const would = apply ? '' : 'to be ';
     await cmd.writeLn(
       `${answer.checked} file(s) checked${answer.complete ? '' : ', not all: run it again'}: ` +
-        `${answer.moved} ${would}moved to the disk tier (${humanizeSize(answer.bytes)}), ${answer.recorded} there already and ${would}recorded` +
+        `${answer.moved} ${would}moved to the safe tier (${humanizeSize(answer.bytes)}), ${answer.recorded} there already and ${would}recorded` +
         `${answer.failed > 0 ? `, ${answer.failed} failed` : ''}${apply ? '' : ' (dry run; --apply does it)'}`,
     );
   }
@@ -128,7 +133,7 @@ tierRepair.spec = {
   admin: true,
   effect: 'read' as const,
   description:
-    'Put versions and renditions that nothing makes again on the disk tier with the originals: ones copied by an earlier release, moved from their file, or whose frozen mark an earlier release lifted',
+    'Put versions and renditions that nothing makes again on the safe tier with the originals: ones copied by an earlier release, moved from their file, or whose frozen mark an earlier release lifted',
   args: [],
   flags: [
     { name: 'apply', writes: true, type: 'bool' as const, description: 'Move them (default is a dry run)' },
@@ -136,5 +141,5 @@ tierRepair.spec = {
   ],
   examples: ['tier-repair -v', 'tier-repair --apply'],
   returns:
-    'how many files it looked at, how many were on the volatile tier and their bytes, how many were on the disk tier without saying so, and how many failed. A dry run does not read the files, so one with other bytes than its own fails only with `--apply`. A file in a trash is left out: run it again after restoring one.',
+    'how many files it looked at, how many were on the volatile tier and their bytes, how many were on the safe tier without saying so, and how many failed. A dry run does not read the files, so one with other bytes than its own fails only with `--apply`. A file in a trash is left out: run it again after restoring one.',
 };

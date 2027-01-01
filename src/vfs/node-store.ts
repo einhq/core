@@ -7,6 +7,7 @@ import { GroupId, Mode, Ownership, UserId } from '../lib/mode/mod.ts';
 import type { Access } from '../lib/access/types.ts';
 import type { Node, NodeAttrs, NodeChild, NodeId, NodePath, NodeType } from './node.ts';
 import type { AggregateBucket, NodeAggregateQuery, NodeQuery, NodeQueryRow, ParentLink, PositionCell, PositionGridQuery, ResolvedPath } from './query.ts';
+import type { FileTier } from '../registries/file/tier.ts';
 import type { PositionRegistryIf } from '../registries/position/types.ts';
 import { NodeAttrsUpdate, NodeChildEntry, NodePropsCreate, NodePropsUpdate, TreeEntry } from './types.ts';
 import type { IndexDecl } from '../lib/contributions/types.ts';
@@ -68,7 +69,7 @@ export type StoreScope = { withinId?: NodeId; notWithinIds?: NodeId[] };
  * the VFS passes it only to a store that keeps reach (`NodeStore.reachable`), and leaves it out for
  * an administrator.
  */
-export type StoreNodeQuery = Omit<NodeQuery, 'within' | 'notWithin'> & StoreScope & { reader?: Access };
+export type StoreNodeQuery = Omit<NodeQuery, 'within' | 'notWithin' | 'trashed'> & StoreScope & { reader?: Access };
 
 /**
  * An aggregate as a store is asked it; see `StoreNodeQuery`. With `reader`, only nodes it may
@@ -120,6 +121,9 @@ export type IdNamed = { owned: number; acl: number; born: number; changed: numbe
 
 /** A deleted node's registry storage, by its id there and the node type whose registry holds it. */
 export type StorageDelete = { id: NodeId; type: NodeType };
+
+/** A file whose bytes are on their way from one storage tier to another: each may have all of them, or `to` an empty file. */
+export type TierMove = { id: NodeId; from: FileTier; to: FileTier };
 
 /** The root and the nodes reached below it in one store walk. */
 export type ResolvedNodeChain = {
@@ -616,6 +620,31 @@ export interface NodeStore {
 
   /** Drop the records of deletes whose storage is gone. */
   clearStorageDeletes?(ids: NodeId[]): Promise<void>;
+
+  // ===== Storage Tier Names (Optional) =====
+  // Kept by a store that an older release may have written: it reads the names a tier had
+  // (`OLD_TIER_NAMES`) as the one it has now, and these are for putting that one in their place.
+
+  /** The nodes whose tier is stored under a name it had. Present with the other. */
+  nodesWithOldTierName?(): Promise<NodeId[]>;
+
+  /** Store the tier of those of `ids` that have it under a name it had under its name now, and say how many had. */
+  renameTiers?(ids: NodeId[], tx?: Transaction): Promise<number>;
+
+  // ===== Moves between storage tiers (Optional) =====
+
+  /**
+   * Record, before anything is copied, that a file's bytes are being moved. `clearTierMoves` drops the
+   * record once they are on one tier alone, so `pendingTierMoves` reads back at the next start what a stop
+   * left. A new move of a file replaces its earlier one. Present with the other two.
+   */
+  recordTierMove?(move: TierMove): Promise<void>;
+
+  /** The recorded moves that are not known to be over. */
+  pendingTierMoves?(): Promise<TierMove[]>;
+
+  /** Drop the records of moves that are over. */
+  clearTierMoves?(ids: NodeId[]): Promise<void>;
 
   /** Bucket-count nodes by one or more attr or node-column dimensions. */
   groupCount?(

@@ -278,7 +278,6 @@ export function Dialog(
         content: {
           ...controlColors(pattern, primaryColor),
           '--mrx-dialog-ground': ground === 'base' ? 'var(--mrx-surface-base)' : 'var(--mrx-surface-raised)',
-          background: 'var(--mrx-dialog-ground)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

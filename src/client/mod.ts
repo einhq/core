@@ -143,6 +143,8 @@ export { isLinkUid } from '../lib/access/constants.ts';
 export { USERS_GID } from '../lib/access/constants.ts';
 /** The attr naming the attributes of a node that someone who has not signed in reads: the VFS keeps the others from them. */
 export { VISITOR_ATTRS_ATTR } from '../lib/access/constants.ts';
+/** Who a node is shared with, as far as the folders it is in let them get to it: for showing who sees it. */
+export { reachedOwnership } from '../lib/access/reached-ownership.ts';
 export { isAdmin, isVisitor, nodeOwnership, verifyAccess, withoutShowAs } from '../lib/access/verify-access.ts';
 /** The access an account signs in with, for work done on its behalf: `accessOfUser(vfs, access, username)`. */
 export { accessOfUser } from '../lib/auth/member-gids.ts';

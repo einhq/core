@@ -151,6 +151,12 @@ export type NodeQuery = {
    */
   notWithin?: NodePath[];
   /**
+   * Also the nodes in a trash, each at its path there, by default left out since a trashed node has
+   * no path until it is restored. What takes away something nodes name by id asks for them: they
+   * are in use again once restored.
+   */
+  trashed?: boolean;
+  /**
    * Ordering attribute. Rows whose ordering attr is absent are **excluded** —
    * ordering by `takenAt` only means anything for nodes that have one, and it
    * keeps keyset paging free of null-ordering edge cases.
@@ -207,6 +213,12 @@ export type FindLinksOptions = {
    * pass through has a name and a target that listing the folder would refuse them.
    */
   listed?: boolean;
+  /**
+   * Also the links in a trash, each at its path there, by default left out as every trashed node is.
+   * A relative one is found by what it points at once restored.
+   * They are in use again once restored, so what deletes a file for having no link left counts them.
+   */
+  trashed?: boolean;
 };
 
 /** Node columns an aggregate may group on, as opposed to an attr projection. */

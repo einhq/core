@@ -1,5 +1,5 @@
 import { Pool, PoolClient } from 'pg';
-import { migrate, PgListener } from '../../lib/pg/mod.ts';
+import { isOutage, migrate, PgListener } from '../../lib/pg/mod.ts';
 import { createLogger } from '../../managers/logger/mod.ts';
 import type { RelayEventUnsubscriber } from '../../managers/router/mod.ts';
 import { BoundRoutingKeys } from '../bound-routing-keys.ts';
@@ -59,7 +59,7 @@ export class PgQueueRegistry implements QueueRegistryIf {
   /** Which routing keys any subscription is bound to; skips the fanout entirely for the rest. */
   private bound = new BoundRoutingKeys(() => this.loadBoundKeys());
 
-  /** When each subscription last swept expired leases, so an idle poll loop does not sweep every tick. */
+  /** When each subscription last swept expired leases, so that not every claim sweeps. */
   private lastReclaim = new Map<string, number>();
 
   /** Published messages not fanned out yet, in the order they were published. */
@@ -236,6 +236,10 @@ export class PgQueueRegistry implements QueueRegistryIf {
   /**
    * The first live deliveries in claim order, read without `FOR UPDATE`: a peek
    * locks nothing and spends no attempt, so a consumer never waits on it.
+   *
+   * The ready and the held ones are read apart, each through its own partial index: no index
+   * holds both in claim order, and the primary key would be walked past every other queue's
+   * deliveries.
    */
   async peek(id: string, limit: number): Promise<QueuePeekEntry[]> {
     const client = await this.pool.connect();
@@ -258,9 +262,16 @@ export class PgQueueRegistry implements QueueRegistryIf {
         `
           SELECT d.id AS delivery_id, m.routing_key, m.payload, m.created_at,
                  d.locked_at IS NOT NULL AS locked, d.attempts
-            FROM ${this.deliveriesTable} d
+            FROM (
+              (SELECT id, message_id, locked_at, attempts FROM ${this.deliveriesTable}
+                WHERE subscription_id = $1 AND locked_at IS NULL AND dead_at IS NULL
+                ORDER BY id LIMIT $2)
+              UNION ALL
+              (SELECT id, message_id, locked_at, attempts FROM ${this.deliveriesTable}
+                WHERE subscription_id = $1 AND locked_at IS NOT NULL AND dead_at IS NULL
+                ORDER BY id LIMIT $2)
+            ) d
             JOIN ${this.messagesTable} m ON m.id = d.message_id
-            WHERE d.subscription_id = $1 AND d.dead_at IS NULL
             ORDER BY d.id
             LIMIT $2
         `,
@@ -365,15 +376,17 @@ export class PgQueueRegistry implements QueueRegistryIf {
       // Dead-lettered rows are excluded from both live counts rather than folded
       // into either: they are neither backlog nor work in progress, and counting
       // them as depth is what would make a wedged queue read as a busy one.
+      // Each count is a query of its own so that each reads its own partial index:
+      // one pass over the queue's rows fetches every one of them from the table.
       const result2 = await client.query<{ ready: string; in_flight: string; dead: string; oldest_ms: string | null }>(
         `
           SELECT
-            COUNT(*) FILTER (WHERE locked_at IS NULL AND dead_at IS NULL) AS ready,
-            COUNT(*) FILTER (WHERE locked_at IS NOT NULL AND dead_at IS NULL) AS in_flight,
-            COUNT(*) FILTER (WHERE dead_at IS NOT NULL) AS dead,
-            FLOOR(EXTRACT(EPOCH FROM (now() - MIN(locked_at) FILTER (WHERE dead_at IS NULL))) * 1000) AS oldest_ms
+            (SELECT COUNT(*) FROM ${this.deliveriesTable} WHERE subscription_id = $1 AND locked_at IS NULL AND dead_at IS NULL) AS ready,
+            (SELECT COUNT(*) FROM ${this.deliveriesTable} WHERE subscription_id = $1 AND dead_at IS NOT NULL) AS dead,
+            COUNT(*) AS in_flight,
+            FLOOR(EXTRACT(EPOCH FROM (now() - MIN(locked_at))) * 1000) AS oldest_ms
           FROM ${this.deliveriesTable}
-          WHERE subscription_id = $1;
+          WHERE subscription_id = $1 AND locked_at IS NOT NULL AND dead_at IS NULL
         `,
         [id],
       );
@@ -567,25 +580,23 @@ export class PgQueueRegistry implements QueueRegistryIf {
   }
 
   /**
-   * Claim the next unlocked delivery, sweeping expired leases first if the
-   * queue looks empty.
+   * Claim the next unlocked delivery, handing back expired leases first when a sweep is due.
    *
-   * The sweep is deliberately behind the miss: under load there is always a
-   * ready row, the fast path takes it, and nothing extra runs. It only fires in
-   * the state that actually needs it — nothing claimable but rows still locked,
-   * which is precisely how a stranded lock presents. Rate-limited to one sweep
-   * per lease per subscription so a queue that is simply idle does not run an
-   * UPDATE on every 1s poll tick of every waiting consumer.
+   * The sweep does not wait for the queue to look empty: behind a long backlog, what a consumer
+   * that died held would stay locked for as long as the backlog lasts. It is rate-limited to one
+   * per lease per subscription, so neither a busy queue nor a consumer's 1s poll tick pays for it
+   * on every claim.
    */
   private async claim(id: string, leaseMs: number, maxAttempts: number, executor: Pool | PoolClient): Promise<QueueEntry | null> {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await executor.query<{
-        delivery_id: QueueEntryId;
-        routing_key: string;
-        payload: unknown;
-        created_at: Date;
-      }>(
-        `
+    await this.reclaimExpired(id, leaseMs, maxAttempts, executor);
+
+    const res = await executor.query<{
+      delivery_id: QueueEntryId;
+      routing_key: string;
+      payload: unknown;
+      created_at: Date;
+    }>(
+      `
       UPDATE ${this.deliveriesTable} d
         SET locked_at = now(), attempts = d.attempts + 1
         FROM ${this.messagesTable} m
@@ -599,45 +610,31 @@ export class PgQueueRegistry implements QueueRegistryIf {
           )
         RETURNING d.id as delivery_id, m.routing_key, m.payload, m.created_at
         `,
-        [id],
-      );
+      [id],
+    );
 
-      if (res.rows.length > 0) {
-        const r = res.rows[0];
-        return {
-          id: r.delivery_id,
-          routingKey: r.routing_key,
-          data: r.payload,
-          createdAt: r.created_at,
-        };
-      }
-
-      if (attempt > 0 || !(await this.reclaimExpired(id, leaseMs, maxAttempts, executor))) {
-        return null;
-      }
-    }
-
-    return null;
+    const row = res.rows[0];
+    return row ? { id: row.delivery_id, routingKey: row.routing_key, data: row.payload, createdAt: row.created_at } : null;
   }
 
   /**
    * Unlock deliveries whose lease has run out, dead-lettering any that have no
-   * attempts left. Returns true if any became claimable again.
+   * attempts left. Does nothing until a lease has passed since the last sweep.
    *
    * The lease path spends an attempt just as a nack does: a consumer that dies
    * holding an entry never nacks it, so bounding only the nack would leave the
    * crash-loop half of the poison-message problem redelivering forever.
    */
-  private async reclaimExpired(id: string, leaseMs: number, maxAttempts: number, executor: Pool | PoolClient): Promise<boolean> {
+  private async reclaimExpired(id: string, leaseMs: number, maxAttempts: number, executor: Pool | PoolClient): Promise<void> {
     if (leaseMs <= 0) {
-      return false;
+      return;
     }
 
     const now = Date.now();
     const last = this.lastReclaim.get(id) ?? 0;
 
     if (now - last < leaseMs) {
-      return false;
+      return;
     }
 
     this.lastReclaim.set(id, now);
@@ -666,22 +663,24 @@ export class PgQueueRegistry implements QueueRegistryIf {
     if (dead > 0) {
       logger.error('dead-lettered queue entries after exhausted leases', { queue: id, dead, maxAttempts });
     }
-
-    // Only the ones that came back are worth a second claim pass.
-    return freed > 0;
   }
 
   private async read(id: string, leaseMs: number, maxAttempts: number, signal?: AbortSignal): Promise<QueueEntry | null> {
-    const client = await this.pool.connect();
-    let claimed: QueueEntry | null;
+    let claimed: QueueEntry | null = null;
 
     try {
-      claimed = await this.claim(id, leaseMs, maxAttempts, client);
-    } finally {
-      // Released before the wait, not across it. Everything below claims through
-      // `this.pool`, so a client held here would do nothing but stand idle — and
-      // for a consumer parked on an empty queue that is forever.
-      client.release();
+      const client = await this.pool.connect();
+      try {
+        claimed = await this.claim(id, leaseMs, maxAttempts, client);
+      } finally {
+        // Released before the wait, not across it. Everything below claims through
+        // `this.pool`, so a client held here would do nothing but stand idle — and
+        // for a consumer parked on an empty queue that is forever.
+        client.release();
+      }
+    } catch (err) {
+      // A blocking read waits out an outage below, as it does one that comes while it waits.
+      if (!signal || !isOutage(err)) throw err;
     }
 
     if (claimed) {
@@ -870,8 +869,30 @@ export class PgQueueRegistry implements QueueRegistryIf {
       part: 'queues',
       table: this.subscriptionsTable,
       // A change is a new migration at the end, never an edit to one here.
-      migrations: [{ name: 'tables', run: (client) => this.createTables(client) }],
+      migrations: [
+        { name: 'tables', run: (client) => this.createTables(client) },
+        { name: 'deliveries indexed in claim order', run: (client) => this.indexClaimOrder(client) },
+      ],
     });
+  }
+
+  /**
+   * Indexes that give a queue's ready and its dead deliveries in id order. Without the id, the
+   * oldest ready one is found by sorting the queue's backlog or by walking the primary key past
+   * every other queue's.
+   */
+  private async indexClaimOrder(client: PoolClient): Promise<void> {
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS ${this.deliveriesTable}_ready_idx
+        ON ${this.deliveriesTable}(subscription_id, id)
+        WHERE locked_at IS NULL AND dead_at IS NULL
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS ${this.deliveriesTable}_dead_idx
+        ON ${this.deliveriesTable}(subscription_id, id)
+        WHERE dead_at IS NOT NULL
+    `);
+    await client.query(`DROP INDEX IF EXISTS ${this.deliveriesTable}_claimable_idx`);
   }
 
   private async createTables(client: PoolClient): Promise<void> {

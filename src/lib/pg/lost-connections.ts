@@ -42,14 +42,27 @@ export const isOutage = (err: unknown): boolean => {
   return SOCKET_ERRORS.has(code) || /^(08...|57P0[1-3]|53300)$/.test(code);
 };
 
-/** Runs `step`, again every `retryMs` for as long as it fails for an outage; any other error is thrown. */
-export const throughOutage = async <T>(step: () => Promise<T>, retryMs = 1_000): Promise<T> => {
+/**
+ * Runs `step`, again every `retryMs` for as long as it fails for an outage; any other error is thrown.
+ * Once `signal` is aborted it is tried one last time and the outage is thrown too.
+ */
+export const throughOutage = async <T>(step: () => Promise<T>, { retryMs = 1_000, signal }: { retryMs?: number; signal?: AbortSignal } = {}): Promise<T> => {
   for (;;) {
+    const last = signal?.aborted ?? false;
     try {
       return await step();
     } catch (err) {
-      if (!isOutage(err)) throw err;
-      await new Promise((resolve) => setTimeout(resolve, retryMs));
+      if (!isOutage(err) || last) throw err;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, retryMs);
+        signal?.addEventListener('abort', done, { once: true });
+        if (signal?.aborted) done();
+      });
     }
   }
 };

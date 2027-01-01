@@ -1,5 +1,5 @@
 import type { Content } from '../content.ts';
-import type { Settle, WriteNote } from '../file/types.ts';
+import type { Retired, Settle, WriteNote } from '../file/types.ts';
 import { RegistryIf, ResourceOptions } from '../types.ts';
 
 export type { Settle, WriteNote };
@@ -44,4 +44,7 @@ export interface BlobRegistryIf extends RegistryIf<ResourceOptions, BlobStat, Bl
 
   /** Says that what `id`, one of {@link finished}, holds now is recorded wherever it is to be known. */
   settleFinished?(id: string): Promise<void>;
+
+  /** Removes `id` once the handles open on it are closed; from now on no new one opens. */
+  retire?(id: string): Retired;
 }

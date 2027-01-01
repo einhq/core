@@ -3,7 +3,7 @@ import { parseArgs } from '../../../../lib/args/mod.ts';
 import { mayUseModule, readModuleGroups } from '../../../../modules/audience.ts';
 import { readInstallRecord } from '../../../../modules/install.ts';
 import { readModJson } from '../../../../modules/mod.ts';
-import { moduleSetupOf } from '../../../../modules/setup-state.ts';
+import { moduleSetupFor, moduleSetupOf } from '../../../../modules/setup-state.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_FILE } from '../../../../vfs/types/file.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
@@ -84,7 +84,7 @@ export const modList = async (cmd: Command): CmdReturn => {
           ...(manifest.services && Object.keys(manifest.services).length > 0 ? { serviceRanges: manifest.services } : {}),
           ...(manifest.optionalServices && Object.keys(manifest.optionalServices).length > 0 ? { optionalServices: manifest.optionalServices } : {}),
           routes: Object.keys(manifest.ui?.routes ?? {}).sort(),
-          setup: moduleSetupOf(name),
+          setup: await moduleSetupFor(cmd.sys.vfs, cmd.access, name),
           ...(installed ? { installed } : {}),
           ...(groups.length > 0 ? { groups } : {}),
         });
@@ -124,7 +124,7 @@ export const modList = async (cmd: Command): CmdReturn => {
       const version = manifest.version || 'N/A';
 
       // Installed is not the same as working: boot carries on past a module whose setup failed.
-      const setup = moduleSetupOf(name);
+      const setup = await moduleSetupFor(cmd.sys.vfs, cmd.access, name);
       const state = !setup ? ' [not set up]' : setup.ok ? '' : ' [setup failed]';
 
       if (flags.long) {

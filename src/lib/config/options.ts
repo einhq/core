@@ -94,7 +94,7 @@ export const CORE_OPTIONS: ConfigOption[] = [
     type: 'number',
     default: '3600',
     label: 'Session cleanup interval (seconds)',
-    description: 'How often expired sessions and stranded terminals are collected, and expired share links turned off.',
+    description: 'How often expired sessions and stranded terminals are collected, and share links turned off that expired or whose node was deleted for good.',
     group: 'Sessions',
     restarts: ['session-reaper'],
   },
@@ -479,6 +479,16 @@ export const CORE_OPTIONS: ConfigOption[] = [
     label: 'Unfinished uploads per account (GB)',
     description:
       'How much an account may have on its way in pieces at once: the sizes of its uploads that have begun and not yet arrived whole. An upload that would go past it waits for the ones before it, and a file larger than this cannot be uploaded.',
+    group: 'Storage',
+  },
+  {
+    key: 'CFG_UPLOAD_RESERVE_GB',
+    scope: 'system',
+    type: 'number',
+    default: '20',
+    label: 'Room uploads leave on the fast disk (GB)',
+    description:
+      'The pieces of an upload collect on the disk of the renditions, and the whole file is then written to that of the originals, which rests until then. An upload that would leave less than this free there, with the others under way, collects on the disk of the originals instead.',
     group: 'Storage',
   },
   {

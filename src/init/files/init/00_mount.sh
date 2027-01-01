@@ -11,6 +11,8 @@ mkdir -p "$TEMP_PATH"
 mount "$TEMP_PATH" memory "mode=1777"
 
 mkdir -p $VAR_DIRS
+# What can be made again, `ui-build`'s bundles first.
+mkdir -p "$VAR_PATH/cache/ui"
 
 mkdir -p /dev
 # Reads of /dev/null end at once and writes to it are discarded, as on Linux. Anything else

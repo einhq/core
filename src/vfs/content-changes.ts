@@ -14,15 +14,21 @@ type Changing = {
 };
 
 /**
- * The changes of files' content that are under way: a handle open for writing, a `replace`, a `rewrite`.
+ * The changes of files' content that are under way: a handle open for writing, a `replace`, a
+ * `rewrite`, a hold for a program that writes the file itself.
  *
- * Each records on the node what the file holds once it has made its change. It knows that from the bytes
+ * Each but a hold records on the node what the file holds once it has made its change. It knows that from the bytes
  * it wrote, as long as it was alone. Of two at once neither does, so each reads it back from the file,
  * and since they record one at a time, and after their own last change, the last to record is right.
  */
 export class ContentChanges {
   private files = new Map<string, Changing>();
   private recordLocks = new IdLockManager();
+
+  /** Whether a change of the content of the file `id` is under way. */
+  isChanging(id: string): boolean {
+    return this.files.has(id);
+  }
 
   /**
    * Says that the content of the file `id` is about to change, to be told {@link ContentChange.end}.

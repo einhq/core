@@ -22,19 +22,14 @@ export type FileStatX = FileStat & {
   sha256: string;
 };
 
-/**
- * Physical storage tier a file's bytes live on:
- * - `disk`: durable slow store (originals, RAW versions) — e.g. RAIDed NAS/NFS.
- * - `volatile`: fast regenerable store (thumbnails, crops, transcodes).
- * - `db`: PostgreSQL large object (small content: comments, events, secrets).
- */
-export type FileTier = 'disk' | 'volatile' | 'db';
-
 /** Says that what a file was given is recorded wherever it is to be known, and told to whoever goes by it. */
 export type Settle = () => Promise<void>;
 
 /** A note that a file is open for writing: `isOverdue` when it took the place of one whose content may not be recorded yet. */
 export type WriteNote = { settle: Settle; isOverdue?: boolean };
+
+/** What becomes of storage that nothing reads by its id any more: `gone` once it is removed, which waits while `isRead`, for those who have it open. */
+export type Retired = { isRead: boolean; gone: Promise<void> };
 
 export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, FileStatX> {
   /**
@@ -46,6 +41,12 @@ export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, Fi
    * then a later `init` tells `id` in {@link finished}
    */
   replace(id: string, content: Content, opts: ResourceOptions): Promise<Settle | void>;
+
+  /**
+   * Has the disk itself take the name of `id`, which {@link replace} gave new content: until then a power
+   * cut may bring the old content back. Nothing for content that may be lost, or a file that is gone.
+   */
+  syncName?(id: string, opts: ResourceOptions): Promise<void>;
 
   /**
    * Keeps note that the content of `id`, which is made when it is not there, is about to change through an
@@ -70,4 +71,16 @@ export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, Fi
 
   /** Says that what `id`, one of {@link finished}, holds now is recorded wherever it is to be known, and told to whoever goes by it. */
   settleFinished?(id: string): Promise<void>;
+
+  /**
+   * Gives `id`, which is not there, the file at `path` as a further name of it, so that both are one file.
+   * @returns false, with nothing made, where that cannot be: on another filesystem, or for a symlink
+   */
+  link?(id: string, path: string): Promise<boolean>;
+
+  /**
+   * Removes `id` once the handles open on it are closed; from now on no new one opens. A registry without it
+   * can `delete` a file at any time, as whoever has it open goes on reading it.
+   */
+  retire?(id: string): Retired;
 }

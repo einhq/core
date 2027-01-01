@@ -14,6 +14,7 @@ import { basename, dirname, join, normalize, relative } from '@std/path';
 import { getMimeFromBuffer, getMimeFromExt, MIME_DEFAULT_TYPE, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { Ownership, UserId } from '../../lib/mode/mod.ts';
 import { decodePathId as decodeId, encodePathId as encodeId } from '../path-id.ts';
+import { isEntryName } from '../../vfs/entry-name.ts';
 import { NodeAlreadyExistsError, NodeNotFoundError } from '../../vfs/errors.ts';
 import {
   type ChildLinkFilter,
@@ -680,9 +681,6 @@ export class FilesystemStore implements NodeStore {
     return { files, created: [...created] };
   }
 }
-
-/** A name one directory entry can have: not empty, not `.` or `..`, and holding no `/`. */
-const isEntryName = (name: string): boolean => name !== '' && name !== '.' && name !== '..' && !name.includes('/');
 
 /** The host's error codes that say there is no such entry, or none this process may see. */
 const NOT_THERE_CODES = ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ELOOP'];

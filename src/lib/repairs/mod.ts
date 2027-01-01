@@ -27,9 +27,25 @@ export const CORE_REPAIRS: RepairDecl[] = [
   },
   {
     id: 'tier',
-    description: 'Moves copied versions core up to 0.3.14 left where they read as empty to the disk tier',
+    description: 'Moves copied versions core up to 0.3.14 left where they read as empty to the safe tier',
     command: 'tier-repair --apply',
     everyDays: 7,
+  },
+  {
+    id: 'tier-names',
+    description: 'Stores the tier of files core up to 0.3.23 called disk as safe, which it is called now',
+    command: 'tier-rename --apply',
+    everyDays: 7,
+  },
+  {
+    id: 'etc-tier',
+    description: 'Moves the files in /etc that core up to 0.3.23 kept among the originals into the database',
+    command: 'tier-move --to db -r /etc',
+  },
+  {
+    id: 'ui-tier',
+    description: 'Moves the pages built for the Web UI, which core up to 0.3.23 kept among the originals, to the volatile tier',
+    command: 'tier-move --to volatile -r /var/cache/ui',
   },
   {
     id: 'hidden',

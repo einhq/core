@@ -379,6 +379,17 @@ export const ownershipVisibility = (ownership: NodeOwnership, guestBrowsing: boo
   }, guestBrowsing);
 };
 
+/**
+ * What the access dialog says of a node in a folder that keeps out someone its own access lets in
+ * (`AccessInfo.reached`); undefined when none does.
+ */
+export const closedFolderNote = ({ reached }: Pick<AccessInfo, 'reached'>, guestBrowsing: boolean): string | undefined => {
+  if (!reached) return undefined;
+  return ownershipVisibility(reached, guestBrowsing) === 'private'
+    ? 'It is in a folder only its owner can open, so nobody else sees it there, whoever is given access here.'
+    : 'It is in a folder not everyone can open, so some of those given access here may not see it there.';
+};
+
 /** Who a node is shared with beyond the default: groups and people, each with what they may do. */
 export type Audience = {
   groups: { gid: number; level: GrantLevel }[];

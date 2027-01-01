@@ -20,7 +20,8 @@ import { isNextcloudPath } from '../nextcloud/handler.ts';
 import { byFit } from '../nextcloud/preview.ts';
 import { conditionEtag } from '../nextcloud/uploads.ts';
 
-const harness = new SystemTestHarness({ ssh: false });
+const fileRoot = Deno.makeTempDirSync({ prefix: 'ein-nextcloud-' });
+const harness = new SystemTestHarness({ ssh: false, fileRoot });
 
 // A 1x1 transparent PNG.
 const PNG_BYTES = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
@@ -313,6 +314,18 @@ Deno.test({ name: "Nextcloud's phone apps", sanitizeResources: false, sanitizeOp
       assertEquals((await request('PROPFIND', `${pieces}/`, { body: LISTING })).status, 404);
     });
 
+    await t.step('a piece that a power cut shortened is not put into a file', async () => {
+      await request('MKCOL', pieces);
+      await piece('000001', video.subarray(0, 2000));
+      await piece('000002', video.subarray(2000));
+      const [folder] = await vfs.children(ADMIN_ACCESS, spool);
+      const { id } = await vfs.get(ADMIN_ACCESS, `${spool}/${folder.name}/000002`);
+      await Deno.truncate(`${fileRoot}/${id.slice(-2)}/${id}`, 10);
+      assertEquals((await assembled('InstantUpload/VID_0003.mp4')).status, 409);
+      assertEquals(await vfs.exists(ADMIN_ACCESS, '/home/anna/staging/pixel/VID_0003.mp4'), false);
+      assertEquals((await vfs.children(ADMIN_ACCESS, spool)).length, 0);
+    });
+
     await t.step('pieces replace a file only when it is still the one the app knows', async () => {
       await write('/home/anna/letters/plan.txt', new TextEncoder().encode('one'));
       await vfs.update(ADMIN_ACCESS, '/home/anna/letters/plan.txt', { props: { uid: 4101, gid: 4101 } });
@@ -329,10 +342,13 @@ Deno.test({ name: "Nextcloud's phone apps", sanitizeResources: false, sanitizeOp
       await write('/etc/config', new TextEncoder().encode(`export CFG_UPLOAD_SPOOL_GB='0.000002'\n`));
       try {
         await request('MKCOL', pieces);
-        assertEquals((await piece('000001', video.subarray(0, 1500))).status, 201);
-        assertEquals((await piece('000002', video.subarray(1500))).status, 507);
+        const unsaid = (number: string) => request('PUT', `${pieces}/${number}`, { body: video.slice(0, 1500) });
+        assertEquals((await unsaid('000001')).status, 201);
+        assertEquals((await unsaid('000002')).status, 507);
         // The same piece again takes the place of the first.
-        assertEquals((await piece('000001', video.subarray(0, 1500))).status, 204);
+        assertEquals((await unsaid('000001')).status, 204);
+        // A file that can never fit is refused at its first piece.
+        assertEquals((await piece('000002', video.subarray(0, 10))).status, 507);
         assertEquals((await request('PUT', `${pieces}/one`, { body: 'x' })).status, 400);
         assertEquals((await request('DELETE', pieces)).status, 204);
         assertEquals((await vfs.children(ADMIN_ACCESS, spool)).length, 0);
@@ -399,5 +415,6 @@ Deno.test({ name: "Nextcloud's phone apps", sanitizeResources: false, sanitizeOp
     });
   } finally {
     await harness.stop();
+    await Deno.remove(fileRoot, { recursive: true });
   }
 });

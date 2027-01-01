@@ -64,6 +64,26 @@ const guestAccess = (): Access => ({ ...GUEST_ACCESS, gids: [...GUEST_ACCESS.gid
 export const targetPath = async (cmd: Command, link: ShareLinkAttrs): Promise<string | undefined> =>
   (await cmd.sys.vfs.resolveIdPaths(ADMIN_ACCESS, [link.target])).get(link.target)?.[0];
 
+/** A node id the audit trail can be asked about; one on a mount that addresses its nodes by path is no ULID, and the trail refuses it. */
+const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+
+/**
+ * Those of `links` whose node was deleted for good, which the audit trail has to say. A node that only
+ * cannot be found may come back with its link: what is mounted there is away, or keeps no trail. One
+ * in a trash still exists.
+ */
+export const linksToDeleted = async (cmd: Command, links: NodeChildEntry<ShareLinkAttrs>[]): Promise<NodeChildEntry<ShareLinkAttrs>[]> => {
+  const { vfs } = cmd.sys;
+  const held = await vfs.getNodesByIds(ADMIN_ACCESS, [...new Set(links.map((link) => link.node.attrs.target))]);
+  const deleted = [];
+  for (const link of links) {
+    const { target } = link.node.attrs;
+    if (held.has(target) || !ULID.test(target)) continue;
+    if ((await vfs.audit(ADMIN_ACCESS, { nodeId: target, op: 'delete', limit: 1 })).length > 0) deleted.push(link);
+  }
+  return deleted;
+};
+
 /** A node's title as a page would show it: its own, its name, else the last part of its path. */
 export const titleOf = (node: Node, path: string): string => {
   const { title, name } = node.attrs as { title?: unknown; name?: unknown };

@@ -133,6 +133,8 @@ import { restoreCheck } from './vfs/restore-check.ts';
 import { hiddenRepair } from './vfs/hidden-repair.ts';
 import { wordsRepair } from './vfs/words-repair.ts';
 import { repairs } from './system/repairs.ts';
+import { tierRename } from './vfs/tier-rename.ts';
+import { tierMove } from './vfs/tier-move.ts';
 import { tierRepair } from './vfs/tier-repair.ts';
 import { volatileCheck } from './vfs/volatile-check.ts';
 import { mknode } from './node/mknode.ts';
@@ -360,6 +362,8 @@ export const COMMAND_NAMES: CmdFunction[] = [
   restoreCheck,
   hiddenRepair,
   wordsRepair,
+  tierRename,
+  tierMove,
   tierRepair,
   repairs,
   volatileCheck,

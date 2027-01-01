@@ -358,6 +358,99 @@ Deno.test('VFS events: a path that leads through softlinks', async (t) => {
       }
     });
 
+    await t.step('hears of a folder opened through a hard link by its other names', async () => {
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'twin');
+      await mkdir(vfs, ADMIN_ACCESS, '/twin', 'inner');
+      await mkdir(vfs, ADMIN_ACCESS, '/twin/inner', 'deep');
+      await vfs.link(ADMIN_ACCESS, '/twin', '/list', 't');
+      await link('/', 'totwin', '/list/t');
+      const write = (dir: string) => mkfile(vfs, ADMIN_ACCESS, dir, `${crypto.randomUUID()}.txt`, '');
+      const folders = async (pathPrefix: string, recursive: boolean, change: () => Promise<unknown>) =>
+        (await heard({ pathPrefix, recursive, followLinks: true }, change)).map((path) => path.slice(0, path.lastIndexOf('/')));
+      const changes = async () => {
+        await write('/twin/inner');
+        await write('/twin/inner/deep');
+        await write('/list/t/inner');
+        await write('/twin');
+      };
+      assertEquals(await folders('/list/t/inner', false, changes), ['/list/t/inner', '/list/t/inner']);
+      assertEquals(await folders('/list/t/inner', true, changes), ['/list/t/inner', '/list/t/inner/deep', '/list/t/inner']);
+      assertEquals(await folders('/totwin/inner', false, changes), ['/list/t/inner', '/list/t/inner']);
+      assertEquals(await folders('/twin/inner', false, changes), ['/twin/inner', '/twin/inner']);
+
+      // A name the folder is given, or whose folder is moved, while it is open.
+      const names = await folders('/list/t/inner', false, async () => {
+        await vfs.link(ADMIN_ACCESS, '/twin', '/', 'third');
+        await write('/third/inner');
+        await vfs.renameMany(ADMIN_ACCESS, [{ from: '/twin', to: '/twin2' }]);
+        await write('/twin2/inner');
+        await vfs.unlink(ADMIN_ACCESS, '/list/t', '/list', { follow: false });
+        await write('/third/inner');
+        await vfs.link(ADMIN_ACCESS, '/third', '/list', 't');
+        await write('/third/inner');
+      });
+      assertEquals(names, ['/list/t/inner', '/list/t/inner', '/list/t/inner']);
+    });
+
+    await t.step('says where a node moved within the folder came from, by the name it was opened by', async () => {
+      const moves: (string | undefined)[][] = [];
+      const filter: EventSubscriptionFilter = { eventTypes: ['moved'], pathPrefix: '/list/t/inner', followLinks: true };
+      const sub = await vfs.subscribe!(() => ADMIN_ACCESS, (event) => void moves.push([event.fromPath, event.path]), filter);
+      await mkfile(vfs, ADMIN_ACCESS, '/third/inner', 'from.txt', '');
+      await vfs.renameMany(ADMIN_ACCESS, [{ from: '/third/inner/from.txt', to: '/third/inner/to.txt' }]);
+      await sub.unsubscribe();
+      assertEquals(moves, [['/list/t/inner/from.txt', '/list/t/inner/to.txt']]);
+    });
+
+    await t.step('tells when a link on the way changes by another name of the folder it is in', async () => {
+      await vfs.link(ADMIN_ACCESS, '/list', '/', 'alias');
+      const counts = await told('/alias/t/inner', [
+        () => vfs.unlink(ADMIN_ACCESS, '/list/t', '/list', { follow: false }),
+        () => vfs.link(ADMIN_ACCESS, '/third', '/list', 't'),
+        () => vfs.renameMany(ADMIN_ACCESS, [{ from: '/list/t', to: '/list/u' }]),
+        () => vfs.renameMany(ADMIN_ACCESS, [{ from: '/list/u', to: '/list/t' }]),
+      ]);
+      assertEquals(counts, [1, 1, 1, 1]);
+      await link('/list', 'turned', '/third');
+      assertEquals(await told('/alias/turned', [() => point('/list/turned', '/c'), () => point('/list/turned', '/third')]), [1, 1]);
+    });
+
+    await t.step('hears of a change by a name the subscriber may not reach, and not that name', async () => {
+      const visitor: Access = { uid: 5000, gid: 5000, gids: [5000] };
+      await mkdir(vfs, ADMIN_ACCESS, '/', 'shut');
+      await mkdir(vfs, ADMIN_ACCESS, '/shut', 'shared');
+      await vfs.update(ADMIN_ACCESS, '/shut/shared', { props: { mode: 0o755 } });
+      await vfs.link(ADMIN_ACCESS, '/shut/shared', '/list', 'shared');
+      await vfs.update(ADMIN_ACCESS, '/shut', { props: { mode: 0o700 } });
+      const paths: string[] = [];
+      const filter: EventSubscriptionFilter = { eventTypes: ['created'], pathPrefix: '/list/shared', followLinks: true };
+      const subs = [
+        await vfs.subscribe!(() => visitor, (event) => void paths.push(event.path), filter),
+        await vfs.subscribe!(() => visitor, (event) => void paths.push(event.path), { ...filter, pathPrefix: '/shut/shared' }),
+      ];
+      await mkfile(vfs, ADMIN_ACCESS, '/shut/shared', 'seen.txt', '');
+      for (const sub of subs) await sub.unsubscribe();
+      assertEquals(paths, ['/list/shared/seen.txt']);
+    });
+
+    await t.step('leaves out where a node was moved from when the subscriber may not reach it', async () => {
+      const visitor: Access = { uid: 5000, gid: 5000, gids: [5000] };
+      for (const name of ['a.txt', 'b.txt']) await mkfile(vfs, ADMIN_ACCESS, '/shut', name, '');
+      const moves: (string | undefined)[][] = [];
+      const filter: EventSubscriptionFilter = { eventTypes: ['moved'], pathPrefix: '/list/shared', followLinks: true };
+      const sub = await vfs.subscribe!(() => visitor, (event) => void moves.push([event.fromPath, event.path]), filter);
+      for (
+        const [from, to] of [
+          ['/shut/a.txt', '/shut/shared/a.txt'],
+          ['/shut/b.txt', '/list/shared/b.txt'],
+          ['/list/shared/b.txt', '/list/shared/c.txt'],
+          ['/shut/shared', '/shut/renamed'],
+        ]
+      ) await vfs.renameMany(ADMIN_ACCESS, [{ from, to }]);
+      await sub.unsubscribe();
+      assertEquals(moves, [[undefined, '/list/shared/a.txt'], [undefined, '/list/shared/b.txt'], ['/list/shared/b.txt', '/list/shared/c.txt']]);
+    });
+
     await t.step('tells nothing of what the subscriber may not reach', async () => {
       await mkdir(vfs, ADMIN_ACCESS, '/', 'closed');
       await vfs.update(ADMIN_ACCESS, '/closed', { props: { mode: 0o700 } });
@@ -392,7 +485,7 @@ Deno.test('VFS events: a link changed while a subscription first follows it is f
   let target = '/a';
   let walks = 0;
   const emitter = new VfsEventEmitter(undefined, async (_access, path) => {
-    const found = { paths: [path, target], id: target };
+    const found = { legs: [path, target].map((path) => ({ path, names: [path] })), passed: new Set<string>(), id: target };
     if (++walks === 1) {
       begun.resolve();
       await held.promise;
@@ -419,6 +512,38 @@ Deno.test('VFS events: a link changed while a subscription first follows it is f
   await emitter.emit(event('/a/old.txt'));
   await emitter.emit(event('/b/new.txt'));
   assertEquals(heard, ['/l', '/b/new.txt']);
+});
+
+Deno.test('VFS events: a name given or moved while a path is followed again is followed', async () => {
+  for (const change of ['link', 'move']) {
+    const held = Promise.withResolvers<void>();
+    const begun = Promise.withResolvers<void>();
+    let names = ['/l'];
+    let walks = 0;
+    const emitter = new VfsEventEmitter(undefined, async (_access, path) => {
+      const found = { legs: [{ path, names }], passed: new Set(['folder']), id: 'folder' };
+      if (++walks === 2) {
+        begun.resolve();
+        await held.promise;
+      }
+      return found;
+    });
+    const event = (type: string, path: string, fromPath?: string) =>
+      ({ id: path, type, path, fromPath, node: { id: path, type: 'file', props: { mode: 0o777, uid: 0, gid: 0 }, attrs: {} }, timestamp: 0, uid: 0 }) as unknown as NodeEvent;
+
+    const heard: string[] = [];
+    await emitter.subscribe(() => ADMIN_ACCESS, (e) => void heard.push(e.path), { eventTypes: ['created'], pathPrefix: '/l', followLinks: true });
+    names = ['/l', '/first/n'];
+    const following = emitter.linksChanged([{ path: '/first/n', id: 'folder' }]);
+    await begun.promise;
+    names = ['/l', '/second/n'];
+    if (change === 'link') await emitter.linksChanged([{ path: '/second', id: 'first' }]);
+    else await emitter.emit(event('moved', '/second', '/first'));
+    held.resolve();
+    await following;
+    await emitter.emit(event('created', '/second/n/new.txt'));
+    assertEquals(heard, ['/l/new.txt'], change);
+  }
 });
 
 /**

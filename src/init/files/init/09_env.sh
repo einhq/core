@@ -17,7 +17,7 @@ $EIN_PATH_EXPORTS"
   # The storage tier roots, for metrics-sampler's `df`.
   #
   # These are host paths that only boot.sh sees, and it uses them to mount rather than to
-  # export — so a service shell asking where the disk tier lives has no other way to find out.
+  # export — so a service shell asking where the safe tier lives has no other way to find out.
   # They are deployment facts rather than settings: nothing can change where the disk is
   # by writing to a file that lives on it, so they keep the EIN_ prefix and stay here.
   #

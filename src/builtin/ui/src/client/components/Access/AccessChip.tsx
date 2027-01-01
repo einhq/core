@@ -54,6 +54,7 @@ function namedAudience(audience: Audience, ids: ReturnType<typeof useIdentities>
  * shared with, or every account; nothing when only its owner's own group does, as most things are.
  * A hidden node says so, which marks it while hidden things show. Clicking
  * opens the full list of who and what each may do, and from there the access dialog.
+ * `ownership` is who gets to it past the folders it is in (`reachedOwnership`), not its own alone.
  * `compact` keeps a header's room: one name and a count.
  */
 export function AccessChip({ path, ownership, compact = false }: { path: string; ownership: NodeOwnership; compact?: boolean }) {

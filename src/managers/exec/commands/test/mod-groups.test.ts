@@ -8,9 +8,9 @@
 
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import type { UiNav } from '@ui/nav';
-import type { GroupEntry, ModuleEntry, ModuleGroups } from '../../../../lib/api/mod.ts';
+import type { GroupEntry, HealthAnswer, ModuleEntry, ModuleGroups } from '../../../../lib/api/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
-import { BASHRC_GROUPS_PATH, groupHomePath, HOME_UI_NAV_D, MODULE_GROUPS_PATH, UI_NAV_D_PATH } from '../../../../lib/paths.ts';
+import { BASHRC_GROUPS_PATH, groupHomePath, HOME_UI_NAV_D, MOD_INSTALL_PATH, MODULE_GROUPS_PATH, UI_NAV_D_PATH } from '../../../../lib/paths.ts';
 import { createTestContext, type ShellClient } from '../../../../testing/mod.ts';
 
 const testCtx = createTestContext();
@@ -138,6 +138,51 @@ Deno.test({ name: 'mod groups', sanitizeResources: false, sanitizeOps: false }, 
         anna.close();
         bert.close();
         await admin.exec(`rm -r $MOD_PATH/${base} $MOD_PATH/${top} && echo '{"name":"${name}","version":"1.0.0"}' > $MOD_PATH/${name}/mod.json`);
+      }
+    });
+
+    await t.step('a setup problem tells of a module kept to groups only those who may use it, in mod list and in health', async () => {
+      const [old, ring, away] = [`old-${id}`, `ring-${id}`, `away-${id}`];
+      const manifest = (module: string, version: string, dependencies: Record<string, string>) =>
+        admin.exec(`mkdir -p $MOD_PATH/${module} && echo '${JSON.stringify({ name: module, version, dependencies })}' > $MOD_PATH/${module}/mod.json`);
+      const anna = await testCtx.server.createShellClient({ username: `anna-${id}`, password: 'secret1' });
+      const bert = await testCtx.server.createShellClient({ username: `bert-${id}`, password: 'secret1' });
+      const told = async (client: ShellClient, module: string, problem: string) => {
+        const entry = (await client.execJson<ModuleEntry[]>('mod-list')).find((candidate) => candidate.name === module);
+        assertEquals([entry?.setup?.ok, entry?.setup?.problems], [false, [problem]]);
+        assertStringIncludes(await client.execString('mod-list --long', { json: false }), `  Problem: ${problem}\n`);
+        const check = (await client.execJson<HealthAnswer>('health')).checks.find((candidate) => candidate.name === `module ${module}`);
+        assertStringIncludes(check?.reason ?? '', `its setup failed: ${problem} (`);
+      };
+      try {
+        await manifest(name, '2.3.4', {});
+        await manifest(old, '1.0.0', { [name]: '^1.0.0' });
+        assertEquals((await admin.exec(`mod-setup ${old}`)).success, false);
+        for (const client of [anna, admin]) await told(client, old, `${old}: requires '${name}' ^1.0.0, but 2.3.4 is installed`);
+        await told(bert, old, `${old}: requires '${name}' ^1.0.0, which is kept to groups you are not in`);
+
+        // Installed, kept to the same group, and its folder away.
+        await admin.exec(`ln -s ${MOD_INSTALL_PATH}/${away} $MOD_PATH/${away} && echo sailors-${id} > ${MODULE_GROUPS_PATH}/${away}.groups`);
+        await manifest(old, '1.0.0', { [away]: '^1.0.0' });
+        assertEquals((await admin.exec(`mod-setup ${old}`)).success, false);
+        for (const client of [anna, admin]) {
+          await told(client, old, `${old}: requires module '${away}' (^1.0.0), and there is no module in its folder ${MOD_INSTALL_PATH}/${away}`);
+        }
+        await told(bert, old, `${old}: requires '${away}' ^1.0.0, which is kept to groups you are not in`);
+
+        await manifest(name, '2.3.4', { [ring]: '^1.0.0' });
+        await manifest(ring, '1.0.0', { [name]: '^2.0.0' });
+        await admin.exec('mod-setup --all');
+        const seen = (await anna.execJson<ModuleEntry[]>('mod-list')).find((entry) => entry.name === ring)?.setup?.problems[0] ?? '';
+        assertStringIncludes(seen, 'dependency cycle: ');
+        assertStringIncludes(seen, name);
+        await told(bert, ring, 'dependency cycle with a module kept to groups you are not in');
+      } finally {
+        anna.close();
+        bert.close();
+        for (const module of [old, ring, away]) await admin.exec(`mod-remove --force ${module}`);
+        await manifest(name, '1.0.0', {});
+        await admin.exec(`mod-setup ${name}`);
       }
     });
 

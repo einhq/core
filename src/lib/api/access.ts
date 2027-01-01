@@ -1,4 +1,4 @@
-import type { GroupId, UserId } from './ids.ts';
+import type { GroupId, NodeOwnership, UserId } from './ids.ts';
 import type { GroupRole } from './users.ts';
 
 export type AccessInfo = {
@@ -34,6 +34,11 @@ export type AccessInfo = {
    */
   hiddenInside?: { shows: number; stays: number };
   grants: AccessGrant[];
+  /**
+   * Who it is shared with as far as the folders it is in let them get to it, when a folder keeps
+   * out someone its own access lets in.
+   */
+  reached?: NodeOwnership;
   /**
    * The system default, resolved against the node's owner, and whether this node is
    * already on it. Sent with the rest so the dialog can offer "Default" without

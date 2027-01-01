@@ -5,10 +5,11 @@
  * `label prune` sweeps dangling links manually.
  */
 
-import { basename, resolve } from '@std/path';
+import { resolve } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import { ADMIN_ACCESS } from '../../../../lib/access/mod.ts';
 import { matchLinkAccess } from '../../../../lib/access/hidden-links.ts';
+import { linkNameFor } from '../../../../vfs/entry-name.ts';
 import { NODE_TYPE_DIRECTORY } from '../../../../vfs/types/directory.ts';
 import { NODE_TYPE_SOFTLINK } from '../../../../vfs/types/softlink.ts';
 import type { Command } from '../../command.ts';
@@ -64,9 +65,9 @@ const labelAdd = async (cmd: Command, path: string, labels: string[]): Promise<n
     // Every name taken, a link to a hidden node the caller does not see included.
     const children = await cmd.sys.vfs.children(ADMIN_ACCESS, tagDir);
     const usedNames = new Set(children.map((c) => c.name));
-    let name = basename(path);
+    let name = linkNameFor(path);
     for (let i = 2; usedNames.has(name); i++) {
-      name = `${basename(path)}-${i}`;
+      name = `${linkNameFor(path)}-${i}`;
     }
     await cmd.sys.vfs.create(cmd.access, NODE_TYPE_SOFTLINK, tagDir, name, {
       props: { uid: cmd.access.uid, gid: cmd.access.gid, mode: 0o777, softlink: path },

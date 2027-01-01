@@ -191,7 +191,7 @@ export const unzip = async (cmd: Command): CmdReturn => {
   const archive = resolve(cmd.cwd, args[0]);
   const directory = resolve(cmd.cwd, flags.d ?? '.');
 
-  if (!cmd.env.EIN_FILE_ROOT_PATH) await cmd.writeError('unzip: free space not checked: no disk tier root is published\n');
+  if (!cmd.env.EIN_FILE_ROOT_PATH) await cmd.writeError('unzip: free space not checked: no safe tier root is published\n');
 
   let answer: UnzipAnswer;
   try {

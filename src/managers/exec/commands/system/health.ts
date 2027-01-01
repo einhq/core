@@ -8,7 +8,7 @@
  * Failed pipeline work is either being run again on its own
  * (`pipeline heal`) or needs a person; input nothing can process is counted apart, since nothing
  * will ever change it. Running steps that have gone quiet and queue entries dropped after their
- * delivery attempts are listed too, and so is each installed module whose setup failed, which does
+ * delivery attempts, or held for long while others wait, are listed too, and so is each installed module whose setup failed, which does
  * nothing until a person sees to it, each repair that failed or asks (`repairs`), and each enabled
  * service that has failed and stays down. A
  * module adds checks of its own through a service's `checkCommand` (ems: whether EMS answers, what
@@ -22,7 +22,7 @@ import { join } from '@std/path';
 import { parseArgs } from '../../../../lib/args/mod.ts';
 import type { Gauge, HealthAnswer, HealthCheck, PoolKindThroughput, PoolStatAnswer, PoolWorkerInfo } from '../../../../lib/api/system.ts';
 import { mayUseModule } from '../../../../modules/audience.ts';
-import { failedModuleSetups } from '../../../../modules/setup-state.ts';
+import { failedModuleSetups, moduleSetupFor } from '../../../../modules/setup-state.ts';
 import type { PipelineOverview } from '../../../../lib/api/pipeline.ts';
 import type { Command } from '../../command.ts';
 import type { CmdReturn } from '../../types.ts';
@@ -45,6 +45,12 @@ const REFUSAL_CURRENT_MS = TEMPORARY_PAUSE_MAX_MS + MINUTE;
 
 /** How long a service may turn a kind away, with none of it done, before that is a warning and not a pause that ends. */
 const UNAVAILABLE_WARN_MS = 30 * MINUTE;
+
+/**
+ * How long a queue entry may be held, while others wait, before it is a warning. Ten times the default
+ * lease: any consumer still reading would have had it handed back long before.
+ */
+const HELD_WARN_MS = 10 * MINUTE;
 
 /** How many quiet steps a check names; the rest are counted. */
 const QUIET_NAMED = 3;
@@ -134,9 +140,12 @@ export const readGauges = async (cmd: Command): Promise<Gauge[]> =>
 /** A failed check for each module whose last setup failed, of those the asker may use. */
 export const moduleChecks = async (cmd: Command): Promise<HealthCheck[]> => {
   const checks: HealthCheck[] = [];
-  for (const [name, problems] of failedModuleSetups()) {
+  for (const name of failedModuleSetups()) {
     if (!await mayUseModule(cmd.sys.vfs, cmd.access, name)) continue;
-    checks.push({ name: `module ${name}`, state: 'fail', reason: `it does not work, since its setup failed: ${problems.join('; ')} (see Settings → Modules)` });
+    // One set up again or removed since the names were read has not failed.
+    const setup = await moduleSetupFor(cmd.sys.vfs, cmd.access, name);
+    if (!setup || setup.ok) continue;
+    checks.push({ name: `module ${name}`, state: 'fail', reason: `it does not work, since its setup failed: ${setup.problems.join('; ')} (see Settings → Modules)` });
   }
   return checks;
 };
@@ -209,7 +218,7 @@ const poolChecks = (pools: PoolStatAnswer[], now: number): Backlog => {
   return backlog;
 };
 
-/** Failed work, quiet steps and dropped queue entries. */
+/** Failed work, quiet steps, and queue entries dropped or held for too long. */
 const workChecks = (work: PipelineOverview, attention: Attention): HealthCheck[] => {
   const checks: HealthCheck[] = [];
 
@@ -240,6 +249,15 @@ const workChecks = (work: PipelineOverview, attention: Attention): HealthCheck[]
         name: `queue ${queue.name}`,
         state: 'fail',
         reason: `${plural(queue.deadLettered, 'entry', 'entries')} dropped after their delivery attempts (queue-dead ${queue.path}: --retry or --drop)`,
+      });
+    }
+    if (queue.size > 0 && queue.oldestInFlightMs > HELD_WARN_MS) {
+      checks.push({
+        name: `queue ${queue.name}`,
+        state: 'warn',
+        reason: `${plural(queue.size, 'entry', 'entries')} waiting, and ${queue.inFlight.toLocaleString('en')} held without an answer, the oldest for ${
+          fmtAge(queue.oldestInFlightMs)
+        }: what reads it has stopped taking more (restart the service that reads it)`,
       });
     }
   }

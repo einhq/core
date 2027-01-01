@@ -134,11 +134,15 @@ export interface TtyIf extends ShellIf {
    */
   disownJob(sel?: string, ctx?: ExecContextIf): Promise<ShellJobInfo | undefined>;
 
-  run(script: string, ctx?: ExecContextIf): Promise<number>;
+  /**
+   * Run a script in the shell, or in `ctx`. With `subshell`, `ctx` was made for this script alone:
+   * the files it left open with `exec` are closed when it ends.
+   */
+  run(script: string, ctx?: ExecContextIf, opts?: { subshell?: boolean }): Promise<number>;
 
   /**
    * Run a script in a shell of its own beside `ctx`, as a process would: it has `ctx`'s folder,
-   * standard streams and umask and the environment given, and nothing it sets comes back.
+   * open descriptors and umask and the environment given, and nothing it sets comes back.
    * A syntax error, a broken pipe and an abort of `signal` are thrown.
    */
   runScript(script: string, ctx: ExecContextIf, opts: RunScriptOptions): Promise<number>;

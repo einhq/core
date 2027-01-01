@@ -20,6 +20,7 @@ import { validateConfigOption } from '../lib/config/registry.ts';
 import { contributionsOf, validateContributions } from '../lib/contributions/registry.ts';
 import { manifestConfigOptions, MODULE_API_VERSION, type ModuleManifest } from './types.ts';
 import { checkModuleMaps } from './resolve.ts';
+import type { SetupProblem } from './setup-state.ts';
 import { readModJson } from './utils.ts';
 
 export type ValidationResult = {
@@ -28,6 +29,9 @@ export type ValidationResult = {
   /** Things worth saying but not worth refusing over. */
   warnings: string[];
 };
+
+/** As `ValidationResult`, its errors with the other modules they tell of. */
+type SetupValidation = Omit<ValidationResult, 'errors'> & { errors: SetupProblem[] };
 
 /**
  * How a core that provides the module API `api`, this one's by default, stands to the range a module
@@ -356,17 +360,18 @@ export const checkDependencies = async (
   access: Access,
   modulesPath: string,
   manifest: ModuleManifest,
-): Promise<ValidationResult> => {
-  const errors: string[] = [];
+): Promise<SetupValidation> => {
+  const errors: SetupProblem[] = [];
   const warnings: string[] = [];
 
   for (const [depName, depRange] of Object.entries(manifest.dependencies ?? {})) {
+    const about = { modules: [depName], kept: `${manifest.name}: requires '${depName}' ${depRange}, which is kept to groups you are not in` };
     const depManifest = await readModJson(vfs, access, join(modulesPath, depName));
 
     if (!depManifest) {
       const away = await awayFolder(vfs, depName);
       const why = away === undefined ? 'which is not installed' : `and there is no module in its folder ${away}`;
-      errors.push(`${manifest.name}: requires module '${depName}' (${depRange}), ${why}`);
+      errors.push({ text: `${manifest.name}: requires module '${depName}' (${depRange}), ${why}`, about });
       continue;
     }
 
@@ -374,7 +379,7 @@ export const checkDependencies = async (
     try {
       range = parseRange(depRange);
     } catch {
-      errors.push(`${manifest.name}: dependency '${depName}' has an invalid semver range: ${depRange}`);
+      errors.push({ text: `${manifest.name}: dependency '${depName}' has an invalid semver range: ${depRange}`, about });
       continue;
     }
 
@@ -387,7 +392,7 @@ export const checkDependencies = async (
 
     // A prerelease counts as the release it leads to: 0.6.0-dev.3 meets ^0.6.0.
     if (!inRange(parse(depManifest.version), range)) {
-      errors.push(`${manifest.name}: requires '${depName}' ${depRange}, but ${depManifest.version} is installed`);
+      errors.push({ text: `${manifest.name}: requires '${depName}' ${depRange}, but ${depManifest.version} is installed`, about });
     }
   }
 
@@ -400,11 +405,11 @@ export const validateManifest = async (
   access: Access,
   modulesPath: string,
   manifest: ModuleManifest,
-): Promise<ValidationResult> => {
+): Promise<SetupValidation> => {
   // Dependencies and `@<module>/…` specifiers are both found by directory name, so a module
   // installed under another name could be depended on by neither.
   if (!(await vfs.exists(access, join(modulesPath, manifest.name, 'mod.json')))) {
-    return { errors: [`${manifest.name}: must be installed as ${join(modulesPath, manifest.name)}, the directory named after it`], warnings: [] };
+    return { errors: [{ text: `${manifest.name}: must be installed as ${join(modulesPath, manifest.name)}, the directory named after it` }], warnings: [] };
   }
 
   const results = [
@@ -419,7 +424,7 @@ export const validateManifest = async (
   ];
 
   return {
-    errors: results.flatMap((result) => result.errors),
+    errors: results.flatMap((result) => result.errors.map((error) => typeof error === 'string' ? { text: error } : error)),
     warnings: results.flatMap((result) => result.warnings),
   };
 };

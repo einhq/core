@@ -5,7 +5,7 @@
 
 import { ulid } from '@std/ulid';
 import type { Pool, PoolClient } from 'pg';
-import type { FileTier } from '../../registries/file/types.ts';
+import { OLD_TIER_NAMES, tierName } from '../../registries/file/tier.ts';
 import type { PositionRegistryIf } from '../../registries/position/types.ts';
 import { type Access, ADMIN_GID, ADMIN_UID, isAdmin, type ReachFormula, reachNamed } from '../../lib/access/mod.ts';
 import { GroupId, Mode, ModeACL, Ownership, UserId } from '../../lib/mode/mod.ts';
@@ -61,6 +61,7 @@ import {
   type StoreNodeQuery,
   type StorePositionGridQuery,
   type StoreScope,
+  type TierMove,
   type Transaction,
   type WriteDurability,
 } from '../../vfs/mod.ts';
@@ -74,6 +75,7 @@ import {
   attrSortExpr,
   attrTextExpr,
   buildAggregateSql,
+  buildIdAheadSql,
   buildPositionGridSql,
   buildQuerySql,
   buildScopeSizeSql,
@@ -163,11 +165,14 @@ const LINK_COLUMNS = `
  * P1 materializes the subtree's members and reads their attrs rows; it is chosen when the subtree
  * holds at most `scopeThreshold` nodes, or when the order is one no index leads with. P2 reads the
  * query without its scope in index order, a batch at a time, and keeps the rows one walk up the
- * hierarchy places within it. Both answer the same rows, so the choice is cost alone:
- * `scopeThreshold` 0 forces P2 and `Infinity` P1.
+ * hierarchy places within it. In id order, unless the planner expects an index to find the few
+ * matches there are, P2 would read the store to its end for a page it cannot fill: it looks through
+ * a bounded stretch of nodes, which fills a page of a subtree that is much of the store, and P1
+ * answers the rest. Both answer the same rows, so the choice is cost alone: `scopeThreshold` 0
+ * forces P2 and `Infinity` P1.
  */
 export type PgQueryPlanOptions = {
-  /** Largest subtree, in member edges, read by P1. */
+  /** Largest subtree, in member edges, read by P1 at once; and how many nodes P2 first looks through in id order. */
   scopeThreshold: number;
   /**
    * Largest P2 batch. Within a subtree a batch starts at twice the rows still wanted (at least
@@ -190,6 +195,15 @@ const SCOPE_CACHE_ROOTS = 256;
 
 /** Classes made between prunes, unless the config says otherwise. */
 const REACH_PRUNE_AFTER = 256;
+
+/** A large subtree is counted up to this many times `scopeThreshold`, once P2 has not filled a page of it. */
+const SCOPE_SIZE_FACTOR = 10;
+
+/** What the planner reckons finding one member and its rows costs: an index lookup each for its place, its node and its attrs. */
+const MEMBER_COST = 8;
+
+/** A limit no query reaches, for the cost of reading every match. */
+const EVERY_ROW = 2_147_483_647;
 
 /** Smallest P2 batch within a subtree. */
 const MIN_SCOPE_BATCH = 64;
@@ -335,8 +349,8 @@ export class PgStore implements NodeStore {
   private plan: PgQueryPlanOptions;
   /** Attrs an index leads with; see `indexLeaders`. */
   private leaders: Set<string>;
-  /** Measured subtree sizes, least recently used first; see `scopeSize`. */
-  private scopeSizes = new Map<NodeId, { size: number; cap: number; at: number }>();
+  /** Measured subtree sizes, by root and the cap they were counted to, least recently used first; see `scopeSize`. */
+  private scopeSizes = new Map<string, { size: number; at: number }>();
   /** The reach classes of `reachTable`, as far as this store has read or made them. */
   private classes = new ReachClasses((key, formula) => this.persistClass(key, formula));
   /** `reachPrunes` as `classes` last caught up with it. */
@@ -390,6 +404,10 @@ export class PgStore implements NodeStore {
   /** Registry storage a committed delete is still to remove; see `recordStorageDeletes`. */
   private get storageDeletesTable() {
     return `${this.tablePrefix}_storage_deletes`;
+  }
+  /** Files whose bytes are being moved to another storage tier; see `recordTierMove`. */
+  private get tierMovesTable() {
+    return `${this.tablePrefix}_tier_moves`;
   }
   /** Every distinct reach formula, numbered: what a node's `reach` column refers to. */
   private get reachTable() {
@@ -453,6 +471,17 @@ export class PgStore implements NodeStore {
       { name: 'statistics on the hidden bit', run: (conn) => this.addHiddenStatistics(conn) },
       { name: 'index of lost files', run: (conn) => this.createAttrIndexes(conn, LOST_ATTR_INDEXES) },
       { name: 'decision of an audit record', run: (conn) => this.addAuditDecision(conn) },
+      {
+        name: 'moves between storage tiers',
+        run: async (conn) =>
+          void await conn.query(`
+            CREATE TABLE IF NOT EXISTS ${this.tierMovesTable} (
+              id VARCHAR(26) PRIMARY KEY,
+              from_tier VARCHAR(16) NOT NULL,
+              to_tier VARCHAR(16) NOT NULL
+            )
+          `),
+      },
     ];
   }
 
@@ -996,11 +1025,37 @@ export class PgStore implements NodeStore {
     const admitted = query.reader === undefined ? undefined : await this.admittedClasses(query.reader, tx);
     if (scope.withinId === undefined && scope.notWithinIds === undefined) return await this.runQuery<T>(plain, admitted, tx);
     if (scope.withinId !== undefined && await this.readsMembers(scope.withinId, plain, tx)) return await this.runQuery<T>({ ...plain, ...scope }, admitted, tx);
-    return await this.walkScoped<T>(plain, scope, admitted, tx);
+    const walks = scope.withinId === undefined || query.orderBy !== undefined || this.plan.scopeThreshold <= 0 || await this.findsCheaply(plain, admitted, tx);
+    if (walks) return (await this.walkScoped<T>(plain, scope, admitted, tx)).rows;
+    return await this.walkThenMembers<T>(plain, { ...scope, withinId: scope.withinId! }, admitted, tx);
+  }
+
+  /**
+   * P2 over a bounded stretch of the store in id order, then P1 for what the page still lacks. The
+   * stretch is `scopeThreshold` nodes, and when that does not fill the page as many again as the
+   * subtree has members: passing a node in id order costs a fraction of finding a member.
+   */
+  private async walkThenMembers<T extends NodeAttrs>(
+    query: StoreNodeQuery,
+    scope: StoreScope & { withinId: NodeId },
+    admitted: number[] | undefined,
+    tx?: Transaction,
+  ): Promise<NodeQueryRow<T>[]> {
+    const threshold = this.plan.scopeThreshold;
+    const kept: NodeQueryRow<T>[] = [];
+    let after = query.after;
+    for (const ahead of [() => threshold, () => this.scopeSize(scope.withinId, threshold * SCOPE_SIZE_FACTOR, tx)]) {
+      const until = await this.idAhead(after?.id, Math.max(1, await ahead()), tx);
+      const { rows, ended } = await this.walkScoped<T>({ ...query, after, until, limit: query.limit - kept.length }, scope, admitted, tx);
+      kept.push(...rows);
+      if (!ended || until === undefined) return kept;
+      after = { value: null, id: until };
+    }
+    return [...kept, ...await this.runQuery<T>({ ...query, ...scope, after, limit: query.limit - kept.length }, admitted, tx)];
   }
 
   /** `admitted`: the reach classes admitting `query.reader`, when there is one. */
-  private async runQuery<T extends NodeAttrs>(query: StoreNodeQuery, admitted: number[] | undefined, tx?: Transaction): Promise<NodeQueryRow<T>[]> {
+  private async runQuery<T extends NodeAttrs>(query: StoreNodeQuery & { until?: NodeId }, admitted: number[] | undefined, tx?: Transaction): Promise<NodeQueryRow<T>[]> {
     const sql = buildQuerySql(await this.withExcluded(query, tx), this.nodesTable, this.attrsTable, this.hierarchyTable, (ref) => this.leadsIndex({ ref }), admitted);
     const rows = await this.runParameterized(sql, tx);
 
@@ -1020,6 +1075,23 @@ export class PgStore implements NodeStore {
     return (await this.scopeSize(rootId, threshold, tx)) <= threshold;
   }
 
+  /**
+   * Whether the planner expects to read every row of the store that `query` matches for no more than
+   * the members of a subtree of `scopeThreshold` nodes: an index finds the few there are.
+   */
+  private async findsCheaply(query: StoreNodeQuery, admitted: number[] | undefined, tx?: Transaction): Promise<boolean> {
+    const sql = buildQuerySql({ ...query, limit: EVERY_ROW }, this.nodesTable, this.attrsTable, this.hierarchyTable, undefined, admitted);
+    const rows = await this.runParameterized({ text: `EXPLAIN (FORMAT JSON) ${sql.text}`, values: sql.values }, tx);
+    const [{ Plan: plan }] = rows[0]['QUERY PLAN'] as [{ Plan: { 'Total Cost': number } }];
+    return plan['Total Cost'] <= this.plan.scopeThreshold * MEMBER_COST;
+  }
+
+  /** The id `count` nodes after `after`, in id order; undefined when the store ends before it. */
+  private async idAhead(after: NodeId | undefined, count: number, tx?: Transaction): Promise<NodeId | undefined> {
+    const rows = await this.runParameterized(buildIdAheadSql(after, count, this.attrsTable), tx);
+    return rows[0]?.id as NodeId | undefined;
+  }
+
   private leadsIndex({ ref, collation, match }: Pick<NodeQueryOrder, 'ref' | 'collation' | 'match'>): boolean {
     if (match !== undefined) return false;
     if (typeof ref === 'string') return this.leaders.has(leaderKey(ref, collation));
@@ -1029,11 +1101,17 @@ export class PgStore implements NodeStore {
   /**
    * P2: the query without its scope, read from the cursor a batch at a time in the order it asks
    * for (`taken_utc` and the like, or the attrs primary key in id order), keeping the rows one
-   * up-walk per batch places in scope, until `limit` are kept or the index has no more.
+   * up-walk per batch places in scope, until `limit` are kept or there are no more, which `ended`
+   * says: none in the index, or in id order none up to `until`.
    */
-  private async walkScoped<T extends NodeAttrs>(query: StoreNodeQuery, scope: StoreScope, admitted: number[] | undefined, tx?: Transaction): Promise<NodeQueryRow<T>[]> {
+  private async walkScoped<T extends NodeAttrs>(
+    query: StoreNodeQuery & { until?: NodeId },
+    scope: StoreScope,
+    admitted: number[] | undefined,
+    tx?: Transaction,
+  ): Promise<{ rows: NodeQueryRow<T>[]; ended: boolean }> {
     const kept: NodeQueryRow<T>[] = [];
-    if (query.limit <= 0) return kept;
+    if (query.limit <= 0) return { rows: kept, ended: false };
     const max = this.plan.batchMax;
     // A subtree may hold few of the rows read. Leaving trees out of a library view drops few, so a
     // first batch a little over the page fills it, and the page reads no rows it does not keep.
@@ -1042,14 +1120,14 @@ export class PgStore implements NodeStore {
     let after = query.after;
     for (;;) {
       const rows = await this.runQuery<T>({ ...query, after, limit: batch }, admitted, tx);
-      if (rows.length === 0) return kept;
+      if (rows.length === 0) return { rows: kept, ended: true };
       const within = await this.withinScope(rows.map((row) => row.node.id), scope, tx);
       for (const row of rows) {
         if (!within.has(row.node.id)) continue;
         kept.push(row);
-        if (kept.length === query.limit) return kept;
+        if (kept.length === query.limit) return { rows: kept, ended: false };
       }
-      if (rows.length < batch) return kept;
+      if (rows.length < batch) return { rows: kept, ended: true };
       const last = rows[rows.length - 1];
       after = { value: last.sortValue, id: last.node.id };
       batch = Math.min(batch * 2, max);
@@ -1103,14 +1181,15 @@ export class PgStore implements NodeStore {
    */
   private async scopeSize(rootId: NodeId, cap: number, tx?: Transaction): Promise<number> {
     const now = Date.now();
-    const known = this.scopeSizes.get(rootId);
-    this.scopeSizes.delete(rootId);
-    if (known && known.cap === cap && now - known.at < this.plan.scopeCacheMs) {
-      this.scopeSizes.set(rootId, known);
+    const key = `${rootId}:${cap}`;
+    const known = this.scopeSizes.get(key);
+    this.scopeSizes.delete(key);
+    if (known && now - known.at < this.plan.scopeCacheMs) {
+      this.scopeSizes.set(key, known);
       return known.size;
     }
     const size = await this.countWithin(rootId, cap + 1, tx);
-    this.scopeSizes.set(rootId, { size, cap, at: now });
+    this.scopeSizes.set(key, { size, at: now });
     if (this.scopeSizes.size > SCOPE_CACHE_ROOTS) this.scopeSizes.delete(this.scopeSizes.keys().next().value!);
     return size;
   }
@@ -1827,7 +1906,7 @@ export class PgStore implements NodeStore {
         // COUNT(*) is bigint, which the driver serializes as a string
         count: Number(row.link_count) || 0,
         softlink: row.softlink ? row.softlink as string : undefined,
-        tier: row.tier ? row.tier as FileTier : undefined,
+        tier: row.tier ? tierName(row.tier as string) : undefined,
       },
       attrs: (row.attributes as T) || ({} as T),
     };
@@ -3143,6 +3222,26 @@ export class PgStore implements NodeStore {
     }
   }
 
+  // ===== Storage Tier Names =====
+
+  async nodesWithOldTierName(): Promise<NodeId[]> {
+    const result = await this.pool.query<{ id: NodeId }>(`SELECT id FROM ${this.nodesTable} WHERE tier = ANY($1)`, [Object.keys(OLD_TIER_NAMES)]);
+    return result.rows.map(({ id }) => id);
+  }
+
+  async renameTiers(ids: NodeId[], tx?: Transaction): Promise<number> {
+    const pgTx = this.requireTx(tx, 'renameTiers');
+    const result = await pgTx.client.query(
+      // Locked in the order of their ids, as every batch locks its nodes
+      `WITH locked AS MATERIALIZED (SELECT id FROM ${this.nodesTable} WHERE id = ANY($1) ORDER BY id FOR UPDATE)
+       UPDATE ${this.nodesTable} n SET tier = names.now
+         FROM locked, unnest($2::varchar[], $3::varchar[]) AS names(old, now)
+        WHERE n.id = locked.id AND n.tier = names.old`,
+      [ids, Object.keys(OLD_TIER_NAMES), Object.values(OLD_TIER_NAMES)],
+    );
+    return result.rowCount ?? 0;
+  }
+
   // ===== Storage Deletes =====
 
   async recordStorageDeletes(deletes: StorageDelete[], tx?: Transaction): Promise<void> {
@@ -3165,6 +3264,23 @@ export class PgStore implements NodeStore {
   async clearStorageDeletes(ids: NodeId[]): Promise<void> {
     if (ids.length === 0) return;
     await this.pool.query(`DELETE FROM ${this.storageDeletesTable} WHERE id = ANY($1)`, [ids]);
+  }
+
+  async recordTierMove({ id, from, to }: TierMove): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO ${this.tierMovesTable} (id, from_tier, to_tier) VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET from_tier = EXCLUDED.from_tier, to_tier = EXCLUDED.to_tier`,
+      [id, from, to],
+    );
+  }
+
+  async pendingTierMoves(): Promise<TierMove[]> {
+    return (await this.pool.query<TierMove>(`SELECT id, from_tier AS "from", to_tier AS "to" FROM ${this.tierMovesTable} ORDER BY id`)).rows;
+  }
+
+  async clearTierMoves(ids: NodeId[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.pool.query(`DELETE FROM ${this.tierMovesTable} WHERE id = ANY($1)`, [ids]);
   }
 
   // ===== Transaction Support =====

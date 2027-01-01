@@ -947,6 +947,7 @@ export class Shell implements TtyIf {
           setup.failure ??= error;
         }
       }
+      await this.executor.closeDescriptors(sub);
       if (setup.failure !== undefined) {
         this.settingsSeen = undefined;
         logger.error('failed to re-read settings', { tty: this.name, error: setup.failure });
@@ -1133,7 +1134,7 @@ export class Shell implements TtyIf {
     };
   }
 
-  async run(script: string, ctx?: ExecContextIf, opts: { signal?: AbortSignal; history?: boolean } = {}): Promise<number> {
+  async run(script: string, ctx?: ExecContextIf, opts: { signal?: AbortSignal; history?: boolean; subshell?: boolean } = {}): Promise<number> {
     // A closed shell has no fds: executing would bridge the inherited stdin '0'
     // (no longer in fdMap) as a file and read `<cwd>/0`. A stale caller (e.g.
     // an orphaned pipeline engine) fails fast instead.
@@ -1189,6 +1190,7 @@ export class Shell implements TtyIf {
     } finally {
       clearTimeout(timer);
       release?.();
+      if (ctx && opts.subshell) await this.executor.closeDescriptors(ctx);
       // `exit` ends the shell when the script ran in the shell itself, not in a
       // command's context: a command that runs a script does not end it
       if (exited.value && !ctx) {
@@ -1240,6 +1242,7 @@ export class Shell implements TtyIf {
     ctx.redirectStdin(parent.getStdin());
     ctx.redirectStdout(parent.getStdout());
     ctx.redirectStderr(parent.getStderr());
+    for (const [fd, target] of Object.entries(parent.getFds())) ctx.redirectFd(fd, target);
     ctx.setParams({
       '$': `sh-${ulid()}`,
       '0': opts.name,
@@ -1248,8 +1251,12 @@ export class Shell implements TtyIf {
     });
     for (const [name, on] of opts.options ?? []) ctx.setShellOption(name, on);
 
-    const code = await this.executor.execute(script, ctx, { command: opts.command, file: opts.file });
-    return await this.executor.runExitTrap(ctx, code);
+    try {
+      const code = await this.executor.execute(script, ctx, { command: opts.command, file: opts.file });
+      return await this.executor.runExitTrap(ctx, code);
+    } finally {
+      await this.executor.closeDescriptors(ctx);
+    }
   }
 
   /** Execute a bash script and return its exit code and captured output. */
@@ -2291,10 +2298,14 @@ export class Shell implements TtyIf {
         subCtx.setLocalParams({ '@': args.join(' ') });
         subCtx.setLocalParams({ '*': args.join(' ') });
 
-        return await this.executor.execute(
-          commandScript,
-          subCtx,
-        );
+        try {
+          return await this.executor.execute(
+            commandScript,
+            subCtx,
+          );
+        } finally {
+          await this.executor.closeDescriptors(subCtx);
+        }
       }
 
       throw new Error(`${name}: command not found`);
@@ -2950,13 +2961,14 @@ export class Shell implements TtyIf {
     }
   }
 
+  /** A file of a detached job's record, on the volatile tier: it is written as the job goes, and EiN can do without it. */
   private async ensureLogFile(path: string, props: { uid: number; gid: number; mode: number }): Promise<void> {
     if (await this.config.vfs.exists(ADMIN_ACCESS, path)) {
       return;
     }
     const name = basename(path);
     const attrs: FileAttrs = { name, mimetype: await getMimeFromExt(name, 'text/plain'), size: 0 };
-    await this.config.vfs.create(ADMIN_ACCESS, NODE_TYPE_FILE, dirname(path), name, { props, attrs });
+    await this.config.vfs.create(ADMIN_ACCESS, NODE_TYPE_FILE, dirname(path), name, { props: { ...props, tier: 'volatile' }, attrs });
   }
 
   // ===== ShellIf File Bridging Methods =====
@@ -3240,14 +3252,16 @@ export class Shell implements TtyIf {
     await handle.write(buffer);
   }
 
-  /** Open an existing VFS path as a file descriptor. */
-  async fdOpen(ctx: ExecContextIf, path: string, mode: string, fd?: string): Promise<string> {
+  /**
+   * Open an existing VFS path as a file descriptor, on the lowest free number from 3. A script's
+   * own number for it, `exec 5<file`, is its context's and may be another.
+   */
+  async fdOpen(ctx: ExecContextIf, path: string, mode: string): Promise<string> {
     await this.assertNotRefusedGuest();
     const abspath = resolve(ctx.getCwd(), path);
-    const reserved = fd === undefined;
-    fd ??= this.getFreeFdNumber();
+    const fd = this.getFreeFdNumber();
     // Reserved before the await, so what is opened meanwhile gets another number.
-    if (reserved) this.fdMap.set(fd, null);
+    this.fdMap.set(fd, null);
 
     let handle: ResourceHandleIf;
     try {
@@ -3255,7 +3269,7 @@ export class Shell implements TtyIf {
         mode: mode as 'r' | 'r+' | 'w+' | 'a+',
       });
     } catch (error) {
-      if (reserved) this.fdMap.delete(fd);
+      this.fdMap.delete(fd);
       throw error;
     }
     if (mode !== 'r' && abspath !== NULL_DEVICE) scriptRunOf(ctx).onWrite?.();
@@ -3269,9 +3283,12 @@ export class Shell implements TtyIf {
   async fdClose(fd: string): Promise<void> {
     const entry = this.fdMap.get(fd);
     if (entry) {
-      await entry.handle.close();
-      this.fdMap.delete(fd);
-      this.fdReadBuffers.delete(fd);
+      try {
+        await entry.handle.close();
+      } finally {
+        this.fdMap.delete(fd);
+        this.fdReadBuffers.delete(fd);
+      }
     }
   }
 

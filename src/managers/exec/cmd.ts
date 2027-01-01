@@ -399,14 +399,14 @@ export class Cmd implements Command {
         if (!this.hasTerminal) throw new NoTerminalError();
         ctx.redirectStdin('0');
       }
-      return this._opts.tty.run(script, ctx);
+      return this._opts.tty.run(script, ctx, { subshell: true });
     }
     if (!opts.terminalStdin) return this._opts.tty.run(script, this.opts.ctx);
     if (!this.hasTerminal) throw new NoTerminalError();
     // The shell's descriptor 0 is the terminal's input
     const ctx = this.opts.ctx.subContext();
     ctx.redirectStdin('0');
-    return this._opts.tty.run(script, ctx);
+    return this._opts.tty.run(script, ctx, { subshell: true });
   }
 
   async login(username: string, password: string, session?: boolean): Promise<string | undefined> {

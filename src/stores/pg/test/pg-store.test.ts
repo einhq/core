@@ -117,7 +117,7 @@ pgTest('PgStore node CRUD and children', async (t) => {
 
       // changing it is rejected; re-sending the same value is a no-op
       await assertRejects(
-        () => vfs.update(ADMIN_ACCESS, '/tierdir/note', { props: { tier: 'disk' } }),
+        () => vfs.update(ADMIN_ACCESS, '/tierdir/note', { props: { tier: 'safe' } }),
         NodeTierImmutableError,
       );
       await vfs.update(ADMIN_ACCESS, '/tierdir/note', { props: { tier: 'db' } });

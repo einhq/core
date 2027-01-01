@@ -17,6 +17,7 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import { type Content, contentChunks } from '../content.ts';
 import { ensureResource, type ResourceMode, ResourceNotFoundError, type ResourceOptions } from '../types.ts';
 import { PgBlobHandle } from './pg-blob-handle.ts';
+import type { Retired } from '../file/types.ts';
 import type { BlobRegistryIf, BlobStat, BlobStatX, Settle, WriteNote } from './types.ts';
 
 // PostgreSQL large object mode flags
@@ -34,6 +35,10 @@ export class PgBlobRegistry implements BlobRegistryIf {
   private locks = new IdLockManager();
   /** By node id, the notes `init` found of new content that is not recorded yet. */
   private finishedNotes = new Map<string, string>();
+  /** By node id, how many handles are open on its object, and what is settled when none is. */
+  private handles = new Map<string, { count: number; closed: PromiseWithResolvers<void> }>();
+  /** The objects that go once no handle is open on them. */
+  private retiring = new Set<string>();
 
   constructor(private config: PgBlobRegistryConfig) {}
 
@@ -142,20 +147,55 @@ export class PgBlobRegistry implements BlobRegistryIf {
     opts: ResourceOptions,
     mode?: ResourceMode,
   ): Promise<PgBlobHandle> {
-    await ensureResource(this, id, opts, mode);
+    if (this.retiring.has(id)) throw new ResourceNotFoundError(id);
+    const closed = this.opened(id);
+    try {
+      await ensureResource(this, id, opts, mode);
 
-    const rh = new PgBlobHandle(
-      id,
-      opts,
-      mode || 'r',
-      this,
-      this.config.pool,
-      this.lobTable,
-      this.locks,
-    );
-    await rh.init();
+      const rh = new PgBlobHandle(
+        id,
+        opts,
+        mode || 'r',
+        this,
+        this.config.pool,
+        this.lobTable,
+        this.locks,
+        closed,
+      );
+      await rh.init();
 
-    return rh;
+      return rh;
+    } catch (error) {
+      closed();
+      throw error;
+    }
+  }
+
+  /** Counts a handle on the object of `id`. @returns what to call once it is closed */
+  private opened(id: string): () => void {
+    const handles = this.handles.get(id) ?? { count: 0, closed: Promise.withResolvers<void>() };
+    this.handles.set(id, handles);
+    handles.count++;
+    return () => {
+      if (--handles.count > 0) return;
+      this.handles.delete(id);
+      handles.closed.resolve();
+    };
+  }
+
+  /** A handle reads the object itself with each call, so the object stays until the last is closed. */
+  retire(id: string): Retired {
+    const handles = this.handles.get(id);
+    this.retiring.add(id);
+    const remove = async () => {
+      try {
+        await handles?.closed.promise;
+        await this.delete(id);
+      } finally {
+        this.retiring.delete(id);
+      }
+    };
+    return { isRead: handles !== undefined, gone: remove() };
   }
 
   /**
