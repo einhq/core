@@ -32,6 +32,8 @@ export type MediaRef = {
   sar?: number;
   angle?: number;
   duration?: number;
+  /** The picture moves (`MediaItem.animated`). */
+  animated?: boolean;
   /** Effective capture time. A search hit has one; a bare path does not. */
   takenAt?: string;
   /**
@@ -81,6 +83,7 @@ export function mediaItemFrom(ref: MediaRef): MediaItem {
     sar: ref.sar,
     angle: ref.angle,
     duration: ref.duration,
+    ...(ref.animated ? { animated: true } : {}),
     takenAt: ref.takenAt,
     atSeconds: ref.atSeconds,
     score: ref.score,

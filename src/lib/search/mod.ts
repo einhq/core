@@ -80,6 +80,7 @@ import { CONTAINER_SCAN_LIMIT, containerMedia } from './containers.ts';
 import { buildLayoutResponse, type LayoutIndexItem, type LayoutMediaKind } from './layout.ts';
 import { spreadOver, spreadOverDays } from './spread.ts';
 import { isUnlistedPath, unlistedExcept, unlistedRoots, unlistedWithin } from './unlisted.ts';
+import { isMoving } from '../api/renditions.ts';
 import type { SearchHit } from '../api/search.ts';
 import type { GroupTally, SearchFacetsResponse, SearchGroupsResponse, SearchResponse } from '../api/search.ts';
 export type { GroupTally } from '../api/search.ts';
@@ -956,6 +957,7 @@ async function writeLayout(
       angle: typeof node.attrs.angle === 'number' ? node.attrs.angle : undefined,
       sar: typeof node.attrs.sar === 'number' ? node.attrs.sar : undefined,
       duration: typeof node.attrs.duration === 'number' ? node.attrs.duration : undefined,
+      animated: isMoving(node.attrs),
       stackCount: candidate.stackCount,
       ownership: nodeOwnership(node),
       pinned: isPinned(node),
@@ -2121,6 +2123,7 @@ export const search = async (cmd: Command): CmdReturn => {
     if (typeof node.attrs.angle === 'number') hit.angle = node.attrs.angle;
     if (typeof node.attrs.sar === 'number') hit.sar = node.attrs.sar;
     if (typeof node.attrs.duration === 'number') hit.duration = node.attrs.duration;
+    if (isMoving(node.attrs)) hit.animated = true;
     if (candidate.stackCount !== undefined) hit.stackCount = candidate.stackCount;
     if (candidate.atSeconds !== undefined) hit.atSeconds = candidate.atSeconds;
     if (wantChannels && candidate.channels) hit.channels = candidate.channels;

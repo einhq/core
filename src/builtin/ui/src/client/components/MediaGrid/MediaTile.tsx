@@ -131,6 +131,8 @@ export function MediaTile({
   const isAudio = media.type === 'audio';
   const isTimed = isVideo || isAudio;
   const duration = formatClock(media.duration);
+  // A picture that moves in the viewer carries a film's mark, with its length when the file says one.
+  const plays = isTimed || media.animated === true;
   // A waveform that has not been rendered yet should read as audio-not-made-yet, not as a
   // broken photo.
   const PlaceholderIcon = isAudio ? IconMusic : isDocument ? IconFileText : IconPhoto;
@@ -272,11 +274,11 @@ export function MediaTile({
       onDragEnd={dragPayload ? endMediaDrag : undefined}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
-      // The filename on hover, and what the lock means. A grid is thousands of tiles, so
+      // The filename on hover, that the picture moves, and what the lock means. A grid is thousands of tiles, so
       // this is the native tooltip rather than a rendered one — no extra element per tile,
       // and it costs nothing until the pointer stops.
-      title={privateMark ? `${media.name}\n${privateMark}` : pinned ? `${media.name}\nHas its own access` : media.name}
-      aria-label={media.name}
+      title={[media.name, media.animated && 'Animated', privateMark ?? (pinned && 'Has its own access')].filter(Boolean).join('\n')}
+      aria-label={media.animated ? `${media.name}, animated` : media.name}
       aria-pressed={selectable ? selected : undefined}
       onClick={handleClick}
       {
@@ -388,8 +390,9 @@ export function MediaTile({
         </Box>
       )}
 
-      {isTimed && (
+      {plays && (
         <Box
+          data-media-animated={media.animated || undefined}
           style={{
             position: 'absolute',
             bottom: 6,

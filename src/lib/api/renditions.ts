@@ -148,3 +148,9 @@ export const imageRolesOf = (table: RenditionTable, kind: RenditionKind, size?: 
   }
   return made;
 };
+
+/**
+ * Whether a file's picture moves as it is shown: an animated GIF, PNG or WebP (`animated`), unless
+ * a version of it, a still, is shown in its place (`shown`).
+ */
+export const isMoving = (attrs: { animated?: unknown; shown?: unknown }): boolean => attrs.animated === true && !attrs.shown;

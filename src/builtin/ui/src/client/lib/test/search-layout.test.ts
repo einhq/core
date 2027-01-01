@@ -102,3 +102,13 @@ Deno.test('a trailing column this decoder does not know is ignored', () => {
   });
   assertEquals([item.width, item.height, item.pinned], [4000, 3000, true]);
 });
+
+Deno.test('the rows named as animated are, and no others', () => {
+  const rows: SearchLayoutIndex['items'] = [
+    [0, 'a.webp', -1, '', '', 0, 0, '', 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 'b.webp', -1, '', '', 0, 0, '', 0, 0, 0, 0, 0, 0, 0, 0],
+  ];
+  const layout = { directories: ['/a'], mimetypes: ['image/webp'], ownerships: [OWNERSHIP], items: rows };
+  assertEquals(decodeSearchLayout({ ...layout, animated: [1] }).map((item) => item.animated), [undefined, true]);
+  assertEquals(decodeSearchLayout(layout).some((item) => 'animated' in item), false);
+});

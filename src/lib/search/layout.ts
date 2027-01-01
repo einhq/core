@@ -76,6 +76,8 @@ export function encodeLayoutIndex(items: readonly LayoutIndexItem[]): SearchLayo
   const index: SearchLayoutIndex = { directories, mimetypes, ownerships: ownershipKeys.map((key) => JSON.parse(key)), items: rows };
   // Every item carries it or none does: the caller asked for it or did not.
   if (items.some((item) => item.hasDerivatives !== undefined)) index.derivatives = items.map((item) => item.hasDerivatives ? 1 : 0);
+  const animated = items.flatMap((item, position) => item.animated ? [position] : []);
+  if (animated.length > 0) index.animated = animated;
   return index;
 }
 

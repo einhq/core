@@ -1,13 +1,14 @@
 /**
  * PG tier: the audit trail lives in the write's own transaction and reads back filtered, its ULIDs
  * kept as uuids and its times read from them; a forward read (`after`) is a range of the primary
- * key however many records the trail holds, and compressed chunks answer as the recent ones do.
- * Gated by EIN_TEST_PG.
+ * key and the latest records are read off its end, however many the trail holds, and compressed
+ * chunks answer as the recent ones do. Gated by EIN_TEST_PG.
  */
 
 import { assertEquals } from '@std/assert';
 import { ulid } from '@std/ulid';
 import { type Access, ADMIN_ACCESS } from '../../../lib/access/mod.ts';
+import type { AuditQuery } from '../../../lib/api/audit.ts';
 import { RouterManager } from '../../../managers/router/mod.ts';
 import { MemoryFileRegistry } from '../../../registries/file/mod.ts';
 import { pgTest, pgTestContext } from '../../../testing/gates.ts';
@@ -151,7 +152,7 @@ const planNodes = (plan: Record<string, unknown>): Record<string, unknown>[] => 
   ...((plan.Plans as Record<string, unknown>[] | undefined) ?? []).flatMap(planNodes),
 ];
 
-pgTest('PgStore audit trail reads forward on its primary key over a million records', async (t) => {
+pgTest('PgStore audit trail reads in the order of its primary key over a million records', async (t) => {
   const ctx = pgTestContext();
   const routerManager = new RouterManager();
   await routerManager.init();
@@ -167,40 +168,62 @@ pgTest('PgStore audit trail reads forward on its primary key over a million reco
       `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE hypertable_name = $1`,
       [table],
     );
-    // A million writes a second apart over 50 homes and 7 categories each, ids in time order, as a
-    // trail years old: two chunks. Loaded without the trail's other indexes, which a second store's
-    // start then makes again, taking the tables for ones from before versions were recorded.
+    // A million writes a second apart over 50 homes and 7 categories each, ids in time order, all
+    // within the recent days. Loaded without the trail's other indexes, which a second store's start
+    // then makes again, taking the tables for ones from before versions were recorded.
     for (const index of ['uid_idx', 'node_idx', 'path_idx', 'cause_idx']) await ctx.pool.query(`DROP INDEX ${table}_${index}`);
     await ctx.pool.query(`DELETE FROM ${ctx.prefix}_schema WHERE part = 'nodes'`);
+    // The last is now, or the end of the chunk before when the newest is less than a day old: the few
+    // records of a chunk just begun are sorted rather than read by its index.
+    const now = Math.floor(Date.now() / 1000);
+    const intoChunk = now % (7 * 86_400);
+    const start = (intoChunk < 86_400 ? now - intoChunk - 1 : now) - 1_000_000;
     await ctx.pool.query(`
       INSERT INTO ${table} (id, uid, op, node_id, node_type, path)
-      SELECT ${idSql('(1700000000::bigint + g) * 1000', 'g')}, 1000 + g % 50, 'update', ${idSql('0', 'g')},
+      SELECT ${idSql(`(${start}::bigint + g) * 1000`, 'g')}, 1000 + g % 50, 'update', ${idSql('0', 'g')},
              (ARRAY['file', 'position', 'media-region', 'softlink', 'exif'])[1 + (g / 7) % 5],
              '/home/u' || (g % 50) || '/staging/files/c' || (g % 7) || '/batch/f' || g || '.jpg'
       FROM generate_series(1, 1000000) AS g
     `);
     await new PgStore({ pgPool: ctx.pool, name: ctx.prefix }).initialize();
     await ctx.pool.query(`ANALYZE ${table}`);
-    const query = { pathPrefix: '/home/u7/staging/files/c0', after: idOf((1700000000 + 999_000) * 1000, 999_000), nodeTypes: ['file', 'position'], limit: 5000 };
-    const sql = (store as unknown as { auditQuerySql: (q: typeof query) => { text: string; values: unknown[] } }).auditQuerySql(query);
+    const query = { pathPrefix: '/home/u7/staging/files/c0', after: idOf((start + 999_000) * 1000, 999_000), nodeTypes: ['file', 'position'], limit: 5000 };
+    const recent = { since: start * 1000, limit: 100 };
+    const sqlOf = (q: AuditQuery) => (store as unknown as { auditQuerySql: (q: AuditQuery) => { text: string; values: unknown[] } }).auditQuerySql(q);
 
-    const scans = async (explain: string, values: unknown[]) => {
-      const { rows } = await ctx.pool.query(`EXPLAIN (${explain}) ${sql.text}`, values);
+    const plan = async (q: AuditQuery, explain = 'FORMAT JSON') => {
+      const { text, values } = sqlOf(q);
+      const { rows } = await ctx.pool.query(`EXPLAIN (${explain}) ${text}`, explain.startsWith('GENERIC_PLAN') ? [] : values);
       return planNodes((rows[0]['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0].Plan);
     };
+    const sorts = (nodes: Record<string, unknown>[]) => nodes.some((node) => /Sort|Seq Scan/.test(String(node['Node Type'])));
     const onPrimaryKey = (nodes: Record<string, unknown>[]) => {
-      assertEquals(nodes.some((node) => node['Node Type'] === 'Seq Scan'), false);
+      assertEquals(sorts(nodes), false);
       // A chunk's copy of the primary key is named after the table's.
       const scan = nodes.find((node) => String(node['Index Name'] ?? '').endsWith(`${table}_pkey`));
-      assertEquals(/\bid\b\)?(::text)? > /.test(String(scan?.['Index Cond'] ?? '')), true);
+      assertEquals(/\bid\b > /.test(String(scan?.['Index Cond'] ?? '')), true);
     };
 
     await t.step('with its values known', async () => {
-      onPrimaryKey(await scans('FORMAT JSON', sql.values));
+      onPrimaryKey(await plan(query));
     });
 
     await t.step('as a generic plan, as a prepared statement may be planned', async () => {
-      onPrimaryKey(await scans('GENERIC_PLAN, FORMAT JSON', []));
+      onPrimaryKey(await plan(query, 'GENERIC_PLAN, FORMAT JSON'));
+    });
+
+    await t.step('the latest of the recent days, of all, of a user and below a path, without sorting', async () => {
+      for (const narrowed of [{}, { uid: 1007 }, { pathPrefix: '/home/u7' }, { op: 'update' as const }]) {
+        assertEquals([narrowed, sorts(await plan({ ...recent, ...narrowed }))], [narrowed, false]);
+      }
+      const latest = await vfs.audit(ADMIN_ACCESS, { ...recent, limit: 3 });
+      assertEquals(latest.map((r) => r.nodeId), [1_000_000, 999_999, 999_998].map((n) => idOf(0, n)));
+    });
+
+    await t.step('the whole trail: sorted by a filter without an index, else not', async () => {
+      const below = { pathPrefix: '/home/u7', limit: 100 };
+      assertEquals([sorts(await plan(below)), sorts(await plan({ limit: 100 }))], [true, false]);
+      assertEquals(await vfs.audit(ADMIN_ACCESS, below), await vfs.audit(ADMIN_ACCESS, { ...below, ...recent }));
     });
 
     await t.step('answers the records after the id, oldest first', async () => {
@@ -218,11 +241,11 @@ pgTest('PgStore audit trail reads forward on its primary key over a million reco
 
       assertEquals(await vfs.audit(ADMIN_ACCESS, query), before);
       const nodeId = idOf(0, 424_242);
-      assertEquals((await vfs.audit(ADMIN_ACCESS, { nodeId })).map((r) => [r.nodeId, r.timestamp]), [[nodeId, (1700000000 + 424_242) * 1000]]);
+      assertEquals((await vfs.audit(ADMIN_ACCESS, { nodeId })).map((r) => [r.nodeId, r.timestamp]), [[nodeId, (start + 424_242) * 1000]]);
       const nodeIds = Array.from({ length: 500 }, (_, i) => idOf(0, (i + 1) * 1999));
       const together = await vfs.audit(ADMIN_ACCESS, { nodeIds, limit: 1000 });
       assertEquals(together.map((r) => r.nodeId), nodeIds.toReversed());
-      const since = (1700000000 + 500_000) * 1000;
+      const since = (start + 500_000) * 1000;
       const hour = await vfs.audit(ADMIN_ACCESS, { since, until: since + 3_600_000, limit: 5000 });
       assertEquals(hour.length, 3600);
     });

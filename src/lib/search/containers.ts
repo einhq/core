@@ -194,6 +194,8 @@ const CACHE_MS = 60_000;
 
 type Kept = {
   container: string;
+  /** While they are read: the command reading them, whose end ends the read. */
+  owner?: CoreCommand;
   members: Promise<Members>;
   /** Every member's node id, for telling whether an event is about one. */
   ids?: ReadonlySet<NodeId>;
@@ -244,44 +246,63 @@ const cacheFor = (vfs: ModuleVFS): Cache => {
   return cache;
 };
 
-/** `readMembers`, from what is kept when it still holds. */
+/**
+ * `readMembers`, from what is kept when it still holds. A read is tied to the command that began
+ * it; a caller that was waiting on it when that command was interrupted reads for itself.
+ */
 const members = async (cmd: CoreCommand, path: string): Promise<Members> => {
   const cache = cacheFor(cmd.sys.vfs);
   const watched = await cache.watched;
   const key = JSON.stringify([runnerKey(cmd), passedOnKey(cmd), path]);
-  const keptMembers = (): Promise<Members> | undefined => {
+  const keptMembers = (): Kept | undefined => {
     const found = cache.kept.get(key);
     if (!found || Date.now() - found.at > CACHE_MS) return undefined;
     cache.kept.delete(key);
     cache.kept.set(key, found);
-    return found.members;
+    return found;
   };
-  const kept = keptMembers();
-  if (kept) return await kept;
+  /** A read cut short may have come out short rather than failed: a command ended by force is denied its reads. */
+  const read = async (command: MembersCommand | undefined): Promise<Members> => {
+    const found = await readMembers(cmd, path, command);
+    if (cmd.interrupted) throw new Error('interrupted');
+    return found;
+  };
+  /** Read them, for whoever asks meanwhile too. */
+  const begin = (command: MembersCommand | undefined): Kept => {
+    const entry: Kept = { container: path, owner: cmd, members: read(command), at: Date.now() };
+    cache.kept.delete(key);
+    cache.kept.set(key, entry);
+    while (cache.kept.size > CACHE_SIZE) cache.kept.delete(cache.kept.keys().next().value!);
+    // Before any caller waits on it, so that none finds a failed read kept.
+    entry.members.then(({ candidates }) => {
+      entry.owner = undefined;
+      entry.ids = new Set(candidates.flatMap((candidate) => candidate.id ?? candidate.node?.id ?? []));
+    }, () => {
+      if (cache.kept.get(key) === entry) cache.kept.delete(key);
+    });
+    return entry;
+  };
 
-  let type: string;
-  try {
-    type = (await cmd.sys.vfs.get(cmd.access, path)).type;
-  } catch {
-    return NO_MEMBERS;
-  }
-  const command = await membersCommandFor(cmd, type);
-  if (!watched || (command && command.sharedPath === undefined)) return await readMembers(cmd, path, command);
-  // Another search may have begun reading it meanwhile.
-  const begun = keptMembers();
-  if (begun) return await begun;
-
-  const entry: Kept = { container: path, members: readMembers(cmd, path, command), at: Date.now() };
-  cache.kept.delete(key);
-  cache.kept.set(key, entry);
-  while (cache.kept.size > CACHE_SIZE) cache.kept.delete(cache.kept.keys().next().value!);
-  try {
-    const read = await entry.members;
-    entry.ids = new Set(read.candidates.flatMap((candidate) => candidate.id ?? candidate.node?.id ?? []));
-    return read;
-  } catch (error) {
-    if (cache.kept.get(key) === entry) cache.kept.delete(key);
-    throw error;
+  for (;;) {
+    let entry = keptMembers();
+    if (!entry) {
+      let type: string;
+      try {
+        type = (await cmd.sys.vfs.get(cmd.access, path)).type;
+      } catch {
+        return NO_MEMBERS;
+      }
+      const command = await membersCommandFor(cmd, type);
+      if (!watched || (command && command.sharedPath === undefined)) return await readMembers(cmd, path, command);
+      // Another search may have begun reading it meanwhile.
+      entry = keptMembers() ?? begin(command);
+    }
+    const { owner } = entry;
+    try {
+      return await entry.members;
+    } catch (error) {
+      if (owner === cmd || !owner?.interrupted || cmd.interrupted) throw error;
+    }
   }
 };
 

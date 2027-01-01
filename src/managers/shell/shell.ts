@@ -2648,10 +2648,8 @@ export class Shell implements TtyIf {
     if (job.detached) {
       await this.writeJobStatus(job, join(JOBS_LOG_BASE, job.pid));
     }
-    await this.detachFd(job.outFd);
-    await this.detachFd(job.errFd);
-    await this.config.bufferManager.delete(job.outId).catch(() => {});
-    await this.config.bufferManager.delete(job.errId).catch(() => {});
+    await this.removeJobFd(job.outFd);
+    await this.removeJobFd(job.errFd);
     this.forwards.delete(job.outId);
     this.forwards.delete(job.errId);
     this.hostJobs.delete(job.pid);
@@ -2726,11 +2724,13 @@ export class Shell implements TtyIf {
     }
   }
 
-  /** Close a shell fd handle and forget it, WITHOUT deleting the backing buffer. */
-  private async detachFd(fd: string): Promise<void> {
+  /** Close an output fd of a finished job, delete its buffer, and forget it. */
+  private async removeJobFd(fd: string): Promise<void> {
     const entry = this.fdMap.get(fd);
     if (entry) {
       await entry.handle.close().catch(() => {});
+      // While the fd is still taken: the next pipe to get its number has a buffer of the same name.
+      await this.config.bufferManager.delete(entry.id).catch(() => {});
       this.fdMap.delete(fd);
       this.fdReadBuffers.delete(fd);
     }
@@ -2771,7 +2771,7 @@ export class Shell implements TtyIf {
    * NOT the job table: disowning a job takes it out of that, which is what
    * disowning it means. `detachedFds` is the bookkeeping that actually spans the
    * job's life — `detachJob` adds its two fds, `reapJob` removes them via
-   * `detachFd` when the command exits — so it is non-empty exactly while a
+   * `removeJobFd` when the command exits — so it is non-empty exactly while a
    * detached job of this shell is still going.
    *
    * `close()` deliberately keeps such a job alive: it skips detached commands
@@ -3243,12 +3243,21 @@ export class Shell implements TtyIf {
   /** Open an existing VFS path as a file descriptor. */
   async fdOpen(ctx: ExecContextIf, path: string, mode: string, fd?: string): Promise<string> {
     await this.assertNotRefusedGuest();
-    fd = fd ?? this.getFreeFdNumber();
     const abspath = resolve(ctx.getCwd(), path);
+    const reserved = fd === undefined;
+    fd ??= this.getFreeFdNumber();
+    // Reserved before the await, so what is opened meanwhile gets another number.
+    if (reserved) this.fdMap.set(fd, null);
 
-    const handle = await this.config.vfs.open(this.accessIn(ctx), abspath, {
-      mode: mode as 'r' | 'r+' | 'w+' | 'a+',
-    });
+    let handle: ResourceHandleIf;
+    try {
+      handle = await this.config.vfs.open(this.accessIn(ctx), abspath, {
+        mode: mode as 'r' | 'r+' | 'w+' | 'a+',
+      });
+    } catch (error) {
+      if (reserved) this.fdMap.delete(fd);
+      throw error;
+    }
     if (mode !== 'r' && abspath !== NULL_DEVICE) scriptRunOf(ctx).onWrite?.();
 
     this.fdMap.set(fd, { handle, id: abspath, jobs: jobScope.getStore() });

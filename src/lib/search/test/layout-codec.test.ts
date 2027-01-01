@@ -1,4 +1,5 @@
 import { assert, assertEquals } from '@std/assert';
+import { isMoving } from '../../api/renditions.ts';
 import { buildLayoutResponse, encodeLayoutIndex, SEARCH_LAYOUT_MAX_JSON_BYTES } from '../layout.ts';
 
 const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -123,4 +124,21 @@ Deno.test('renditions travel as a list beside the rows, and only when asked for'
 
   const plain = encodeLayoutIndex([item('a.jpg'), item('b.jpg')]);
   assertEquals('derivatives' in plain, false);
+});
+
+Deno.test('the pictures that move are named by their rows, and only when there are any', () => {
+  const item = (name: string, animated?: boolean) => ({ path: `/a/${name}`, name, kind: 'photo' as const, mimetype: 'image/webp', ownership: OWNERSHIP, animated });
+
+  const some = encodeLayoutIndex([item('a.webp'), item('b.webp', true), item('c.webp', false), item('d.webp', true)]);
+  assertEquals(some.animated, [1, 3]);
+  assertEquals('animated' in encodeLayoutIndex([item('a.webp'), item('b.webp', false)]), false);
+});
+
+Deno.test('an animated picture does not move while a version is shown in its place', () => {
+  assertEquals([isMoving({ animated: true }), isMoving({ animated: true, shown: 'versions/restored-1.png' }), isMoving({}), isMoving({ animated: null })], [
+    true,
+    false,
+    false,
+    false,
+  ]);
 });

@@ -23,6 +23,8 @@ export type LayoutIndexItem = {
   stackCount?: number;
   /** Pixel aspect ratio of the stored raster; only an anamorphic video carries one. */
   sar?: number;
+  /** Set on a picture that moves (`isMoving`). */
+  animated?: boolean;
   /** Who may change the file. */
   ownership: NodeOwnership;
   /** It has its own access (`access-set --pin`), which a change to a folder above does not reach. */
@@ -77,6 +79,11 @@ export type SearchLayoutIndex = {
    * the rows, since only an answer that was asked for it carries it.
    */
   derivatives?: number[];
+  /**
+   * The positions of the rows whose picture moves (`isMoving`); absent when none does.
+   * They are few in any container, so they are named here rather than given a column of every row.
+   */
+  animated?: number[];
 };
 
 export type SearchLayoutResponse = {
@@ -119,6 +126,8 @@ export type SearchHit = {
   /** Pixel aspect ratio of that raster; only an anamorphic video carries one. */
   sar?: number;
   duration?: number;
+  /** Present on a picture that moves: an animated GIF, PNG or WebP. */
+  animated?: true;
   stackCount?: number;
   description?: string;
   /** With `--fields cover`: the path of its cover picture, when it has one the caller may read. */

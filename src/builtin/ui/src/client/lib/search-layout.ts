@@ -16,6 +16,7 @@ type DecodedLayoutItem = {
   duration?: number;
   stackCount?: number;
   sar?: number;
+  animated?: true;
   ownership: NodeOwnership;
   pinned?: true;
   /** Present only when the layout was asked for it (`--fields derivatives`). */
@@ -28,9 +29,11 @@ const positive = (value: number): number | undefined => value > 0 ? value : unde
 
 /**
  * The rows of a compact layout as items. A trailing column the decoder does not know is ignored,
- * and `derivatives`, the list beside the rows, sets `hasDerivatives` when the answer carries it.
+ * and of the lists beside the rows `derivatives` sets `hasDerivatives` when the answer carries it,
+ * and `animated` marks the rows it names.
  */
 export function decodeSearchLayout(index: SearchLayoutIndex): DecodedLayoutItem[] {
+  const animated = new Set(index.animated);
   return index.items.map((row, position) => {
     const [pathDir, basename, memberDir, memberName, displayName, kindCode, mimetypeIndex, takenAt, width, height, angle, duration, stackCount, sar, ownershipIndex, pinned] =
       row;
@@ -64,6 +67,7 @@ export function decodeSearchLayout(index: SearchLayoutIndex): DecodedLayoutItem[
       sar: positive(sar),
       ownership,
       pinned: pinned === 1 || undefined,
+      ...(animated.has(position) ? { animated: true as const } : {}),
       ...(index.derivatives ? { hasDerivatives: index.derivatives[position] === 1 } : {}),
     };
   });

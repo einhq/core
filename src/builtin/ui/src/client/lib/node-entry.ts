@@ -55,6 +55,10 @@ export type NodeChildEntry = {
       angle?: number;
       /** Pixel aspect ratio of that raster; only an anamorphic video carries one. */
       sar?: number;
+      /** A picture that moves: an animated GIF, PNG or WebP. */
+      animated?: boolean;
+      /** The version shown in the file's place, by its path under it. */
+      shown?: string;
       /** Set by `access-set --pin`: the node has its own access. */
       accessPinned?: boolean;
     };

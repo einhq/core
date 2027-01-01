@@ -140,6 +140,9 @@ const AUDIT_CHUNK = '7 days';
 /** How much later than its writes a decision's id may be, by a clock set back meanwhile. */
 const DECISION_CLOCK_SLACK_MS = 3_600_000;
 
+/** How much older than the recent days a read may start and still count as within them: it was asked for a moment ago. */
+const AUDIT_RECENT_SLACK_MS = 3_600_000;
+
 /** The function that reads a `uuid`-kept ULID's time: the audit trail's partitioning function. */
 const ULID_TIME_FN = 'ein_ulid_time';
 
@@ -2923,6 +2926,23 @@ export class PgStore implements NodeStore {
   }
 
   /**
+   * Whether `query` may read compressed chunks by a filter that may match few records or none, and
+   * is to be sorted for it. The planner has no statistics on a compressed chunk, takes the `LIMIT` to
+   * be filled there, and in the order of the primary key walks that of every other chunk, one at a
+   * time, where for a sort it uses several workers, or the index on `node_id` for a list of nodes.
+   * A filter that matches much pays for it: all its records are sorted for the first `LIMIT`.
+   */
+  private auditSorts(query: AuditQuery): boolean {
+    if ([query.id, query.nodeId, query.cause, query.decision].some((v) => v !== undefined)) return false;
+
+    const from = Math.max(query.since ?? 0, query.after !== undefined ? uuidTime(ulidToUuid(query.after)) : 0);
+    if (from >= Date.now() - AUDIT_RECENT_DAYS * 86_400_000 - AUDIT_RECENT_SLACK_MS) return false;
+
+    return [query.op, query.nodeTypes, query.nodeIds].some((v) => v !== undefined) || query.pipeline === true ||
+      (query.pathPrefix !== undefined && query.pathPrefix !== '/') || (query.sid?.startsWith(PIPELINE_SID_PREFIX) ?? false);
+  }
+
+  /**
    * The statement `queryAudit` runs for `query`. Times are ranges of the primary key, whose ids
    * carry them, so a read of the recent days never opens an older chunk.
    */
@@ -2964,12 +2984,16 @@ export class PgStore implements NodeStore {
       where.push(`(path = ${exact} OR path LIKE ${below} OR from_path = ${exact} OR from_path LIKE ${below})`);
     }
 
+    // The table's column, which its indexes are in the order of: a bare `id` is the answer's text. The
+    // text sorts the same, and is how to ask for a sort.
+    const order = `${this.auditTable}.id${this.auditSorts(query) ? '::text' : ''}`;
+
     return {
       text: `
         SELECT id::text, uid, sid, cause::text, decision::text, op, node_id::text, node_type, path, from_path, attrs, props
         FROM ${this.auditTable}
         ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY id ${query.after !== undefined ? 'ASC' : 'DESC'}
+        ORDER BY ${order} ${query.after !== undefined ? 'ASC' : 'DESC'}
         LIMIT ${param(query.limit ?? 100)}
       `,
       values,

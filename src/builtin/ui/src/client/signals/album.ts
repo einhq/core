@@ -61,6 +61,8 @@ export type MediaItem = {
   /** The instant it sorts by, `YYYY-MM-DDTHH:MM:SSZ`. Only the map's cursor needs it. */
   takenAtUtc?: string;
   duration?: number;
+  /** The picture moves, as an animated GIF, PNG or WebP does; its renditions are stills. */
+  animated?: boolean;
   /** Stored raster dimensions — pre-rotation. Use `displayAspect()` to get the display frame. */
   width?: number;
   height?: number;

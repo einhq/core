@@ -1,3 +1,4 @@
+import { isMoving } from '@ein/api';
 import { Alert } from '@mantine/core';
 import { IconAlertTriangle, IconLock } from '@tabler/icons-react';
 import { useSignals } from '@preact/signals-react/runtime';
@@ -171,6 +172,7 @@ export function NodeListing(
           sar: attrs.sar,
           angle: attrs.angle,
           duration: attrs.duration,
+          animated: isMoving(attrs),
           hasDerivatives: hasRenditions(sibling),
           takenAt: toMillis(sibling.node.props.modtime?.timestamp) !== undefined ? new Date(toMillis(sibling.node.props.modtime.timestamp)!).toISOString() : undefined,
         });

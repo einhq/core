@@ -369,6 +369,16 @@ not, and `--record`, `--cause` and `--sid` are as cheap; a read in time order (n
 reads the last `AUDIT_RECENT_DAYS` unless given `--all`, a time range, or a record, node, session
 or cause to find, and the dashboard's Activity tab asks for older changes with a button.
 
+**The order.** A read is ordered by the table's `id` column, so the latest hundred are read off the
+end of an index without a sort. The exception (`auditSorts` in `src/stores/pg/index.ts`) is a read
+that reaches past the recent days with a filter that may match few records: a path, an operation,
+node types, a pipeline run's `sid`, a list of nodes. The planner has no statistics on a compressed
+chunk and takes the limit to be filled there, so it would walk the primary key of every recent
+chunk, one at a time, for records that may be few or none: four times as long on a long trail as
+several workers that find them all and sort them. Such a read is ordered by the id's text, which
+is the same order and has no index. A filter that matches much pays for it, since all its records
+are sorted for the first hundred; within the recent days it does not.
+
 **Reading forward.** A query reads newest first; with `after: <id>` (`audit --after`) it reads the
 records after that id, oldest first, so a reader follows the trail by passing the last id it read,
 and `nodeTypes` (`--type`, repeatable) narrows it to writes to nodes of those types. In

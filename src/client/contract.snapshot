@@ -1,4 +1,4 @@
-MODULE_API_VERSION 0.16.85
+MODULE_API_VERSION 0.16.86
 src/builtin/ui/src/client/components/mod.ts ACTIVE_MARKER_COLOR 20d3d194e263
 src/builtin/ui/src/client/components/mod.ts AccessButton 4f19e13110f0 @signature=1d2a9597ec9f,compact=4f773ab7d126,link=232b5800650e,menuItem=d77e626c46f3,path=aa6112178522
 src/builtin/ui/src/client/components/mod.ts AccessButtonProps 6e841f98ea8f compact=e70f833226c2,link=26c56fe30087,menuItem=dd2d3e7ebb8a,path=3fd20668ef6e
@@ -540,7 +540,7 @@ src/builtin/ui/src/client/lib/mod.ts MONTHS d21685b85d62
 src/builtin/ui/src/client/lib/mod.ts MapPosition e8d338bbca9c lat=ab04728f0de4,lng=7ef8fe750a12,zoom=6b5199a70b3c
 src/builtin/ui/src/client/lib/mod.ts MediaDragPayload a801be0d0572 count=56355d434a33,except=305cdc494fbd,files=8f4cf1e75865,groups=5a5a9e593ea2,label=af04505f402e
 src/builtin/ui/src/client/lib/mod.ts MediaKindFilter edcc7cf95c20 kinds=e1b16f49a61b,label=af04505f402e,value=5647ee15e4bf
-src/builtin/ui/src/client/lib/mod.ts MediaRef 6345595e65ec angle=52c82d269c12,atSeconds=bf3de232cfcd,duration=b84d0f7db628,hasDerivatives=df766730f247,height=64579e3c11b3,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=c67d65ad40bc,ownership=31113890f47e,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,score=38db802af810,stackAlbumPath=14882f77a783,stackCount=a48b3d338e26,takenAt=b8695a78b354,type=3552eaad6859,version=b3cf6f09d5d6,width=a3309c29fc2e
+src/builtin/ui/src/client/lib/mod.ts MediaRef f5e0975ba2e7 angle=52c82d269c12,animated=adceff4e5c5d,atSeconds=bf3de232cfcd,duration=b84d0f7db628,hasDerivatives=df766730f247,height=64579e3c11b3,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=c67d65ad40bc,ownership=31113890f47e,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,score=38db802af810,stackAlbumPath=14882f77a783,stackCount=a48b3d338e26,takenAt=b8695a78b354,type=3552eaad6859,version=b3cf6f09d5d6,width=a3309c29fc2e
 src/builtin/ui/src/client/lib/mod.ts MediaSet 02c9980f67f0 items=b1f3f404c850,truncated=ee81b8046300
 src/builtin/ui/src/client/lib/mod.ts Mention fe99286e3e05 kind=c9d048d9063b,label=af04505f402e,value=5647ee15e4bf
 src/builtin/ui/src/client/lib/mod.ts MentionChoices b7afc323804c
@@ -554,7 +554,7 @@ src/builtin/ui/src/client/lib/mod.ts NaturalQueryParse 2cba101662d7
 src/builtin/ui/src/client/lib/mod.ts NaturalSubjectMatch 41f4cd8bf913 name=6d0c36381511,ref=5bab60719c93
 src/builtin/ui/src/client/lib/mod.ts NaturalSubjectRef 44c43fbe16c1 kind=9089229b6341,matches=6a5ed2aefd94,name=6d0c36381511,ref=08ef4293e8f1
 src/builtin/ui/src/client/lib/mod.ts NodeAccessProps 422dbc6dc047
-src/builtin/ui/src/client/lib/mod.ts NodeChildEntry 070d8db9dbf1 childCount=6c573ebdd234,children=f8e92bbbdefc,name=6d0c36381511,node=f7621c5cdb02
+src/builtin/ui/src/client/lib/mod.ts NodeChildEntry 5ebe173bce75 childCount=6c573ebdd234,children=f8e92bbbdefc,name=6d0c36381511,node=715a3156f7df
 src/builtin/ui/src/client/lib/mod.ts NodeKindStyle baf16db63d42
 src/builtin/ui/src/client/lib/mod.ts NodeOwnership d79930fe4006 acl=7168135aef88,adminsWrite=115c98f632b5,gid=65495816f804,mode=63788613056a,uid=d8def3ee020e
 src/builtin/ui/src/client/lib/mod.ts NodeSocketMode 10961f3ed64c
@@ -811,7 +811,7 @@ src/builtin/ui/src/client/signals/mod.ts MapLayerEntry 511844967ead admin=e5caa4
 src/builtin/ui/src/client/signals/mod.ts MapLayerParams 7b44b7baa96f properties=5a8518104110,type=b3bf6b898adc
 src/builtin/ui/src/client/signals/mod.ts MapStyleEntry fb76977800f7 admin=e5caa4ef7900,id=752fa5797ebe,label=af04505f402e,order=9df61d05787c,signedIn=b687c9e9fe67,tiles=08d2b1009995
 src/builtin/ui/src/client/signals/mod.ts MapTiles 558d490a5354 options=77d2e2b4851e,url=53273d06d6ef
-src/builtin/ui/src/client/signals/mod.ts MediaItem db3171145999 angle=52c82d269c12,atSeconds=bf3de232cfcd,birthtime=4802331e0bcd,duration=b84d0f7db628,fullUrl=b1f7335d213f,hasDerivatives=e3a4d73c8159,height=64579e3c11b3,id=752fa5797ebe,memberPath=c769fc41a1c3,mimetype=2ec7255a33f0,modtime=ae463ff9ff07,name=6d0c36381511,ownership=31113890f47e,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,score=38db802af810,size=113664008cf4,srcSet=7d84880fde1a,stackAlbumPath=14882f77a783,stackCount=a48b3d338e26,takenAt=b8695a78b354,takenAtUtc=3fe822674626,thumbnailUrl=c1f1b6a79c15,type=cb4790a94b86,version=b3cf6f09d5d6,width=a3309c29fc2e
+src/builtin/ui/src/client/signals/mod.ts MediaItem 919fd0673239 angle=52c82d269c12,animated=adceff4e5c5d,atSeconds=bf3de232cfcd,birthtime=4802331e0bcd,duration=b84d0f7db628,fullUrl=b1f7335d213f,hasDerivatives=e3a4d73c8159,height=64579e3c11b3,id=752fa5797ebe,memberPath=c769fc41a1c3,mimetype=2ec7255a33f0,modtime=ae463ff9ff07,name=6d0c36381511,ownership=31113890f47e,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,score=38db802af810,size=113664008cf4,srcSet=7d84880fde1a,stackAlbumPath=14882f77a783,stackCount=a48b3d338e26,takenAt=b8695a78b354,takenAtUtc=3fe822674626,thumbnailUrl=c1f1b6a79c15,type=cb4790a94b86,version=b3cf6f09d5d6,width=a3309c29fc2e
 src/builtin/ui/src/client/signals/mod.ts ModuleBundle 3f0e805f01d6 routes=78944a85e918
 src/builtin/ui/src/client/signals/mod.ts NavAction 6c7a1062f716
 src/builtin/ui/src/client/signals/mod.ts NavLink cf3102c626bd action=68c26a409dee,admin=e5caa4ef7900,app=89b81e632347,group=2806eb133ee6,icon=eb7e26df3843,id=752fa5797ebe,label=af04505f402e,list=1b94793b875b,order=9df61d05787c,parent=d217e570083e,place=b5cacb44418e,section=ede3e1b4dbdf,shortcut=87b618b42738,signedIn=b687c9e9fe67,to=bd9c65f3bbc6,writes=b9f6af3816af
@@ -1444,7 +1444,7 @@ src/lib/api/mod.ts InstanceStatus 928a9b0ac247
 src/lib/api/mod.ts Kind 86e54873a4c8
 src/lib/api/mod.ts LabelEntry f85f3d65fd96 count=56355d434a33,label=af04505f402e
 src/lib/api/mod.ts LanguageModelReply a5936966caae content=ce725f60e741,model=aabffaa2e880
-src/lib/api/mod.ts LayoutIndexItem bcb73da0928f angle=52c82d269c12,duration=b84d0f7db628,hasDerivatives=df766730f247,height=64579e3c11b3,kind=9ad95c4075ee,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,stackCount=a48b3d338e26,takenAt=b8695a78b354,width=a3309c29fc2e
+src/lib/api/mod.ts LayoutIndexItem af76c1e3db6f angle=52c82d269c12,animated=adceff4e5c5d,duration=b84d0f7db628,hasDerivatives=df766730f247,height=64579e3c11b3,kind=9ad95c4075ee,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=32304c8f670c,sar=abb483ae5649,stackCount=a48b3d338e26,takenAt=b8695a78b354,width=a3309c29fc2e
 src/lib/api/mod.ts LayoutIndexRow d5c143b5de14
 src/lib/api/mod.ts LayoutMediaKind 841bbd2055f9
 src/lib/api/mod.ts LayoutNode 656ed66fa4e7 id=752fa5797ebe,pos=20f638fe72e4,targets=fc791bb289dd
@@ -1533,8 +1533,8 @@ src/lib/api/mod.ts SearchAppliedFilters cfde77386aae creator=47956d2275eb,dateFr
 src/lib/api/mod.ts SearchChannel 22cbcb8afd75
 src/lib/api/mod.ts SearchFacetsResponse 5bfe9e866f5d days=7778bb379c1a,kinds=e84a0e44e45e,labels=2f7739fad6be,months=5576981f5691,range=593b85884ea6,total=08c7a0b849b7,truncated=ee81b8046300,years=d281e1971a11
 src/lib/api/mod.ts SearchGroupsResponse 3736e9f13a20 groups=46f0d5c7f01a,total=08c7a0b849b7,truncated=ee81b8046300,unnamed=216882d06403
-src/lib/api/mod.ts SearchHit 1a9975934b73 angle=52c82d269c12,atSeconds=bf3de232cfcd,attrs=fcce3e31f70a,channels=7c803929435f,cover=0d491af9ce27,description=644be3c4d4da,duration=b84d0f7db628,height=64579e3c11b3,kind=9e5483e11be8,lat=ab4c5d50f8b6,lng=0a6aadc0f5f5,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=cb5f1a01588a,sar=abb483ae5649,score=cdcc05f75100,stackCount=a48b3d338e26,takenAt=b8695a78b354,takenAtUtc=3fe822674626,type=e22be5ee8605,width=a3309c29fc2e
-src/lib/api/mod.ts SearchLayoutIndex 50662f235bc7 derivatives=0a2f122f2f7c,directories=63ce1b38aa22,items=3bbf1c788777,mimetypes=1b24a6c77511,ownerships=677a3f30a82d
+src/lib/api/mod.ts SearchHit 52a9a8814c31 angle=52c82d269c12,animated=d0fb859c22a2,atSeconds=bf3de232cfcd,attrs=fcce3e31f70a,channels=7c803929435f,cover=0d491af9ce27,description=644be3c4d4da,duration=b84d0f7db628,height=64579e3c11b3,kind=9e5483e11be8,lat=ab4c5d50f8b6,lng=0a6aadc0f5f5,memberPath=c769fc41a1c3,mimetype=fc3dc85c3380,name=6d0c36381511,ownership=422e1253f570,path=3fd20668ef6e,pinned=cb5f1a01588a,sar=abb483ae5649,score=cdcc05f75100,stackCount=a48b3d338e26,takenAt=b8695a78b354,takenAtUtc=3fe822674626,type=e22be5ee8605,width=a3309c29fc2e
+src/lib/api/mod.ts SearchLayoutIndex cc9e0d9447b4 animated=2aa29f4443b3,derivatives=0a2f122f2f7c,directories=63ce1b38aa22,items=3bbf1c788777,mimetypes=1b24a6c77511,ownerships=677a3f30a82d
 src/lib/api/mod.ts SearchLayoutResponse 5aa47bca3bf5 cursor=ea0642ec645f,layout=53d0bddc4fd4,offset=e51b9b3a3b8c,truncated=ee81b8046300
 src/lib/api/mod.ts SearchParse e71fc40b4247 explain=7962ee27d136,from=c8d7e716465d,kinds=47ee7f719d18,region=8eaaaaa7bb8c,source=98745be73276,subjects=3a85fef00f7c,text=d5eca4c0c5b1,to=469da67de6e1,unresolved=72f07d08e616
 src/lib/api/mod.ts SearchParseRegion bd9279925f7b east=fb4ff6c4ec0a,north=31b6f63818f1,shape=0c8f4a5251c2,south=0330942ce773,west=21744fa5482d
@@ -1621,6 +1621,7 @@ src/lib/api/mod.ts eventTypeMatches 8fe67ce03939 0|336e2b46aff6=336e2b46aff6,1|3
 src/lib/api/mod.ts formatMapPosition 6411ace7cb7e @signature=3c25de43980a,lat=f88610f620ca,lng=3cc1e6818449,zoom=02225d9982f8
 src/lib/api/mod.ts imageFileName 7e0567f4ff80 0|f589a205c44e=f589a205c44e,@signature=9d83176318dc
 src/lib/api/mod.ts imageRolesOf ac4bcb3a58c7 0|977ba9cc86f9=977ba9cc86f9,1|c12042931487=c12042931487,2|23aca61e80e8=23aca61e80e8,@signature=d88c7bba200c
+src/lib/api/mod.ts isMoving 3e9d5a092367 0|1e31209aec0d=1e31209aec0d,@signature=c76529cf4f9a
 src/lib/api/mod.ts loopWires 708f93e465b6
 src/lib/api/mod.ts normalizeEmail d358c7df85e2 0|336e2b46aff6=336e2b46aff6,@signature=c9279ae3a117
 src/lib/api/mod.ts parseMapPosition 0819bb18ada3 0|336e2b46aff6=336e2b46aff6,@signature=25a0c6dc71cd

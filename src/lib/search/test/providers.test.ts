@@ -5,6 +5,7 @@
  */
 
 import { assertEquals, assertStringIncludes } from '@std/assert';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ADMIN_ACCESS } from '../../access/mod.ts';
 import { MOD_PATH } from '../../paths.ts';
 import { createTestContext, testCommands } from '../../../testing/mod.ts';
@@ -222,6 +223,44 @@ export default run;
         assertStringIncludes(await eve.execString(`${path}; ${fake}\n${under}`), 'asked for /opt/held');
         assertStringIncludes(await other.execString(`${path}\n${under}`), 'asked for /opt/held');
       } finally {
+        other.close();
+      }
+    });
+    await t.step("a caller whose shell closes while a container is read takes no other caller's answer along", async () => {
+      const first = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      const other = await testCtx.server.createShellClient({ username: 'eve', password: 'hunter2' });
+      try {
+        const bin = `${MOD_PATH}/slow/bin`;
+        await write(
+          `${bin}/members-directory`,
+          `#!ts
+let runs = 0;
+const run = async (cmd) => {
+  if (++runs === 1) {
+    await cmd.sys.vfs.create({ uid: 0, gid: 0 }, 'directory', '/tmp', 'slow-began', {});
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  await cmd.writeLn('{"members":[],"truncated":false}');
+  return 0;
+};
+run.spec = { name: 'members-directory', effect: 'read', description: 'slow at first', args: [{ name: 'path', type: 'string' }] };
+export default run;
+`,
+        );
+        await cmd.shouldSucceed('mkdir -p /opt/slow && chmod 755 /opt/slow');
+        const line = `PATH=$PATH:${bin}\nsearch --under /opt/slow 2>&1; echo "st=$?"`;
+        const left = first.execString(line).catch(() => '');
+        for (let i = 0; i < 1000 && !await vfs.exists(ADMIN_ACCESS, '/tmp/slow-began'); i++) await delay(10);
+        assertEquals(await vfs.exists(ADMIN_ACCESS, '/tmp/slow-began'), true);
+        const waiting = other.execString(line);
+        await delay(300);
+        first.close();
+        const out = await waiting;
+        assertEquals(out.includes('members-directory:'), false, out);
+        assertStringIncludes(out, 'st=0');
+        await left;
+      } finally {
+        first.close();
         other.close();
       }
     });
