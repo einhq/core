@@ -184,6 +184,10 @@ export class Expansion {
  * are (size, sha256, mimetype), as an upload records them, and what `opts` says. A file this call
  * created and could not fill is removed again, so a later run does not take a part for the whole.
  *
+ * The bytes and the file's name are on the disk itself when this returns, and before a sha256 is
+ * recorded, so what they came from may then be removed, also by a later run that finds the file
+ * whole. A disk that does not take them is an error.
+ *
  * @returns the bytes written
  */
 export const writeStream = async (
@@ -218,6 +222,7 @@ export const writeStream = async (
         throw error;
       }
       await stored;
+      await fh.sync();
     } finally {
       await fh.close();
     }

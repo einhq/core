@@ -11,7 +11,7 @@
 export type LanguageModelReply = { content: string; model?: string };
 
 /**
- * `<command> [--role query|document] [--timeout <s>] <text>...`: a vector per text, in order, and
+ * `<command> [--role query|document] [--timeout <s>] [--] <text>...`: a vector per text, in order, and
  * the model that made them — two models' vectors are not comparable. `<command> --model` answers
  * the model alone, with no vectors.
  */

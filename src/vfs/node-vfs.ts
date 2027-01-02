@@ -768,6 +768,22 @@ export interface NodeVFS extends ModuleVFS {
   moveToTier(access: Access, ref: NodeReference, to: FileTier, opts?: NodeResolveOptions & MoveToTierOptions): Promise<MovedToTier>;
 
   /**
+   * Have the node of a file whose bytes are not on the tier it names, as after a database was restored from
+   * before they were moved, name the other of the safe and the volatile tier, where they are. They have the
+   * length the node has, and its hash when it has one, and stay where they are. A file with nothing on its own tier and other bytes there is an
+   * error, and a `NodeBytesHeldError` one that is being written. An administrator's.
+   *
+   * @param opts.dryRun Only look where the bytes are, and compare them
+   * @param opts.id The file it is to be: another one that has taken its path is an error
+   * @returns the tier the bytes are on; undefined when that is the one the node names, or neither
+   */
+  recordTier(
+    access: Access,
+    ref: NodeReference,
+    opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId },
+  ): Promise<'safe' | 'volatile' | undefined>;
+
+  /**
    * The files on the safe tier that no node has, in no order: those that came after the dump a database
    * was restored from. One whose node was deleted, and whose bytes are yet to go, is not among them. An
    * administrator's.

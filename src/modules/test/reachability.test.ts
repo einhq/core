@@ -23,7 +23,10 @@ const ALLOWED_FILES: Record<string, string> = {
  * module's entry counts only where the module is checked out.
  */
 const GAMES_KIT = 'the games kit that game modules outside EiN build on (doom, quake, duke3d, retro, craft)';
+const FILMS = 'the media service for a provider of films outside EiN (cinema-files)';
 const ALLOWED_EXPORTS: Record<string, string> = {
+  'modules/ems/lib/client.ts: videoCopy': `${FILMS}: a film's picture passed on as it is`,
+  'modules/ems/lib/client.ts: videoSubtitles': `${FILMS}: the subtitles in a film`,
   'modules/games/lib/cover.ts: keepCover': `${GAMES_KIT}: a module's list command makes and keeps each game's cover with it`,
   'modules/games/lib/png.ts: encodePng': `${GAMES_KIT}: a module encodes a game's title picture as its cover with it`,
   'modules/games/ui/adapter.ts: GameDialog': `${GAMES_KIT}: a module's dialog of its own for a game, an entry of its page's menu`,
@@ -37,8 +40,11 @@ const ALLOWED_EXPORTS: Record<string, string> = {
 /** Files of the games kit that are its interface alone, so every export of theirs is for the game modules outside EiN. */
 const GAMES_KIT_FILES = ['modules/games/lib/offers.ts', 'modules/games/lib/wasm-server.ts', 'modules/games/ui/keyboard.tsx', 'modules/games/ui/key-names.ts'];
 
-/** Files whose exports are a published interface, so every one counts as used: the module contract, and the games kit's own files. */
-const CONTRACT = new Set([...CONTRACT_ENTRIES, 'src/client/testing.ts', ...GAMES_KIT_FILES].map((path) => join(REPO_ROOT, path)));
+/** What a provider of films outside EiN builds on: the types of its answers, its commands and its pages. */
+const CINEMA_KIT_FILES = ['modules/cinema/lib/api.ts', 'modules/cinema/lib/provider.ts', 'modules/cinema/ui/provider.ts'];
+
+/** Files whose exports are a published interface, so every one counts as used: the module contract, and the kits' own files. */
+const CONTRACT = new Set([...CONTRACT_ENTRIES, 'src/client/testing.ts', ...GAMES_KIT_FILES, ...CINEMA_KIT_FILES].map((path) => join(REPO_ROOT, path)));
 
 const graph = await sourceGraph();
 
@@ -62,8 +68,10 @@ Deno.test('every export of a reached file is used', () => {
   const offenders = found
     .filter(({ path, name }) => !Object.hasOwn(ALLOWED_EXPORTS, `${path}: ${name}`))
     .map(({ path, name, fix }) => `${path}: ${name} — ${fix === 'unexport' ? 'only its own file uses it; drop the export' : 'nothing uses it but tests; delete it'}`);
+  /** Used where such a provider is checked out, and nowhere else. */
+  const isElsewhere = (key: string) => ALLOWED_EXPORTS[key].startsWith(FILMS);
   const present = (key: string) => graph.sources.includes(join(REPO_ROOT, key.slice(0, key.indexOf(': '))));
-  const stale = Object.keys(ALLOWED_EXPORTS).filter((key) => present(key) && !found.some(({ path, name }) => `${path}: ${name}` === key));
+  const stale = Object.keys(ALLOWED_EXPORTS).filter((key) => present(key) && !isElsewhere(key) && !found.some(({ path, name }) => `${path}: ${name}` === key));
 
   assertEquals(offenders, [], `unused exports; fix them, or allow one in ALLOWED_EXPORTS with a reason:\n  ${offenders.join('\n  ')}`);
   assertEquals(stale, [], `ALLOWED_EXPORTS lists exports that are used or gone:\n  ${stale.join('\n  ')}`);

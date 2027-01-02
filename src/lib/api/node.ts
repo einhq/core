@@ -92,7 +92,7 @@ export type VolatileCheck = {
 };
 
 /**
- * `restore-check`: the files on the safe tier compared with the nodes, which do not agree after a database
+ * `restore-check`: the files on the safe and the volatile tier compared with the nodes, which do not agree after a database
  * was restored from an earlier moment than the files are of.
  */
 export type RestoreCheck = {
@@ -104,7 +104,9 @@ export type RestoreCheck = {
   adopted: number;
   /** The folder of `--to`, when files were put there. */
   folder?: string;
-  /** Paths of the files whose bytes are gone, deleted later than the database. */
+  /** Paths of the files whose bytes are on the other of the safe and the volatile tier than their node names, moved later than the database; with `--apply` the node names it now. */
+  moved: string[];
+  /** Paths of the files whose bytes are gone: deleted later than the database, or a cache that is made again when it is asked for. */
   missing: string[];
   /** Paths of the files with other bytes than their node tells of, written later than the database; with `--apply` the node tells of them now. */
   changed: string[];

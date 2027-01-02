@@ -8,39 +8,11 @@ import { encodeBase64 } from '@std/encoding';
 import { dirname } from '@std/path';
 import { ADMIN_ACCESS } from '../../../lib/access/mod.ts';
 import { DiskFileRegistry, TieredFileRegistry } from '../../../registries/file/mod.ts';
-import { SystemTestHarness } from '../../../testing/mod.ts';
+import { inodeOf, type Synced, synced, SystemTestHarness } from '../../../testing/mod.ts';
 
 const bytes = (length: number, seed = 0): Uint8Array<ArrayBuffer> => Uint8Array.from({ length }, (_, i) => (i * 31 + seed) % 251);
 
-type Synced = { inode: string; size: number };
-
-/** Records what is synced while `work` runs, in order; the syncs that `fails` picks fail as a broken disk's do. */
-async function synced<T>(work: () => Promise<T>, fails: (synced: Deno.FileInfo) => boolean = () => false): Promise<{ result: T; syncs: Synced[] }> {
-  const { sync, syncData } = Deno.FsFile.prototype;
-  const syncs: Synced[] = [];
-  const watch = (original: () => Promise<void>) =>
-    async function (this: Deno.FsFile) {
-      const info = await this.stat();
-      const { dev, ino, size } = info;
-      if (fails(info)) throw Object.assign(new Error('Input/output error (os error 5)'), { code: 'EIO' });
-      await original.call(this);
-      syncs.push({ inode: `${dev}:${ino}`, size });
-    };
-  Deno.FsFile.prototype.sync = watch(sync);
-  Deno.FsFile.prototype.syncData = watch(syncData);
-  try {
-    return { result: await work(), syncs };
-  } finally {
-    Object.assign(Deno.FsFile.prototype, { sync, syncData });
-  }
-}
-
 const isFile = (info: Deno.FileInfo): boolean => info.isFile;
-
-const inodeOf = async (path: string): Promise<string> => {
-  const { dev, ino } = await Deno.stat(path);
-  return `${dev}:${ino}`;
-};
 
 Deno.test({ name: 'an upload is on the disk before it is answered as stored', sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const root = await Deno.makeTempDir({ prefix: 'ein-stored-' });

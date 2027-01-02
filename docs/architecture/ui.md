@@ -932,7 +932,7 @@ choices beside three tabs, and what the chosen one shows. **Start** has shelves 
 (`?tab=`). What is typed in the box on Start is shown as cards in place of the shelves (`narrowed`),
 and a tab begins at its top, right under the header folded as it is, however far down the one before
 was read. A page may have tabs of its own after the three (`extraTabs`), each with its own choices in
-place of the page's box and choices: People has **Unidentified**. The Movies page keeps tabs of its own, Films and Series, over the same cards and shelves.
+place of the page's box and choices: People has **Unidentified**. The Cinema page keeps tabs of its own, Films, Series and Collections, over the same cards and shelves.
 
 - `Shelf` is a row of cards that scrolls sideways, with an arrow over each end that has more
   beyond it, so none at its first card or its last; pressed to glide to that end, an arrow is out of
@@ -1022,6 +1022,9 @@ zero too, their drawing and their view, fitted when it opens, and `GraphCanvas`,
 cards left to right as their wires go, and `loopWires` finds the wires that lead back. What a press or
 a drag on a card does is the page's. The automation editor, the map of the pipelines (`PipelineMap`,
 its graph made by `lib/pipeline-map.ts`) and a pipeline's steps (`PipelineSteps`) are drawn with it.
+Cards may be of any size, and one without a `title` is a frame its children fill, such as a picture.
+Where the cards do not read left to right, `lineBetween` gives the straight line from one's edge to the
+other's, `linePath` draws it as a `GraphWire`, and `arrowHead` its `heads`, when it has a direction.
 
 **`SectionStream` holds the reader in place.** Its geometry is `lib/section-stream.ts`, pure: a
 section's top is its index times the closed height (and gap), plus what the open sections above it

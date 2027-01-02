@@ -69,17 +69,17 @@ Deno.test('full screen opened by a link has no entry to step from: a step replac
 Deno.test('full screen steps aside to the page it opened over, and comes back over the page as it is then', async () => {
   const router = pageAt('/albums/x');
   try {
-    openFullscreen('/movies/play?path=a');
+    openFullscreen('/cinema/play?path=a');
     const back = settled(router);
     stepAside();
-    assertEquals([fullscreenPath.value, asidePath.value], [null, '/movies/play?path=a']);
+    assertEquals([fullscreenPath.value, asidePath.value], [null, '/cinema/play?path=a']);
     await back;
     assertEquals(here(router), '/albums/x');
 
     void router.navigate('/albums/y');
     comeBack();
-    assertEquals(fullscreenPath.value, '/movies/play?path=a');
-    assertEquals(here(router), '/albums/y?fullscreen=%2Fmovies%2Fplay%3Fpath%3Da');
+    assertEquals(fullscreenPath.value, '/cinema/play?path=a');
+    assertEquals(here(router), '/albums/y?fullscreen=%2Fcinema%2Fplay%3Fpath%3Da');
   } finally {
     endAside();
     router.dispose();

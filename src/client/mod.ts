@@ -326,6 +326,30 @@ export { familiesOf, PROCESSING_ATTR, processingAt, type ProcessingRoot, process
 // The command catalogue: every command on the caller's PATH with its spec.
 export { type CatalogueEntry, commandCatalogue, forgetCommandCatalogues } from '../lib/commands/catalogue.ts';
 
+// A module's own texts searched by their words and by what they mean: cut, counted and ranked, embedded
+// by the command `CFG_TEXT_EMBEDDER` names and kept as vectors, and the two rankings merged.
+export {
+  type CountedText,
+  countText,
+  cutText,
+  EMBED_BATCH,
+  embedTexts,
+  MEANING_FLOOR,
+  MEANING_STRICT,
+  mergeRankings,
+  plainText,
+  rankByWords,
+  type SimilarTexts,
+  similarTexts,
+  snippetOf,
+  tellingWords,
+  textEmbedder,
+  textModel,
+  type TextVector,
+  textVectorType,
+  writeTextVectors,
+} from '../lib/text-search/mod.ts';
+
 // Where a module may connect at an address a person gives: the public internet, and off it what the
 // gate's `local` allows, checked again at each connection; and an answer read only up to a limit.
 export { AddressGate, type AddressGateOptions, followRedirects, type GateFetch, inNetworks, isPublicAddress, readAtMost } from '../lib/net/address-gate.ts';

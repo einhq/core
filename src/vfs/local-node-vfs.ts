@@ -257,6 +257,9 @@ class SoftlinkRedirect extends Error {
  */
 const WRITE_BATCH = 128;
 
+/** Moves between two stores under way at once: one writes its copy, and the disk is asked to take those of the others. */
+const MOVES_AT_ONCE = 32;
+
 /** Passes in a row a recursive unlink makes while the tree moves under all it reads. */
 const STALLED_PASSES = 5;
 
@@ -332,6 +335,18 @@ type PlannedMove = {
   guard?: (node: Node) => void;
   /** A link renamed with the node it leads to (`renameLinks`): no move the caller asked for, so it has no result. */
   ofLink?: true;
+};
+
+/**
+ * Whether two moves between stores can be under way at once: from one store to one other, with neither's
+ * source nor destination at or under the other's, and not one source by two paths.
+ */
+const isApart = (a: PlannedMove, b: PlannedMove): boolean => {
+  const isOver = (one: NodePath, other: NodePath) => isPathWithin(one, other) || isPathWithin(other, one);
+  const ends = ({ fromParent, fromName, toParent, toName }: PlannedMove) => [join(fromParent.vfsAbsPath, fromName), join(toParent.vfsAbsPath, toName)];
+  const [[fromA, toA], [fromB, toB]] = [ends(a), ends(b)];
+  const isOneSource = a.fromParent.id === b.fromParent.id && a.fromName === b.fromName;
+  return a.fromParent.vfs === b.fromParent.vfs && a.toParent.vfs === b.toParent.vfs && !isOneSource && !isOver(fromA, fromB) && !isOver(toA, toB);
 };
 
 /** A planned move as its chunk read it before locking: the node at the source, and the one its destination name holds. */
@@ -453,6 +468,8 @@ type Mutation = {
    * waiting for a second (ein/core#350).
    */
   afterCommit(work: () => Promise<void>): void;
+  /** Run `work` once the transaction is over, committed or not, and what `afterCommit` queued is done: still under the locks, before any event is delivered. */
+  atEnd(work: () => void): void;
   /**
    * Run `work` once the locks are gone and the events delivered or held, before the write returns:
    * for what writes other nodes, under locks of its own. It must not throw, as the write is made.
@@ -630,6 +647,10 @@ export class LocalNodeVFS implements NodeVFS {
     const afterCommit: Mutation['afterCommit'] = (work) => {
       committed.push(work);
     };
+    const ended: (() => void)[] = [];
+    const atEnd: Mutation['atEnd'] = (work) => {
+      ended.push(work);
+    };
     const unlocked: (() => Promise<void>)[] = [];
     const afterUnlock: Mutation['afterUnlock'] = (work) => {
       unlocked.push(work);
@@ -637,20 +658,24 @@ export class LocalNodeVFS implements NodeVFS {
 
     const result = await this.lockManager.withLocks(nodeIds, async () => {
       const tx = await this.store.beginTransaction();
-      let result: T;
       try {
-        result = await operation({ tx, emit, linkChanged, audit, afterCommit, afterUnlock });
-        if (records.length > 0) await this.store.appendAudit!(records, tx);
-        await tx.commit();
-      } catch (error) {
-        await tx.rollback();
-        throw error;
+        let result: T;
+        try {
+          result = await operation({ tx, emit, linkChanged, audit, afterCommit, atEnd, afterUnlock });
+          if (records.length > 0) await this.store.appendAudit!(records, tx);
+          await tx.commit();
+        } catch (error) {
+          await tx.rollback();
+          throw error;
+        }
+
+        for (const work of committed) await work();
+        if (placed.size > 0) await this.recordOwners([...placed]);
+
+        return result;
+      } finally {
+        for (const work of ended) work();
       }
-
-      for (const work of committed) await work();
-      if (placed.size > 0) await this.recordOwners([...placed]);
-
-      return result;
     });
 
     // An event names the record its node's write left, so whatever the event sets off can point
@@ -4024,7 +4049,8 @@ export class LocalNodeVFS implements NodeVFS {
    * `frozen` would have it looked for on another tier, the safe tier, where its bytes are put unless
    * they are there. So a version whose `frozen` mark is lifted stays with the originals, and a
    * rendition that is frozen, or no longer says what it was made from, comes to them, since nothing
-   * makes it again. The update is refused when the content cannot be kept. Called last of an
+   * makes it again. The update is refused when the content cannot be kept, or is being written on the
+   * volatile tier; who is to write it from here on waits for the update's end. Called last of an
    * update's checks: a copy made for one that then fails takes room, and nothing reads it.
    */
   private async withTier(mut: Mutation, node: Node, props: NodePropsUpdate | undefined, attrs: NodeAttrsUpdate | undefined): Promise<NodePropsUpdate | undefined> {
@@ -4033,6 +4059,9 @@ export class LocalNodeVFS implements NodeVFS {
     const before = this.tierOpts(node);
     const after: NodeAttrs = { ...node.attrs, ...attrs, tier: node.props.tier };
     if (tierOf(before) === tierOf(after)) return props;
+    // What is being written on the safe tier, without content yet as well, stays there
+    if (tierOf(before) === 'safe' && this.contentChanges.isChanging(node.id)) return { ...props, tier: 'safe' };
+    this.beginSwitch(mut, node.id);
 
     const { size, sha256, lostAt } = node.attrs as Partial<FileAttrs>;
     try {
@@ -4042,8 +4071,36 @@ export class LocalNodeVFS implements NodeVFS {
       const reason = error instanceof Error ? error.message : String(error);
       throw new NodeInvalidOperationError(`the content of ${node.id} cannot be put with the originals, so it is not changed: ${reason}`);
     }
-    mut.afterCommit(() => reg.dropVolatile(node.id).catch((error) => logger.error('removing moved bytes from the volatile tier failed', { error, nodeId: node.id })));
+    mut.afterCommit(() => this.dropMoved(reg, node.id));
     return { ...props, tier: 'safe' };
+  }
+
+  /**
+   * Begins the switch of the file `id` to another tier, until the end of the transaction of `mut`: who is to
+   * write the file waits for that, and reads the node again. Refused for one that is being written.
+   */
+  private beginSwitch(mut: Mutation, id: NodeId): void {
+    // Asked and begun in one go, so that no writer comes in between
+    if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
+    mut.atEnd(this.tierMoves.begin(id));
+  }
+
+  /**
+   * The node to write the content of the file at `entry` by, for who has begun its change: `read`, which was
+   * read when `tierMoves.count` was `tierCount`, or the node as it is now when a move of its bytes may have
+   * come in between, as what is written on the tier they have left is lost. So is what is written where a
+   * move's copy is yet to come, which is waited for.
+   */
+  private async nodeToWrite(entry: NodeEntry, read: Node, tierCount: number): Promise<Node> {
+    if (this.store.pathAddressed) return read;
+    await this.tierMoves.over(read.id);
+    let node = read;
+    if (this.tierMoves.count !== tierCount) {
+      node = await this.entryNode(entry);
+      if (node.attrs.frozen) throw new NodeFrozenError(node.id);
+    }
+    if (node.type === NODE_TYPE_FILE) await this.tierMoves.arrived(node.id, tierOf(await this.contentOpts(node)));
+    return node;
   }
 
   /**
@@ -4375,10 +4432,13 @@ export class LocalNodeVFS implements NodeVFS {
   }
 
   /**
-   * Move a node between two VFS backends, where no edge can move: copy its whole tree, then remove
-   * the source. The copy is a new node. A softlink moves as the link itself, never followed. A node already at the destination name is replaced, unless
-   * it has children or `failIfExists` is set. If removing the source fails part-way, the copy stays
-   * and so does what is left of the source.
+   * Move a node between two VFS backends, where no edge can move: copy its whole tree, have the disk
+   * itself take the copy, so that a power cut cannot leave neither, then remove the source. The copy is a
+   * new node. A softlink moves as the link itself, never followed. A node already at the destination name is
+   * replaced, unless it has children or `failIfExists` is set; it goes before the copy is made, and stays gone
+   * when that fails. When the disk does not take the copy, that is removed and the source stays. If removing
+   * the source fails part-way, the copy stays and so does what is left of the source.
+   * @param onWritten called once the copy is written, when the disk is about to be waited for
    */
   private async moveAcross<T extends NodeAttrs>(
     access: Access,
@@ -4388,6 +4448,7 @@ export class LocalNodeVFS implements NodeVFS {
     newName: string,
     failIfExists?: boolean,
     guard?: (node: Node) => void,
+    onWritten?: () => void,
   ): Promise<Node<T>> {
     // The source is found by its path, which for any other name leads to another node.
     assertEntryName(oldName, oldParentEntry.absPath || oldParentEntry.vfsAbsPath);
@@ -4420,10 +4481,21 @@ export class LocalNodeVFS implements NodeVFS {
       }
     }
 
-    const moved = await this.copy<T>(access, sourceEntry, newParentEntry, newName, { recursive: true, overwrite: true, follow: false });
+    const moved = await this.copyTree<T>(access, sourceEntry, newParentEntry, newName, { recursive: true, overwrite: true, follow: false }, onWritten ?? (() => {}));
     await oldParentEntry.vfs.unlink(access, sourcePath, oldParentEntry.vfsAbsPath, { recursive: true, follow: false });
 
     return moved;
+  }
+
+  /** Has the disk itself take what a copy wrote in this VFS. What is stored in the database is there already. */
+  private async syncCopied(written: CopyWritten[]): Promise<void> {
+    const made = written.map(({ copy, path }) => ({
+      id: this.store.pathAddressed ? path : copy.id,
+      opts: this.tierOpts(copy),
+      isFile: copy.type === NODE_TYPE_FILE && !copy.props.softlink,
+    }));
+    // Only in a path-addressed store is a folder or a softlink something on the disk
+    await this.regs.file?.syncMade?.(this.store.pathAddressed ? made : made.filter(({ isFile }) => isFile));
   }
 
   async renameMany<T extends NodeAttrs = NodeAttrs>(
@@ -4467,16 +4539,24 @@ export class LocalNodeVFS implements NodeVFS {
       }
 
       // Between two stores no edge can move: the tree is copied and the source removed, and the
-      // links follow below.
+      // links follow below. The copies are written one after another and waited for together, since a disk
+      // takes many files at once in little more time than one.
+      const underWay = new Map<PlannedMove, Promise<void>>();
       for (const move of planned) {
         if (move.fromParent.vfs === move.toParent.vfs) continue;
-        try {
-          const node = await this.moveAcross<T>(access, move.fromParent, move.fromName, move.toParent, move.toName, opts.failIfExists, move.guard);
-          results[move.index] = { status: 'fulfilled', value: { node, relinked: 0 } };
-        } catch (reason) {
-          results[move.index] = { status: 'rejected', reason };
-        }
+        if (underWay.size >= MOVES_AT_ONCE) await Promise.race(underWay.values());
+        if ([...underWay.keys()].some((other) => !isApart(move, other))) await Promise.all(underWay.values());
+        const isWritten = Promise.withResolvers<void>();
+        const moved = this.moveAcross<T>(access, move.fromParent, move.fromName, move.toParent, move.toName, opts.failIfExists, move.guard, isWritten.resolve)
+          .then((node) => {
+            results[move.index] = { status: 'fulfilled', value: { node, relinked: 0 } };
+          }, (reason) => {
+            results[move.index] = { status: 'rejected', reason };
+          }).finally(() => underWay.delete(move));
+        underWay.set(move, moved);
+        await Promise.race([isWritten.promise, moved]);
       }
+      await Promise.all(underWay.values());
 
       for (const move of planned) {
         const result = results[move.index];
@@ -5740,12 +5820,27 @@ export class LocalNodeVFS implements NodeVFS {
     newName?: string,
     opts?: NodeResolveOptions & CopyOptions,
   ): Promise<Node<T>> {
+    return await this.copyTree<T>(access, sourceRef, destParentRef, newName, opts);
+  }
+
+  /**
+   * `copy`. With `onWritten`, which is called once the copy is written, the disk itself has the copy when this
+   * returns, and nothing hears of it before.
+   */
+  private async copyTree<T extends NodeAttrs>(
+    access: Access,
+    sourceRef: NodeReference,
+    destParentRef: NodeReference,
+    newName?: string,
+    opts?: NodeResolveOptions & CopyOptions,
+    onWritten?: () => void,
+  ): Promise<Node<T>> {
     const sourceEntry = await this.resolveEntry(access, sourceRef, opts);
     const destParentEntry = await this.resolveEntry(access, destParentRef, { follow: opts?.follow, write: true });
 
     this.assertMountWritable(destParentEntry);
 
-    const sourceNode = await sourceEntry.vfs.get<T>(access, sourceEntry.vfsAbsPath, opts);
+    const sourceNode = await sourceEntry.vfs.get(access, sourceEntry.vfsAbsPath, opts);
     const targetName = newName ?? this.getNodeName(sourceNode, sourceEntry);
 
     // The whole source is read and checked before anything is written, so a refusal there leaves
@@ -5767,11 +5862,11 @@ export class LocalNodeVFS implements NodeVFS {
     // Nothing hears of the copy until its tree is whole: a file announced before its `metadata/`
     // is written reads as new to whatever indexes files, which then writes its own children
     // under it, such as a photo's `thumbnails/`, where the copy is about to write the source's.
-    if (heldDeliveries.getStore()) return await this.writeCopyTree<T>(access, plan, sourceEntry.vfs, destVfs, destParentEntry.vfsAbsPath, destPath);
+    if (heldDeliveries.getStore()) return await this.writeCopyTree<T>(access, plan, sourceEntry.vfs, destVfs, destParentEntry.vfsAbsPath, destPath, onWritten);
 
     const held: (() => Promise<void>)[] = [];
     try {
-      return await heldDeliveries.run(held, () => this.writeCopyTree<T>(access, plan, sourceEntry.vfs, destVfs, destParentEntry.vfsAbsPath, destPath));
+      return await heldDeliveries.run(held, () => this.writeCopyTree<T>(access, plan, sourceEntry.vfs, destVfs, destParentEntry.vfsAbsPath, destPath, onWritten));
     } finally {
       for (const deliver of held) await deliver();
     }
@@ -5785,10 +5880,16 @@ export class LocalNodeVFS implements NodeVFS {
     destVfs: NodeVFS,
     destParentPath: NodePath,
     destPath: NodePath,
+    onWritten?: () => void,
   ): Promise<Node<T>> {
     const written: CopyWritten[] = [];
     try {
       await this.writeCopy(access, plan, sourceVfs, destVfs, destParentPath, written);
+      if (onWritten) {
+        onWritten();
+        // Before the modes go on, which may leave a file or a folder that EiN itself may not open on a mount
+        if (destVfs instanceof LocalNodeVFS) await destVfs.syncCopied(written);
+      }
 
       // A copy keeps the source's mode less the umask and the write bits a create there would not
       // give: group write only where the destination's group could write the parent, as in
@@ -5820,11 +5921,15 @@ export class LocalNodeVFS implements NodeVFS {
 
       return written[0].copy as Node<T>;
     } catch (error) {
-      // Only what this copy created is removed; a create refused at the top leaves nothing behind.
-      if (written.length > 0) {
-        await destVfs.unlink(access, destPath, destParentPath, { recursive: true, follow: false }).catch((cleanupError) => {
-          logger.error('removing a failed copy failed', { error: cleanupError, path: destPath });
-        });
+      // Only the names this copy made are removed, the deepest first: what someone else added to it meanwhile
+      // stays, with the folders that is in. A create refused at the top leaves nothing behind. Whose the name is
+      // by now is asked as the administrator: on a mount the caller may not be let read what they made.
+      for (const { copy, path } of written.toReversed()) {
+        try {
+          if ((await destVfs.get(ADMIN_ACCESS, path, { follow: false })).id === copy.id) await destVfs.unlink(access, path, dirname(path), { follow: false });
+        } catch (cleanupError) {
+          if (!(cleanupError instanceof NodeNotFoundError)) logger.error('removing a failed copy failed', { error: cleanupError, path });
+        }
       }
       throw error;
     }
@@ -5924,7 +6029,7 @@ export class LocalNodeVFS implements NodeVFS {
   /**
    * Create one copied node under `destParentPath`, then its content and children, recording every
    * node created in `written`, parents before their children. Each is created writable by its
-   * owner, and searchable when it gets children, so what goes below it can be written; `copy`
+   * owner alone, and searchable when it gets children, so what goes below it can be written; `copy`
    * sets the source's mode and frozen state afterwards.
    *
    * What was made from a node it is below is of that node's copy. A version, whose bytes are its own,
@@ -5956,7 +6061,7 @@ export class LocalNodeVFS implements NodeVFS {
     const copy = await destVfs.create(access, plan.node.type, destParentPath, plan.name, {
       // The group comes from the destination, as for any create.
       props: {
-        mode: plan.node.props.mode | 0o200 | (plan.children.length > 0 ? 0o100 : 0),
+        mode: (plan.node.props.mode & ~0o022) | 0o200 | (plan.children.length > 0 ? 0o100 : 0),
         uid: access.uid,
         softlink: plan.node.props.softlink,
         ...(isKept ? { tier: 'safe' as const } : {}),
@@ -6197,8 +6302,7 @@ export class LocalNodeVFS implements NodeVFS {
    * The registry notes the file before the open empties it, until the close is recorded: a stop in
    * between has the next `initialize` record what the file holds.
    *
-   * @param read The node as it was read when `tierMoves.count` was `tierCount`: read again when a move of
-   * its bytes may have come in between, as what is written on the tier they have left is lost
+   * @param read The node as it was read when `tierMoves.count` was `tierCount` (see `nodeToWrite`)
    */
   private async openFileToWrite(access: Access, entry: NodeEntry, read: Node, id: string, tierCount: number, mode: ResourceMode): Promise<ResourceHandleIf> {
     const reg = this.regs.file!;
@@ -6210,8 +6314,7 @@ export class LocalNodeVFS implements NodeVFS {
     // What the file holds is to be read back and recorded at the close, unless a flush does it before
     let isOwed = false;
     try {
-      await this.tierMoves.over(read.id);
-      if (this.tierMoves.count !== tierCount && !this.store.pathAddressed) node = await this.entryNode(entry);
+      node = await this.nodeToWrite(entry, read, tierCount);
       routing = await this.contentOpts(node);
       const noted = this.store.pathAddressed ? undefined : await reg.noteWrite?.(id, routing);
       isOwed = noted?.isOverdue ?? false;
@@ -6253,6 +6356,7 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs !== this) return await entry.vfs.holdForWriting(access, entry, opts);
 
     const reg = this.regs.file;
+    const tierCount = this.tierMoves.count;
     const read = await this.entryNode(entry);
     assertAccess(access, read, 'w');
     if (read.attrs.frozen) throw new NodeFrozenError(read.id);
@@ -6262,9 +6366,7 @@ export class LocalNodeVFS implements NodeVFS {
     // What the program wrote is not known here, so a note of another change stays for the next start
     const release = () => change.end(false);
     try {
-      await this.tierMoves.over(read.id);
-      // Read again, as its bytes may have been moved since
-      const node = await this.entryNode(entry);
+      const node = await this.nodeToWrite(entry, read, tierCount);
       const stat = await reg.stat(this.store.pathAddressed ? entry.vfsAbsPath : entry.id, await this.contentOpts(node));
       return { ...(typeof stat.path === 'string' && stat.path ? { path: stat.path } : {}), release };
     } catch (error) {
@@ -6368,20 +6470,21 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs !== this) return await entry.vfs.rewrite(access, entry, change, opts);
 
     return await this.rewriteLocks.withLocks([entry.id], async () => {
-      const node = await this.entryNode(entry);
-      assertAccess(access, node, 'r');
-      assertAccess(access, node, 'w');
-      if (node.attrs.frozen) throw new NodeFrozenError(node.id);
+      const tierCount = this.tierMoves.count;
+      const read = await this.entryNode(entry);
+      assertAccess(access, read, 'r');
+      assertAccess(access, read, 'w');
+      if (read.attrs.frozen) throw new NodeFrozenError(read.id);
       const reg = this.regs.file;
-      if (node.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(node.type);
+      if (read.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(read.type);
 
       const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
       // A node is committed before its storage is made, so a new file may have none yet: it reads as
       // empty, and `replace` makes it. One the node knows a size of has lost its storage: `open` says so,
       // except on a tier whose content may be lost, which is made again from elsewhere and reads as empty too.
       let before = '';
-      if ((node.attrs.size && !mayBeLost(tierOf(this.tierOpts(node)))) || await reg.exists(id)) {
-        const handle = await reg.open(id, await this.contentOpts(node), 'r');
+      if ((read.attrs.size && !mayBeLost(tierOf(this.tierOpts(read)))) || await reg.exists(id)) {
+        const handle = await this.whereKept(read, (routing) => reg.open(id, routing, 'r'));
         try {
           before = await new Response(handle.readable).text();
         } finally {
@@ -6393,10 +6496,12 @@ export class LocalNodeVFS implements NodeVFS {
       if (after === undefined || after === before) return false;
 
       const bytes = new TextEncoder().encode(after);
-      // Under the node's lock, which a delete holds: content put in after it would belong to no node.
-      const routing = await this.contentOpts(node);
-      const contentChange = this.beginChange(node.id);
+      const contentChange = this.beginChange(read.id);
       try {
+        // Before the node's lock is taken, which a move to another tier holds until it is over
+        const node = await this.nodeToWrite(entry, read, tierCount);
+        const routing = await this.contentOpts(node);
+        // Under the node's lock, which a delete holds: content put in after it would belong to no node.
         await contentChange.note(
           await this.lockManager.withLocks([entry.id], async () => {
             await this.entryNode(entry);
@@ -6420,14 +6525,14 @@ export class LocalNodeVFS implements NodeVFS {
     if (entry.vfs !== this) return await entry.vfs.replace(access, entry, content, opts);
 
     await this.rewriteLocks.withLocks([entry.id], async () => {
-      const node = await this.entryNode(entry);
-      assertAccess(access, node, 'w');
-      if (node.attrs.frozen) throw new NodeFrozenError(node.id);
+      const tierCount = this.tierMoves.count;
+      const read = await this.entryNode(entry);
+      assertAccess(access, read, 'w');
+      if (read.attrs.frozen) throw new NodeFrozenError(read.id);
       const reg = this.regs.file;
-      if (node.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(node.type);
+      if (read.type !== NODE_TYPE_FILE || !reg) throw new NodeNotSupportedError(read.type);
 
       const id = this.store.pathAddressed ? entry.vfsAbsPath : entry.id;
-      const routing = await this.contentOpts(node);
       const hasher = createSha256Stream();
       const head = new Uint8Array(MIME_SAMPLE_BYTES);
       let size = 0;
@@ -6439,9 +6544,11 @@ export class LocalNodeVFS implements NodeVFS {
           yield chunk;
         }
       };
-      const change = this.beginChange(node.id);
+      const change = this.beginChange(read.id);
       let isTold = true;
       try {
+        const node = await this.nodeToWrite(entry, read, tierCount);
+        const routing = await this.contentOpts(node);
         await change.note(await reg.replace(id, ReadableStream.from(described()), routing));
         isTold = false;
         // Not under the node's lock, which would hold up every write of it while a large file is
@@ -6482,6 +6589,9 @@ export class LocalNodeVFS implements NodeVFS {
 
     // Turns with `rewrite` and `replace`, and not under the node's lock while a large file is copied.
     return await this.rewriteLocks.withLocks([entry.id], async () => {
+      // Before the node is read: who writes the file from here on waits for the copy
+      using copy = opts?.dryRun ? undefined : this.tierMoves.beginCopy(entry.id, 'safe');
+      const isWritten = this.contentChanges.isChanging(entry.id);
       const node = await this.entryNode<FileAttrs>(entry);
       const reg = this.regs.file;
       if (node.type !== NODE_TYPE_FILE || !(reg instanceof TieredFileRegistry) || this.store.pathAddressed || !this.store.updateNode) {
@@ -6494,17 +6604,22 @@ export class LocalNodeVFS implements NodeVFS {
       if (tier === 'safe' && !await reg.statVolatile(node.id)) return 'safe';
 
       const known = { size: Number(node.attrs.size ?? 0), sha256: node.attrs.sha256 };
-      if (this.contentChanges.isChanging(node.id)) throw new NodeBytesHeldError('it is being written');
+      if (isWritten || this.contentChanges.isChanging(node.id)) throw new NodeBytesHeldError('it is being written');
       const from = await reg.locate(node.id, routing, known);
       if (!from) throw new ResourceNotFoundError(node.id);
       if (opts?.dryRun) return from;
 
-      const copied = from === 'volatile' ? await reg.copyToSafe(node.id, routing, known) : undefined;
-      // Before the node says so, which would hide a copy lost with the power.
-      await reg.syncSafe(node.id);
+      let copied: FileStat | undefined;
+      // Until the node names the safe tier, who writes the file goes on doing so where its bytes are
+      if (from === 'volatile') this.tierMoves.copying.set(node.id, { id: node.id, from, to: 'safe' });
       try {
-        if (this.contentChanges.isChanging(node.id)) throw new NodeBytesHeldError('it is being written');
+        if (from === 'volatile') copied = await reg.copyToSafe(node.id, routing, known);
+        // Before the node says so, which would hide a copy lost with the power.
+        await reg.syncSafe(node.id);
+        // Before the event is delivered: who hears it may write the file
+        copy?.end();
         await this.withTransaction([node.id], async (mut) => {
+          this.beginSwitch(mut, node.id);
           const current = await this.store.getNode<FileAttrs>(node.id, mut.tx);
           const { size, sha256, frozen, sourceId } = current.attrs;
           const now = copied && await reg.statVolatile(node.id);
@@ -6514,6 +6629,8 @@ export class LocalNodeVFS implements NodeVFS {
           ) {
             throw new NodeInvalidOperationError(`file changed while its bytes were moved: ${node.id}`);
           }
+          // The move has happened then: bytes left on the volatile tier only take room.
+          mut.afterCommit(() => this.dropMoved(reg, node.id, copied !== undefined));
           // The bytes are read-only while it is frozen, which a stop may have come before.
           await reg.touch(node.id, this.tierOpts({ ...current, props: { ...current.props, tier: 'safe' } }));
           if (current.props.tier === 'safe') return;
@@ -6527,11 +6644,16 @@ export class LocalNodeVFS implements NodeVFS {
           await this.dropUnusedCopy(reg, node.id).catch((dropError) => logger.error('removing an unused copy failed', { error: dropError, nodeId: node.id }));
         }
         throw error;
+      } finally {
+        this.tierMoves.copying.delete(node.id);
       }
-      // The move has happened: bytes left on the volatile tier only take room.
-      await reg.dropVolatile(node.id).catch((error) => logger.error('removing moved bytes from the volatile tier failed', { error, nodeId: node.id }));
       return from;
     });
+  }
+
+  /** Removes what the volatile tier still has of the file `id`, whose node names the safe tier (see `dropVolatile`). A failure is logged. */
+  private async dropMoved(reg: TieredFileRegistry, id: NodeId, isSame = false): Promise<void> {
+    await reg.dropVolatile(id, isSame).catch((error) => logger.error('removing moved bytes from the volatile tier failed', { error, nodeId: id }));
   }
 
   /** What follows a change of the tier of `node` alone: its record, and its event, which starts no pipeline, as the content is the same. */
@@ -6559,6 +6681,9 @@ export class LocalNodeVFS implements NodeVFS {
       // Settling one may leave its first tier to those who still have the file open there
       if (this.tierMoves.read.has(id)) throw new NodeBytesHeldError('it was moved already, and is still being read where it was');
 
+      // Before the node is read: who writes the file there from here on waits for the copy
+      using copy = opts?.dryRun ? undefined : this.tierMoves.beginCopy(id, to);
+      const isWritten = this.contentChanges.isChanging(id);
       const node = await this.entryNode<FileAttrs>(entry);
       const routing = await this.contentOpts(node);
       const from = tierOf(routing);
@@ -6572,7 +6697,7 @@ export class LocalNodeVFS implements NodeVFS {
         );
       }
 
-      if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
+      if (isWritten || this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
       const stored = await reg.statOn(id, from);
       if (lostAt && known.size === 0 || !stored && known.size > 0) throw new ResourceNotFoundError(id);
       if (stored && stored.size !== known.size) {
@@ -6600,6 +6725,8 @@ export class LocalNodeVFS implements NodeVFS {
           throw error;
         }
       }
+      // Before the event is delivered: who hears it may write the file
+      copy?.end();
       try {
         await this.switchTier(access, entry, reg, node, move, copied);
       } catch (error) {
@@ -6616,12 +6743,63 @@ export class LocalNodeVFS implements NodeVFS {
     });
   }
 
+  async recordTier(access: Access, ref: NodeReference, opts?: NodeResolveOptions & { dryRun?: boolean; id?: NodeId }): Promise<'safe' | 'volatile' | undefined> {
+    const entry = await this.resolveEntry(access, ref, { ...opts, write: !opts?.dryRun });
+    if (!opts?.dryRun) this.assertMountWritable(entry);
+    if (entry.vfs !== this) return await entry.vfs.recordTier(access, entry, opts);
+    if (!isAdmin(access)) throw new NodeAccessDeniedError(entry.vfsAbsPath, 'record the storage tier');
+    if (opts?.id !== undefined && opts.id !== entry.id) throw new NodeNotFoundError(opts.id);
+
+    // Turns with `rewrite`, `replace` and the moves, and not under the node's lock while a large file is read.
+    return await this.rewriteLocks.withLocks([entry.id], async () => {
+      const { id } = entry;
+      const node = await this.entryNode<FileAttrs>(entry);
+      const reg = this.regs.file;
+      if (node.type !== NODE_TYPE_FILE || !(reg instanceof TieredFileRegistry) || this.store.pathAddressed || !this.store.updateNode) return undefined;
+      const routing = this.tierOpts(node);
+      const from = tierOf(routing);
+      if (from === 'db') return undefined;
+
+      if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
+      const known = { size: Number(node.attrs.size ?? 0), sha256: node.attrs.sha256 };
+      const to = from === 'safe' ? 'volatile' : 'safe';
+      const there = await reg.statOn(id, to);
+      if (!there?.size || await reg.isOnePlace(id, from, to)) return undefined;
+      const isKnownOn = async (tier: FileTier, size: number | undefined) =>
+        size === known.size && (!known.sha256 || (await reg.statX(id, { ...routing, tier } as NodeAttrs)).sha256 === known.sha256);
+      const own = await reg.statOn(id, from);
+      if (own && await isKnownOn(from, own.size)) return undefined;
+      if (!await isKnownOn(to, there.size)) {
+        // What its own tier has is then what there is to tell of
+        if (own?.size) return undefined;
+        throw new NodeInvalidOperationError(`the ${from} tier does not have the bytes its node tells of, and the ${to} tier has others, of ${there.size} bytes`);
+      }
+      if (opts?.dryRun) return to;
+
+      // The bytes are read-only while it is frozen, which the node may not have been when they were moved
+      const marked = async (current: Node) => void await reg.touch(id, this.tierOpts({ ...current, props: { ...current.props, tier: to } }));
+      await this.switchTier(access, entry, reg, node, { id, from, to }, undefined, marked);
+      const unsettled = this.tierMoves.unsettled.get(id);
+      if (unsettled) await this.settleTierMove(reg, unsettled);
+      return to;
+    });
+  }
+
   /**
    * Has the node of `move` name the other tier, which has the bytes by now, and the first one lose them:
    * `copied` is what that had when they were copied, undefined when it is the same place. Refused for a
-   * file that is being written, or that is not as it was when it was read as `node`.
+   * file that is being written, or that is not as it was when it was read as `node`. `before` runs under the
+   * node's lock, once nothing refuses it.
    */
-  private async switchTier(access: Access, entry: NodeEntry, reg: TieredFileRegistry, node: Node<FileAttrs>, move: TierMove, copied: FileStat | undefined): Promise<void> {
+  private async switchTier(
+    access: Access,
+    entry: NodeEntry,
+    reg: TieredFileRegistry,
+    node: Node<FileAttrs>,
+    move: TierMove,
+    copied: FileStat | undefined,
+    before?: (current: Node) => Promise<void>,
+  ): Promise<void> {
     const { id, from, to } = move;
     // Asked and begun in one go: who opens the file to write from here on waits for the end
     if (this.contentChanges.isChanging(id)) throw new NodeBytesHeldError('it is being written');
@@ -6634,6 +6812,7 @@ export class LocalNodeVFS implements NodeVFS {
         if (!isSame || current.props.tier !== node.props.tier || now?.size !== copied?.size || now?.mtime !== copied?.mtime) {
           throw new NodeBytesHeldError('it was changed while its bytes were moved');
         }
+        await before?.(current);
         this.declareWrite(mut, node.type);
         this.tierChanged(access, mut, entry, current, await this.store.updateNode!<FileAttrs>(access.uid, id, { tier: to }, undefined, mut.tx));
         mut.afterCommit(async () => {
@@ -6724,6 +6903,8 @@ export class LocalNodeVFS implements NodeVFS {
         }
       }
       if (tier !== to && !await reg.isOnePlace(id, to, tier)) await reg.retireOn(id, to).gone;
+      // The copy may have come after an update that froze the file there
+      if (isOwn && tier === to) await reg.touch(id, this.tierOpts(node));
       if (tier !== from && !await reg.isOnePlace(id, from, tier)) {
         await this.leaveTier(reg, move);
       } else {
@@ -6750,7 +6931,7 @@ export class LocalNodeVFS implements NodeVFS {
 
   /**
    * After a move to the safe tier that was refused: removes the copy there when the node reads the
-   * volatile tier, and all storage of a file deleted meanwhile.
+   * volatile tier, and all storage of a file deleted meanwhile. One that is read there is as writable as its node says.
    */
   private async dropUnusedCopy(reg: TieredFileRegistry, id: NodeId): Promise<void> {
     await this.lockManager.withLocks([id], async () => {
@@ -6763,6 +6944,8 @@ export class LocalNodeVFS implements NodeVFS {
         return;
       }
       if (tierOf(this.tierOpts(node)) === 'volatile') await reg.dropSafe(id);
+      // The copy may have come after an update that froze the file there
+      else await reg.touch(id, this.tierOpts(node));
     });
   }
 

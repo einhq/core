@@ -18,7 +18,16 @@ import type { FileTier } from '../../registries/file/tier.ts';
 import { InMemoryStore } from '../../stores/memory/index.ts';
 import { PgStore } from '../../stores/pg/index.ts';
 import { pgTest, pgTestContext } from '../../testing/gates.ts';
-import { LocalNodeVFS, NodeAccessDeniedError, NodeBytesHeldError, NodeInvalidOperationError, NodeNotFoundError, type NodeStore, NodeTierImmutableError } from '../mod.ts';
+import {
+  LocalNodeVFS,
+  NodeAccessDeniedError,
+  NodeBytesHeldError,
+  NodeFrozenError,
+  NodeInvalidOperationError,
+  NodeNotFoundError,
+  type NodeStore,
+  NodeTierImmutableError,
+} from '../mod.ts';
 
 const enc = new TextEncoder();
 
@@ -303,7 +312,27 @@ const moveSteps = async (store: NodeStore): Promise<void> => {
       return handle;
     }
   }
+  let arriving = async () => {};
+  let locating = async () => {};
+  let looking = async () => {};
+  class Safe extends DiskFileRegistry {
+    // As on a disk of its own, which a file is copied to
+    override link = () => Promise.resolve(false);
+    override async replace(...[id, content, opts]: Parameters<DiskFileRegistry['replace']>) {
+      if (!(content instanceof ReadableStream)) return await super.replace(id, content, opts);
+      // Once all of it is read, and before it is put in place
+      return await super.replace(id, content.pipeThrough(new TransformStream({ flush: () => arriving() })), opts);
+    }
+  }
   class Tiers extends TieredFileRegistry {
+    override async statVolatile(...args: Parameters<TieredFileRegistry['statVolatile']>) {
+      await looking();
+      return await super.statVolatile(...args);
+    }
+    override async locate(...args: Parameters<TieredFileRegistry['locate']>) {
+      await locating();
+      return await super.locate(...args);
+    }
     override async copyToSafe(...args: Parameters<TieredFileRegistry['copyToSafe']>) {
       const stat = await super.copyToSafe(...args);
       await copied();
@@ -311,7 +340,7 @@ const moveSteps = async (store: NodeStore): Promise<void> => {
     }
   }
   const vfs = new LocalNodeVFS(store, routerManager, {
-    file: new Tiers({ safe: new DiskFileRegistry({ rootPath: safeRoot }), volatile: new Volatile({ rootPath: volatileRoot }) }),
+    file: new Tiers({ safe: new Safe({ rootPath: safeRoot }), volatile: new Volatile({ rootPath: volatileRoot }) }),
   });
   await vfs.initialize();
   const make = async (name: string) => {
@@ -362,6 +391,185 @@ const moveSteps = async (store: NodeStore): Promise<void> => {
     await vfs.moveToSafe(ADMIN_ACCESS, '/froze').catch(() => {});
     await update;
     assertEquals([await on(froze), (await vfs.get(ADMIN_ACCESS, '/froze')).props.tier], [['SMALL', undefined], 'safe']);
+
+    // Who read the node before the file came to the safe tier, or is to write it as it comes, writes it there
+    copied = async () => {};
+    const append = async (path: string) => {
+      const handle = await vfs.open(ADMIN_ACCESS, path, { mode: 'a' });
+      await handle.write(enc.encode('+'));
+      await handle.close();
+    };
+    const writers = {
+      append,
+      replace: (path: string) => vfs.replace(ADMIN_ACCESS, path, enc.encode('SMALL+')),
+      rewrite: (path: string) => vfs.rewrite(ADMIN_ACCESS, path, (text) => `${text}+`),
+      hold: async (path: string) => {
+        const hold = await vfs.holdForWriting(ADMIN_ACCESS, path);
+        await Deno.writeTextFile(hold.path!, 'SMALL+');
+        await hold.release();
+      },
+    };
+    const movers = {
+      move: (path: string) => vfs.moveToSafe(ADMIN_ACCESS, path),
+      own: (path: string) => vfs.update(ADMIN_ACCESS, path, { attrs: { sourceId: null } }),
+      freeze: (path: string) => vfs.update(ADMIN_ACCESS, path, { attrs: { frozen: true } }),
+    };
+    for (const [how, mover] of Object.entries(movers)) {
+      for (const [by, writer] of Object.entries(writers)) {
+        for (const when of ['before', 'during']) {
+          // These take turns with a move, from before they read the node
+          if (when === 'before' && how === 'move' && ['replace', 'rewrite'].includes(by)) continue;
+          const name = `${how}-${by}-${when}`;
+          const id = await make(name);
+          const settle = async (writing: Promise<unknown>) => {
+            if (how === 'freeze') await assertRejects(() => writing, NodeFrozenError, undefined, name);
+            else await writing;
+          };
+          if (when === 'before') {
+            const { getNode } = store;
+            store.getNode = (async (...args: Parameters<typeof getNode>) => {
+              const node = await getNode.apply(store, args);
+              if (args[0] === id) {
+                store.getNode = getNode;
+                await mover(`/${name}`);
+              }
+              return node;
+            }) as typeof getNode;
+            await settle(writer(`/${name}`));
+          } else {
+            const { beginTransaction } = store;
+            let writing: Promise<unknown> | undefined;
+            store.beginTransaction = async () => {
+              store.beginTransaction = beginTransaction;
+              const tx = await store.beginTransaction();
+              const { commit } = tx;
+              tx.commit = async () => {
+                tx.commit = commit;
+                writing = writer(`/${name}`);
+                writing.catch(() => {});
+                // Long enough to have written, did it not wait
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                await commit.call(tx);
+              };
+              return tx;
+            };
+            await mover(`/${name}`);
+            await settle(writing!);
+          }
+          assertEquals([await on(id), (await vfs.get(ADMIN_ACCESS, `/${name}`)).props.tier], [[how === 'freeze' ? 'SMALL' : 'SMALL+', undefined], 'safe'], name);
+        }
+      }
+    }
+
+    // An update puts the file on the safe tier, and it is written there, while a move still has a copy on its way there
+    for (const to of ['moveToSafe', 'moveToTier'] as const) {
+      for (const attrs of [{ sourceId: null }, { frozen: true }] as Record<string, unknown>[]) {
+        const path = `/late-${to}-${Object.keys(attrs)[0]}`;
+        const id = await make(path.slice(1));
+        let moving: Promise<unknown> | undefined;
+        let writing: Promise<unknown> | undefined;
+        arriving = async () => {
+          // In the update's copy: the move finds the bytes where they are, and has its turn to copy them next
+          arriving = async () => {
+            arriving = async () => {};
+            await updating;
+            if ('frozen' in attrs) await vfs.update(ADMIN_ACCESS, path, { attrs: { frozen: null } });
+            writing = append(path);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          };
+          moving = to === 'moveToSafe' ? vfs.moveToSafe(ADMIN_ACCESS, path) : vfs.moveToTier(ADMIN_ACCESS, path, 'safe');
+          moving.catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        };
+        const updating = vfs.update(ADMIN_ACCESS, path, { attrs });
+        await updating;
+        await assertRejects(() => moving!, Error, undefined, path);
+        await writing;
+        assertEquals([await on(id), (await vfs.get(ADMIN_ACCESS, path)).attrs.size], [['SMALL+', undefined], 6], path);
+      }
+    }
+
+    // Written on the safe tier, which its node leads to, as a move finds its bytes on the volatile one
+    for (const isRecorded of [true, false]) {
+      const path = `/left-${isRecorded}`;
+      await vfs.create(ADMIN_ACCESS, 'file', '/', path.slice(1), { ...(isRecorded ? { props: { tier: 'safe' } } : {}), attrs: { mimetype: 'image/avif' } });
+      await vfs.replace(ADMIN_ACCESS, path, enc.encode('SMALL'));
+      const { id } = await vfs.get(ADMIN_ACCESS, path);
+      await Deno.mkdir(`${volatileRoot}/${id.slice(-2)}`, { recursive: true });
+      await Deno.writeTextFile(`${volatileRoot}/${id.slice(-2)}/${id}`, 'SMALL');
+      if (!isRecorded) await Deno.remove(`${safeRoot}/${id.slice(-2)}/${id}`);
+      let writing: Promise<unknown> | undefined;
+      locating = async () => {
+        locating = async () => {};
+        writing = (async () => {
+          const handle = await vfs.open(ADMIN_ACCESS, path, { mode: 'w' });
+          await handle.write(enc.encode('NEWER'));
+          await handle.close();
+        })();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      await vfs.moveToSafe(ADMIN_ACCESS, path).catch((error) => assertEquals(error instanceof NodeBytesHeldError, true, String(error)));
+      await writing;
+      assertEquals([(await on(id))[0], (await vfs.get(ADMIN_ACCESS, path)).attrs.size], ['NEWER', 5], path);
+    }
+
+    // Written there by who has done so once a move has read its node
+    await vfs.create(ADMIN_ACCESS, 'file', '/', 'closing', { props: { tier: 'safe' }, attrs: { mimetype: 'image/avif' } });
+    await vfs.replace(ADMIN_ACCESS, '/closing', enc.encode('SMALL'));
+    const { id: closing } = await vfs.get(ADMIN_ACCESS, '/closing');
+    await Deno.mkdir(`${volatileRoot}/${closing.slice(-2)}`, { recursive: true });
+    await Deno.writeTextFile(`${volatileRoot}/${closing.slice(-2)}/${closing}`, 'SMALL');
+    const open = await vfs.open(ADMIN_ACCESS, '/closing', { mode: 'w' });
+    await open.write(enc.encode('NEWER TEXT'));
+    looking = async () => {
+      looking = async () => {};
+      await open.close();
+    };
+    await assertRejects(() => vfs.moveToSafe(ADMIN_ACCESS, '/closing'), NodeBytesHeldError, 'being written');
+    assertEquals((await on(closing))[0], 'NEWER TEXT');
+
+    // Frozen on the safe tier before a move's copy comes there, it is read-only all the same
+    for (const to of ['moveToSafe', 'moveToTier'] as const) {
+      const path = `/mode-${to}`;
+      const id = await make(path.slice(1));
+      let moving: Promise<unknown> | undefined;
+      arriving = async () => {
+        arriving = async () => {
+          arriving = async () => {};
+          await updating;
+        };
+        moving = to === 'moveToSafe' ? vfs.moveToSafe(ADMIN_ACCESS, path) : vfs.moveToTier(ADMIN_ACCESS, path, 'safe');
+        moving.catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      const updating = vfs.update(ADMIN_ACCESS, path, { attrs: { frozen: true } });
+      await updating;
+      await assertRejects(() => moving!, Error, undefined, path);
+      assertEquals((await Deno.stat(`${safeRoot}/${id.slice(-2)}/${id}`)).mode! & 0o222, 0, path);
+    }
+
+    // Not while it is written on the volatile tier
+    const busy = await make('busy');
+    const writing = await vfs.open(ADMIN_ACCESS, '/busy', { mode: 'a' });
+    for (const attrs of [{ frozen: true }, { sourceId: null }]) {
+      await assertRejects(() => vfs.update(ADMIN_ACCESS, '/busy', { attrs }), NodeBytesHeldError, 'being written');
+    }
+    const [settled] = await vfs.updateMany(ADMIN_ACCESS, ['/busy'], { attrs: { frozen: true } });
+    assertEquals(settled.status, 'rejected');
+    await writing.write(enc.encode('+'));
+    await writing.close();
+    assertEquals(await on(busy), [undefined, 'SMALL+']);
+    await vfs.update(ADMIN_ACCESS, '/busy', { attrs: { sourceId: null } });
+    await append('/busy');
+    assertEquals(await on(busy), ['SMALL++', undefined]);
+
+    // What is being written on the safe tier stays there, though it has no content yet
+    await vfs.create(ADMIN_ACCESS, 'file', '/', 'fresh', { attrs: { mimetype: 'image/avif' } });
+    const first = await vfs.open(ADMIN_ACCESS, '/fresh', { mode: 'w' });
+    const { id: fresh } = await vfs.update(ADMIN_ACCESS, '/fresh', { attrs: { sourceId: 'elsewhere' } });
+    await first.write(enc.encode('SMALL'));
+    await first.close();
+    assertEquals([await on(fresh), (await vfs.get(ADMIN_ACCESS, '/fresh')).props.tier], [['SMALL', undefined], 'safe']);
 
     const deleted = await make('deleted');
     copied = async () => void await vfs.unlink(ADMIN_ACCESS, '/deleted', '/');

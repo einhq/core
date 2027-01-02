@@ -28,6 +28,9 @@ export type Settle = () => Promise<void>;
 /** A note that a file is open for writing: `isOverdue` when it took the place of one whose content may not be recorded yet. */
 export type WriteNote = { settle: Settle; isOverdue?: boolean };
 
+/** Something newly made in a registry: a file, or what has a name alone there, such as a mounted folder's folders and softlinks. */
+export type Made = { id: string; opts: ResourceOptions; isFile: boolean };
+
 /** What becomes of storage that nothing reads by its id any more: `gone` once it is removed, which waits while `isRead`, for those who have it open. */
 export type Retired = { isRead: boolean; gone: Promise<void> };
 
@@ -47,6 +50,13 @@ export interface FileRegistryIf extends RegistryIf<ResourceOptions, FileStat, Fi
    * cut may bring the old content back. Nothing for content that may be lost, or a file that is gone.
    */
   syncName?(id: string, opts: ResourceOptions): Promise<void>;
+
+  /**
+   * Has the disk itself take all of `made`, whose handles are closed: the content of the files, and every name.
+   * An error means that some of it may not be there. Nothing for content that may be lost. A registry without
+   * it cannot tell when its disk has them, or has them once they are written.
+   */
+  syncMade?(made: Made[]): Promise<void>;
 
   /**
    * Keeps note that the content of `id`, which is made when it is not there, is about to change through an

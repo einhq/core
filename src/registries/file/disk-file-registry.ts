@@ -6,9 +6,9 @@ import { getMimeFromBuffer, MIME_SAMPLE_BYTES } from '../../lib/media/mod.ts';
 import type { Content } from '../content.ts';
 import { ensureResource, ResourceMode, ResourceOptions } from '../types.ts';
 import { DiskFileHandle } from './disk-file-handle.ts';
-import { syncNames } from './disk-sync.ts';
+import { syncFiles, syncNames } from './disk-sync.ts';
 import { copied, type Replaced, ReplacingFolder, superseded, writeContent } from './replacing-folder.ts';
-import { FileRegistryIf, FileStat, FileStatX, Settle, WriteNote } from './types.ts';
+import { FileRegistryIf, FileStat, FileStatX, Made, Settle, WriteNote } from './types.ts';
 
 type DiskFileRegistryConfig = {
   rootPath: string;
@@ -180,6 +180,12 @@ export class DiskFileRegistry implements FileRegistryIf {
       throw error;
     });
     if (path !== undefined) await syncNames(path);
+  }
+
+  async syncMade(made: Made[]): Promise<void> {
+    if (this.config.mayBeLost) return;
+    await syncFiles(made.filter(({ isFile }) => isFile).map(({ id }) => this.getAbspath(id)));
+    await syncNames(...made.map(({ id }) => this.getAbspath(id)));
   }
 
   async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote | void> {

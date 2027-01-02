@@ -17,7 +17,7 @@ import { type Content, contentChunks } from '../content.ts';
 import { ResourceHandleIf, ResourceMode, ResourceOptions } from '../types.ts';
 import { syncNames } from './disk-sync.ts';
 import { type FileTier, tierOf } from './tier.ts';
-import { FileRegistryIf, FileStat, FileStatX, Retired, Settle, WriteNote } from './types.ts';
+import { FileRegistryIf, FileStat, FileStatX, Made, Retired, Settle, WriteNote } from './types.ts';
 
 /** Where each tier's files are kept. What belongs on a tier that is not given is kept on the safe one. */
 type TierRegistries = { safe: FileRegistryIf } & Partial<Record<FileTier, FileRegistryIf>>;
@@ -148,6 +148,10 @@ export class TieredFileRegistry implements FileRegistryIf {
 
   async syncName(id: string, opts: ResourceOptions): Promise<void> {
     await this.route(opts).syncName?.(id, opts);
+  }
+
+  async syncMade(made: Made[]): Promise<void> {
+    for (const [backend, own] of Map.groupBy(made, ({ opts }) => this.route(opts))) await backend.syncMade?.(own);
   }
 
   async noteWrite(id: string, opts: ResourceOptions): Promise<WriteNote | void> {
@@ -341,12 +345,15 @@ export class TieredFileRegistry implements FileRegistryIf {
     if (path !== undefined) await syncFile(path);
   }
 
-  /** Removes what the volatile tier has of `id`, when it is empty or the same as what the safe tier has in a file of its own. */
-  async dropVolatile(id: string): Promise<void> {
+  /**
+   * Removes what the volatile tier has of `id`, when it is empty or the same as what the safe tier has in a file
+   * of its own: `isSame` says that it is, for who copied it and has seen neither change since.
+   */
+  async dropVolatile(id: string, isSame = false): Promise<void> {
     const spare = await this.statVolatile(id);
     if (!spare || !await this.safe.exists(id)) return;
     const volatile = this.backendFor('volatile');
-    if (spare.size > 0) {
+    if (spare.size > 0 && !isSame) {
       if ((await this.safe.stat(id)).size !== spare.size) return;
       const [kept, other] = await Promise.all([this.safe.statX(id), volatile.statX(id)]);
       if (kept.sha256 !== other.sha256) return;
